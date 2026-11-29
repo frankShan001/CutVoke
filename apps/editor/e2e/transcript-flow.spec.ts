@@ -148,10 +148,33 @@ test(`transcript audition stops actual video and native audio at the selected wo
       captured.push(audio); return audio;
     } });
     (window as any).__transport = [];
+    let previousAuditionClock: { time: number; playing: boolean } | undefined;
+    let fallingEdges = 0;
     window.addEventListener('cutvoke:transport-clock', event => {
       const detail = (event as CustomEvent).detail;
       (window as any).__transport.push(detail);
       record('transport', { time: detail.time, playing: detail.playing });
+      const previous = previousAuditionClock;
+      previousAuditionClock = detail;
+      // Observe the same transition as the natural failure *before* the next
+      // audio RAF may pause/seek voices. Avoid extra reads on ordinary frames.
+      if (fallingEdges >= 6 || previous?.playing !== true || previous.time < 3 ||
+          previous.time >= 3.5 || detail.playing !== false || detail.time < 3 || detail.time > 3.5) return;
+      fallingEdges++;
+      try {
+        const video = document.querySelector<HTMLVideoElement>('.player video');
+        const startup = (window as any).__cutvokeNativeStartupEvidence?.();
+        record('audition-clock-falling-edge', {
+          previousTime: previous.time, time: detail.time,
+          uiPlaying: document.querySelector('.player__play')?.getAttribute('aria-label') === '暂停',
+          hidden: document.hidden,
+          video: video ? { time: video.currentTime, paused: video.paused,
+            seeking: video.seeking, readyState: video.readyState } : null,
+          voices: captured.slice(0, 8).map(voice => ({ time: voice.currentTime, paused: voice.paused,
+            muted: voice.muted, seeking: voice.seeking, readyState: voice.readyState })),
+          startup: startup?.events?.slice(-4),
+        });
+      } catch { /* Extra evidence must not affect playback or assertions. */ }
     });
   });
   const id = await fixture(request); const panel = await open(page, id);
