@@ -273,14 +273,19 @@ With a connected AI editor, ask it to save a supported look or motion treatment 
 - **Cinematic VFX & Overlays (`docs/cinematic-vfx.md`)**: Color grading looks, retro CRT/VHS shaders, procedural noise, or lighting recipes.
 - **Motion Titles & Resource Packs (`docs/title-motion.md`, `resources/source/`)**: Kinetic typography templates, sticker atlases, and texture overlays.
 
-### One-Step Prompt to Contribute an Effect with Your AI Agent
+### Use an AI coding assistant to build your first community transition
 
-Fork and clone this repository, open it in Claude Code, Cursor, or Codex, and paste this prompt—your AI agent will read the repo rules, build the effect, run all checks, and prepare your PR:
+Fork and clone the repository, then paste this prompt into Claude Code, Cursor, or Codex. The runnable [Soft Reveal example](effects/transitions/cutvoke.transition.community.soft-reveal/README.md) shows what a manifest can do with an existing render mapping.
 
 ```text
-Read CONTRIBUTING.md and inspect `effects/transitions/` and `src/cutvoke/catalogs/builtin_presets.json`.
-Help me build and submit a new reusable CutVoke effect: [describe your effect idea here, e.g., a VHS glitch transition].
-Follow the repository conventions to create the effect package, register the preset, run `audit_effect_presets.py` and `pytest` until all checks pass, and prepare a Pull Request.
+Read CONTRIBUTING.md and effects/README.md. Use the Soft Reveal example in effects/transitions/ as a reference.
+
+Build a community transition using an existing render mapping: [describe your transition].
+Use a unique contributor-scoped ID. Add the manifest, README, license, and a preview made with synthetic media under effects/transitions/<ID>/. Leave the built-in preset catalogue unchanged.
+Run python tools/verify/validate_effect_contributions.py and python -m pytest -q tests/integration/test_effect_contributions.py.
+Run python skills/cutvoke-editor/scripts/demo.py --output .artifacts/first-community-transition --effects-dir effects/transitions --effect-id <ID> in a fresh output directory, replacing <ID> with the new effect ID. Check the transition in the rendered preview and full export.
+Show me the result, its limits, and a draft PR description. Do not use private media or submit the PR automatically.
+If no existing mapping fits, explain what a core renderer change and its tests would require.
 ```
 
 Prefer manual setup? Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for full details.

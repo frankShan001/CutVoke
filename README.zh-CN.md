@@ -273,14 +273,19 @@ CutVoke 的核心愿景之一，是打造一个**开放、透明、人人可复�
 - **电影级特效与调色（`docs/cinematic-vfx.md`）**：风格化调色预设、复古 CRT/VHS 质感、程序化噪波或氛围光效配方。
 - **动态标题与资源包（`docs/title-motion.md`、`resources/source/`）**：参数化花字动画模板、原创贴纸图集与遮罩纹理。
 
-### 用 AI 编程助手一句话贡献你的第一个特效
+### 用 AI 编程助手制作第一个社区转场
 
-Fork 并克隆本仓库后，在 Claude Code、Cursor 或 Codex 中直接发送下面这段提示词，AI 就会自动读取仓库规范、编写特效、跑通校验并准备好 PR：
+Fork 并克隆仓库后，可以把下面的提示词发给 Claude Code、Cursor 或 Codex。可运行的[「柔和揭幕」示例](effects/transitions/cutvoke.transition.community.soft-reveal/README.md)演示了如何用清单配置已有的渲染算法。
 
 ```text
-请阅读 CONTRIBUTING.zh-CN.md，并参考 `effects/transitions/` 与 `src/cutvoke/catalogs/builtin_presets.json`。
-帮我开发并提交一个新的 CutVoke 可复用特效：[在此一句话描述你的特效创意，如：复古 VHS 故障转场]。
-请按项目规范创建特效包、注册预设，运行 `audit_effect_presets.py` 与 `pytest` 校验通过后生成 PR 说明。
+请先读 CONTRIBUTING.zh-CN.md 和 effects/README.md，参考 effects/transitions/ 中的「柔和揭幕」示例。
+
+用现有渲染算法做一个社区转场：[描述你想要的转场]。
+用带贡献者标识的唯一 ID，在 effects/transitions/<ID>/ 中添加清单、说明、许可证，以及用合成素材制作的预览。不要修改内置预设库。
+运行 python tools/verify/validate_effect_contributions.py 和 python -m pytest -q tests/integration/test_effect_contributions.py。
+运行 python skills/cutvoke-editor/scripts/demo.py --output .artifacts/first-community-transition --effects-dir effects/transitions --effect-id <ID>，把 <ID> 换成新转场的 ID，并使用尚未用过的输出目录。检查渲染预览和完整导出中的转场。
+给我看运行结果、已知限制和 PR 说明草稿。不要使用私人素材，也不要自动提交 PR。
+如果现有算法无法实现，请先说明需要修改哪些核心渲染代码，以及如何测试。
 ```
 
 习惯手动开发？请直接查阅 [**中文贡献指南 (`CONTRIBUTING.zh-CN.md`)**](CONTRIBUTING.zh-CN.md)。
