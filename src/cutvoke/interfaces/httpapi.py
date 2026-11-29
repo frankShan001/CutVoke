@@ -60,7 +60,7 @@ from cutvoke.rendering.editor_preview import browser_titles
 from cutvoke.storage.preview_cache import PreviewDiskCache, PreviewRenderScheduler
 from cutvoke.storage.store import RevisionConflict
 from cutvoke.storage.projectpack import (
-    pack_project, unpack_project, inspect_package, ProjectPackError,
+    pack_project, unpack_project, inspect_package, scan_unknown_effects, ProjectPackError,
     SUPPORTED_PACKAGE_FORMAT,
 )
 from cutvoke.interfaces.security import (ORIGIN_MESSAGES, GovernanceError, Limits, ResourceLimiter,
@@ -2943,6 +2943,14 @@ class HttpApi:
                     "details": {"verifiedCopyPath": str(target_dir),
                                 "importStatus": "unconfirmed"},
                 }}
+            # The recipient's registry is installation-local. Preserve the
+            # imported project and surface missing dependencies without loading
+            # effects from the package or changing strict export behavior.
+            unknown = scan_unknown_effects(imported, set(self.service._effects.ids()))
+            if unknown:
+                warnings = [*warnings,
+                    "工程引用了未安装的效果（已保留，安装对应效果后重启 CutVoke）："
+                    + ", ".join(unknown)]
             # 统计该工程引用的去重素材数。
             asset_ids: set[str] = set()
             for track in imported.sequence.tracks:

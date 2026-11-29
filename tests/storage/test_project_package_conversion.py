@@ -7,12 +7,17 @@ from cutvoke.storage.projectpack import pack_project,unpack_project,ProjectPackE
 from cutvoke.storage.project_package_conversion import inspect_package_format,convert_package_copy
 
 
-def old_package(tmp_path, *, media=False):
+def old_package(tmp_path, *, media=False, external_effect=None):
     project=Project('2','p','0',Sequence('s',160,90,R.of(24)))
     if media:
         from PIL import Image
         image=tmp_path/'image.png';Image.new('RGB',(160,90),'blue').save(image)
         project.sequence.tracks=[Track('t','video',clips=[Clip('c',AssetReference('a',str(image)),R.of(0),R.of(1),R.of(0))])]
+    if external_effect:
+        project.sequence.tracks[0].clips[0].effects = [
+            {"effectId": "cutvoke.transition.crossfade", "version": "1.0.0", "params": {"duration": .4}},
+            {"effectId": external_effect, "version": "1.0.0", "params": {"duration": .6}},
+        ]
     new=tmp_path/'new.zip'; pack_project(project,str(new))
     old=tmp_path/'old.zip'
     with zipfile.ZipFile(new) as src,zipfile.ZipFile(old,'w') as dst:
@@ -243,3 +248,49 @@ def test_http_import_failure_preserves_verified_copy_without_claiming_success(tm
                         assert Path(clip.asset_ref.source_path).is_file()
         finally:
             api.close()
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("installed", [False, True])
+def test_http_package_import_warns_only_for_missing_effects(tmp_path, legacy, installed):
+    from dataclasses import replace
+    from cutvoke.editing.service import EditService
+    from cutvoke.interfaces.httpapi import HttpApi
+    from cutvoke.rendering.effects import EffectRegistry
+    from cutvoke.rendering.render import RenderService
+    from cutvoke.storage.project_directory import ProjectLibraryStore
+
+    effect_id = "cutvoke.transition.test-recipient-effect"
+    old, new = old_package(tmp_path, media=True, external_effect=effect_id)
+    package = old if legacy else new
+    original = package.read_bytes()
+    registry = EffectRegistry()
+    if installed:
+        registry.register(replace(registry.get("cutvoke.transition.crossfade"),
+                                  id=effect_id, source="test-recipient"))
+    with ProjectLibraryStore(str(tmp_path / "library.sqlite")) as store:
+        with_api = HttpApi(EditService(store, registry=registry), RenderService(),
+                           media_dir=str(tmp_path / "media"))
+        try:
+            if legacy:
+                status, plan = with_api.handle("POST", "/api/v1/packages/format/inspect",
+                                               {"path": str(package)})
+                assert status == 200 and store.list_all() == []
+                status, imported = with_api.handle("POST", "/api/v1/packages/format/convert",
+                                                   {"path": str(package), "token": plan["token"]})
+            else:
+                status, imported = with_api.handle("POST", "/api/v1/packages/open",
+                                                   {"packagePath": str(package)})
+            assert status == 200, imported
+            if installed:
+                assert imported["warnings"] == []
+            else:
+                assert len(imported["warnings"]) == 1
+                assert effect_id in imported["warnings"][0]
+                assert "cutvoke.transition.crossfade" not in imported["warnings"][0]
+            project = store.load(imported["projectId"])
+            fx = project.sequence.tracks[0].clips[0].effects
+            assert fx[1] == {"effectId": effect_id, "version": "1.0.0", "params": {"duration": .6}}
+            assert (registry.find(effect_id) is not None) == installed
+        finally:
+            with_api.close()
+    assert package.read_bytes() == original

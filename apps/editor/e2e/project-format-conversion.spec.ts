@@ -73,3 +73,32 @@ for (const kind of ["directory", "package"] as const) {
     await page.screenshot({ path: test.info().outputPath(`${kind}-converted.png`) });
   });
 }
+
+
+for (const legacy of [false, true]) {
+  test(`package with a missing effect reports its ID (${legacy ? "converted copy" : "current"})`, async ({ page }) => {
+    const root = mkdtempSync(join(tmpdir(), "cutvoke-browser-package-effect-"));
+    const effectId = "cutvoke.transition.test-recipient-effect";
+    const script = [
+      "import runpy,sys", "from pathlib import Path",
+      "helper=runpy.run_path('tests/storage/test_project_package_conversion.py')",
+      "old,new=helper['old_package'](Path(sys.argv[1]),media=True,external_effect=sys.argv[2])",
+      legacy ? "print(old)" : "print(new)",
+    ].join("\n");
+    const path = execFileSync("python", ["-c", script, root, effectId],
+      { cwd: resolve("../.."), encoding: "utf8" }).trim();
+    const before = fingerprint(path);
+    await page.goto("/");
+    await page.getByRole("textbox", { name: "资源包路径", exact: true }).fill(path);
+    await page.getByRole("button", { name: "解包打开", exact: true }).click();
+    if (legacy) {
+      const dialog = page.getByRole("dialog", { name: "旧工程需要转换" });
+      await dialog.getByRole("button", { name: "转换副本并打开", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "时间线", exact: true })).toBeVisible();
+      await expect(page.locator(".statusbar__msg--warn")).toContainText(effectId);
+    } else {
+      await expect(page.locator(".home__pack-warnings")).toContainText(effectId);
+    }
+    expect(fingerprint(path)).toEqual(before);
+  });
+}

@@ -75,10 +75,16 @@ export function HomeView() {
     void loadProjects(dispatch);
   }, [dispatch]);
 
-  const enterEditor = (projectId: string, projectName: string) => {
+  const enterEditor = (projectId: string, projectName: string, warnings: string[] = []) => {
     dispatch({ type: "PROJECT_NAME_SET", name: projectName });
     dispatch({ type: "VIEW_SET", view: "editor" });
-    void selectProject(dispatch, projectId, projectName);
+    void selectProject(dispatch, projectId, projectName).then(ready => {
+      // Project refresh writes “ready”; show import warnings after that so
+      // conversion navigation does not hide them with the home view.
+      if (ready && warnings.length) {
+        dispatch({ type: "STATUS_SET", severity: "warn", text: warnings.join(" · ") });
+      }
+    });
   };
 
   const handleCreate = async () => {
@@ -161,16 +167,14 @@ export function HomeView() {
     try {
       const result = await convertProjectCopy(conversion.source, conversion.inspection.token);
       if (!alive.current) return;
-      if (conversion.source.kind === "package") {
-        setPackWarnings(result.warnings || []);
-        setPackPath("");
-      }
+      if (conversion.source.kind === "package") setPackPath("");
       invalidateProject(result.projectId);
       await loadProjects(dispatch);
       if (!alive.current) return;
       conversionDialog.current?.close();
       setConversion(null);
-      enterEditor(result.projectId, result.name || result.projectId);
+      enterEditor(result.projectId, result.name || result.projectId,
+        conversion.source.kind === "package" ? result.warnings : undefined);
     } catch (error) {
       if (alive.current) {
         showError(dispatch, error);
