@@ -52,6 +52,10 @@ function AppShell() {
   const { state, dispatch } = useEditor({ subscribeToClock: false });
   useTimelineClipboardShortcuts(state, dispatch);
   const preparation = useProjectPreparation();
+  const [packageNotice, setPackageNotice] = useState<{ projectId: string; warnings: string[] } | null>(null);
+  useEffect(() => {
+    if (state.view === "home") setPackageNotice(null);
+  }, [state.view]);
   const [quickApplyOpen,setQuickApplyOpen] = useState(false);
   useEffect(() => {
     const open = () => {
@@ -239,7 +243,7 @@ function AppShell() {
     return (
       <>
       <div className="app-shell" inert={state.opening || undefined} aria-hidden={state.opening || undefined}>
-        <HomeView />
+        <HomeView onConvertedPackageWarnings={(projectId, warnings) => setPackageNotice({ projectId, warnings })} />
         <ErrorModal />
         {state.templateOpen ? <TemplateGallery /> : null}
       </div>
@@ -265,6 +269,17 @@ function AppShell() {
           return next;
         })}
       />
+      {/* Playback and save feedback use the status bar, not this import notice. */}
+      {packageNotice && state.currentId === packageNotice.projectId && (
+        <div className="package-import-notice">
+          <ul aria-live="polite">
+            {packageNotice.warnings.map(warning => <li key={warning}>{warning}</li>)}
+          </ul>
+          <button type="button" className="cv-btn cv-btn--sm" onClick={() => setPackageNotice(null)}>
+            {tr("关闭")}
+          </button>
+        </div>
+      )}
       <WorkspaceBoundary onFailure={preparation.repair}>
         <Suspense fallback={<div className="workspace" role="status">{tr("编辑器加载中…")}</div>}>
           <Workspace leftPanelOpen={leftPanelOpen} rightPanelOpen={rightPanelOpen} />

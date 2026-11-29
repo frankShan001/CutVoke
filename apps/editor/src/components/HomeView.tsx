@@ -45,7 +45,9 @@ function unnamedLabel(iso: string): string {
   return tr("未命名工程 {0}-{1}", mm, dd);
 }
 
-export function HomeView() {
+export function HomeView({ onConvertedPackageWarnings }: {
+  onConvertedPackageWarnings: (projectId: string, warnings: string[]) => void;
+}) {
   useLocale();
   const { state, dispatch } = useEditor();
   const [name, setName] = useState("");
@@ -161,15 +163,15 @@ export function HomeView() {
     try {
       const result = await convertProjectCopy(conversion.source, conversion.inspection.token);
       if (!alive.current) return;
-      if (conversion.source.kind === "package") {
-        setPackWarnings(result.warnings || []);
-        setPackPath("");
-      }
+      if (conversion.source.kind === "package") setPackPath("");
       invalidateProject(result.projectId);
       await loadProjects(dispatch);
       if (!alive.current) return;
       conversionDialog.current?.close();
       setConversion(null);
+      if (conversion.source.kind === "package" && result.warnings?.length) {
+        onConvertedPackageWarnings(result.projectId, result.warnings);
+      }
       enterEditor(result.projectId, result.name || result.projectId);
     } catch (error) {
       if (alive.current) {
