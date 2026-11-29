@@ -3637,12 +3637,18 @@ class EditService:
             volume=source.volume,
             fade_in=source.fade_in,
             fade_out=source.fade_out,
+            audio_fade_offset=source.audio_fade_offset,
+            audio_fade_duration=source.audio_fade_duration,
             pitch=source.pitch,
+            keyframes={"volume": copy.deepcopy(source.keyframes["volume"])} if "volume" in source.keyframes else {},
         )
         source.effects = visual_effects
         source.volume = Rational.of(0, 1)
+        source.keyframes.pop("volume", None)
         source.fade_in = Rational.of(0, 1)
         source.fade_out = Rational.of(0, 1)
+        source.audio_fade_offset = Rational.of(0, 1)
+        source.audio_fade_duration = None
         source.pitch = Rational.of(1, 1)
         source.linked = False
         new_track = Track(id=track_id, kind="audio", clips=[detached])
