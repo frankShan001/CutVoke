@@ -236,5 +236,93 @@ class DetachAudioTests(unittest.TestCase):
                     self.assertEqual(project().sequence.to_dict(), originally)
 
 
+    def test_detach_keeps_audio_route_and_audibility_gates(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "camera.mp4"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=160x90:r=24:d=2",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+                "-c:v", "libx264", "-c:a", "aac", str(source),
+            ], check=True, capture_output=True)
+            for case in ("solo-bus", "muted-bus", "muted-track", "mixer-muted-track", "solo-track", "hidden-track"):
+                with self.subTest(case=case), ProjectStore(str(root / f"{case}.sqlite")) as store:
+                    service = EditService(store=store)
+                    service.create_project("camera", width=160, height=90)
+
+                    def project():
+                        return service.get_project("camera")
+
+                    def edit(command_type, **payload):
+                        revision = project().revision
+                        return service.execute(Command(
+                            type=command_type, payload=payload, command_id=f"{command_type}-{revision}",
+                            project_id="camera", expected_revision=revision,
+                            actor=Actor("human", "detach-route-test"),
+                        ))
+
+                    edit("track.add", trackId="picture", kind="video")
+                    edit("clip.insert", trackId="picture", clipId="clip", sourcePath=str(source),
+                         timelineStart={"num": 0, "den": 1}, timelineEnd={"num": 2, "den": 1})
+                    edit("audio.busAdd", busId="dialogue", name="Dialogue")
+                    track_mix = {"busId": "dialogue"}
+                    if case == "mixer-muted-track":
+                        track_mix["muted"] = True
+                    elif case == "solo-track":
+                        track_mix["solo"] = True
+                    edit("audio.mixer", trackId="picture", mix=track_mix)
+                    bus_mix = {"gainDb": -6}
+                    if case == "muted-bus":
+                        bus_mix["muted"] = True
+                    elif case == "solo-bus":
+                        bus_mix["solo"] = True
+                    edit("audio.mixer", busId="dialogue", mix=bus_mix)
+                    if case == "muted-track":
+                        edit("track.update", trackId="picture", muted=True)
+                    elif case == "hidden-track":
+                        edit("track.update", trackId="picture", visible=False)
+                        silent = root / "silent-visible.mp4"
+                        subprocess.run(["ffmpeg", "-v", "error", "-i", str(source),
+                                        "-map", "0:v:0", "-c", "copy", str(silent)],
+                                       check=True, capture_output=True)
+                        edit("track.add", trackId="backdrop", kind="video")
+                        edit("clip.insert", trackId="backdrop", clipId="control",
+                             sourcePath=str(silent), timelineStart={"num": 0, "den": 1},
+                             timelineEnd={"num": 2, "den": 1})
+
+                    original = project().sequence.to_dict()
+                    renderer = RenderService()
+
+                    def decoded(label):
+                        path = root / f"{case}-{label}.mp4"
+                        result = renderer.render(project(), str(path))
+                        if not result["has_audio"]:
+                            return None
+                        raw = subprocess.run([
+                            "ffmpeg", "-v", "error", "-xerror", "-i", str(path),
+                            "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-",
+                        ], check=True, capture_output=True).stdout
+                        return np.frombuffer(raw, dtype="<i2")
+
+                    baseline = decoded("before")
+                    edit("clip.detachAudio", clipId="clip", audioTrackId="separated")
+                    tracks = {track.id: track for track in project().sequence.tracks}
+                    picture, separated = tracks["picture"], tracks["separated"]
+                    self.assertEqual(separated.audio_mix, track_mix)
+                    self.assertEqual(separated.muted, picture.muted)
+                    self.assertEqual(separated.visible, picture.visible)
+                    result = decoded("after")
+                    if case.startswith("solo"):
+                        self.assertIsNotNone(baseline)
+                        self.assertIsNotNone(result)
+                        power = lambda a: float(np.sqrt(np.mean(a[4800:76800].astype(np.float64) ** 2)))
+                        self.assertGreater(power(baseline), 500)
+                        self.assertAlmostEqual(power(result) / power(baseline), 1, delta=0.03)
+                    else:
+                        self.assertIsNone(baseline)
+                        self.assertIsNone(result)
+                    edit("history.undo")
+                    self.assertEqual(project().sequence.to_dict(), original)
+
 if __name__ == "__main__":
     unittest.main()

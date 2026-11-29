@@ -3634,6 +3634,7 @@ class EditService:
             preserve_pitch=source.preserve_pitch,
             effects=copy.deepcopy(audio_effects),
             attached_to_clip_id=clip_id,
+            hidden=source.hidden,
             volume=source.volume,
             fade_in=source.fade_in,
             fade_out=source.fade_out,
@@ -3651,7 +3652,14 @@ class EditService:
         source.audio_fade_duration = None
         source.pitch = Rational.of(1, 1)
         source.linked = False
-        new_track = Track(id=track_id, kind="audio", clips=[detached])
+        # Keep routing and audibility gates: separation must not expose a
+        # muted sound or send it around a soloed bus. Track-local processing
+        # is not cloned, since two independent tracks can change that mix.
+        routing = {key: source_track.audio_mix[key] for key in ("busId", "muted", "solo")
+                   if key in source_track.audio_mix}
+        new_track = Track(id=track_id, kind="audio", clips=[detached],
+                          muted=source_track.muted, visible=source_track.visible,
+                          audio_mix=routing)
         proj.sequence.tracks.insert(proj.sequence.tracks.index(source_track) + 1, new_track)
         return [
             {"type": "clip", "id": clip_id, "change": "updated", "reason": "audio_detached"},
