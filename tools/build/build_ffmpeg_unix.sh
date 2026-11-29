@@ -12,6 +12,7 @@ export PKG_CONFIG_PATH="$PKG_CONFIG_LIBDIR"
 export CFLAGS="-O2 -fPIC"
 export CXXFLAGS="$CFLAGS"
 export LDFLAGS=""
+task_math_library=""
 task_ass=(-Dfontconfig=disabled -Ddirectwrite=disabled -Dcoretext=disabled -Drequire-system-font-provider=false)
 if [[ "$(uname -s)" == Darwin ]]; then
   export MACOSX_DEPLOYMENT_TARGET=13.0
@@ -22,6 +23,8 @@ if [[ "$(uname -s)" == Darwin ]]; then
   task_ass=(-Dfontconfig=disabled -Ddirectwrite=disabled -Dcoretext=enabled)
 else
   task_jobs="$(nproc)"
+  # The static Rubber Band pkg-config metadata does not list Linux libm.
+  task_math_library="-lm"
 fi
 cd "$task_work/zlib"
 ./configure --static --prefix="$task_prefix"
@@ -74,7 +77,8 @@ cd "$task_work/ffmpeg"
   --disable-autodetect --disable-shared --enable-static --disable-debug --disable-doc --disable-ffplay \
   --enable-gpl --enable-version3 --enable-libx264 --enable-zlib --enable-libass \
   --enable-libfreetype --enable-libharfbuzz --enable-libfribidi --enable-librubberband \
-  --extra-cflags="-I$task_prefix/include $CFLAGS" --extra-ldflags="-L$task_prefix/lib $LDFLAGS"
+  --extra-cflags="-I$task_prefix/include $CFLAGS" --extra-ldflags="-L$task_prefix/lib $LDFLAGS" \
+  --extra-libs="$task_math_library"
 cp ffbuild/config.log "$task_output/licenses/ffmpeg-config.log"
 make -j"$task_jobs"
 cp ffmpeg ffprobe "$task_output/bin/"
