@@ -465,7 +465,6 @@ class AgentTools:
                 "candidate": True, **result, "pairs": pairs, "_images": images}
 
     def preview_frames(self, a, _project_override=None):
-        from cutvoke.rendering.preview_prepare import preview_identity
         from cutvoke.domain.model import Project, Sequence, Track, Clip, AssetReference
         from cutvoke.domain.rational import Rational as R
         target_count = sum(bool(a.get(key)) for key in ("projectId", "assetId", "path"))
@@ -500,7 +499,7 @@ class AgentTools:
         if height > 3840:
             raise ValueError("preview aspect ratio is too tall")
         # Unlike the Web base video, Agent pictures must include editable subtitles.
-        identity = preview_identity(project, self.api._preview_preparation.renderer_version)
+        identity = self.api._preview_preparation.identity(project)
         subtitles = [s.to_dict().get("captions", []) for s in project.sequences]
         frames, images = [], []
         for at in a["times"]:
