@@ -24,7 +24,38 @@ class PreviewPreempted(RenderCancelled):
     """A low-priority interval yielded; its immutable parent may continue."""
 
 
-def preview_identity(project, renderer_version: int) -> str:
+def preview_effect_definitions(sequences, registry) -> dict:
+    """Fingerprint only loaded external definitions used by this snapshot."""
+    if registry is None:
+        return {}
+    pending = list(sequences)
+    ids: set[str] = set()
+    while pending:
+        sequence = pending.pop()
+        for track in sequence["tracks"]:
+            for clip in track["clips"]:
+                nested = clip.get("nested")
+                if nested:
+                    pending.append(nested)
+                for effect in clip.get("effects") or ():
+                    eid = effect.get("effectId") if isinstance(effect, dict) else None
+                    if isinstance(eid, str) and eid:
+                        ids.add(eid)
+    definitions = {}
+    for eid in ids:
+        spec = registry.find(eid)
+        if spec is None:
+            # Do not serve pre-fix cache artifacts from a removed definition.
+            definitions[eid] = None
+        elif spec.source != "builtin":
+            definitions[eid] = {
+                "category": spec.category, "implementation": spec.implementation,
+                "defaults": spec.default_params(), "dependencies": spec.dependencies,
+            }
+    return definitions
+
+
+def preview_identity(project, renderer_version: int, registry=None) -> str:
     """Captions/metadata don't invalidate video; nested content and files do."""
     sequences = [sequence.to_dict() for sequence in project.sequences]
     for sequence in sequences:
@@ -49,11 +80,15 @@ def preview_identity(project, renderer_version: int) -> str:
             stats.append((path, stat.st_size, stat.st_mtime_ns))
         except OSError:
             stats.append((path, None, None))
-    return hashlib.sha256(json.dumps({
+    payload = {
         "assemblyVersion": 3, "rendererVersion": renderer_version,
         "activeSequenceId": project.active_sequence_id,
         "sequences": sequences, "sourceStats": stats,
-    }, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:32]
+    }
+    definitions = preview_effect_definitions(sequences, registry)
+    if definitions:
+        payload["effectDefinitions"] = definitions
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:32]
 
 
 class PreviewPreparation:
@@ -75,6 +110,9 @@ class PreviewPreparation:
         self._worker = None
         self._closed = False
         self._executing = False
+
+    def identity(self, project) -> str:
+        return preview_identity(project, self.renderer_version, getattr(self.render, "effects", None))
 
     def submit(self, project) -> dict:
         snapshot = copy.deepcopy(project)
@@ -234,7 +272,7 @@ class PreviewPreparation:
                         process.wait()
 
     def _prepare(self, job_id, project, event):
-        identity = preview_identity(project, self.renderer_version)
+        identity = self.identity(project)
         if self.disk_cache:
             self.cache_dir = self.disk_cache.directory
         self.cache_dir.mkdir(parents=True, exist_ok=True)
@@ -263,7 +301,7 @@ class PreviewPreparation:
             except Exception:
                 output.unlink(missing_ok=True)
             else:
-                if preview_identity(project, self.renderer_version) != identity:
+                if self.identity(project) != identity:
                     raise RenderError("素材在加载过程中发生变化，请重试")
                 self._update(job_id, state="completed", phase="ready", progress=100,
                              completedWindows=total, cached=True, identity=identity, _path=str(output), _metadata=metadata)
@@ -327,7 +365,7 @@ class PreviewPreparation:
             ], event, work)
             self._update(job_id, phase="verifying", progress=95)
             self.render._verify(str(result), duration, width, height)
-            if preview_identity(project, self.renderer_version) != identity:
+            if self.identity(project) != identity:
                 raise RenderError("素材在加载过程中发生变化，请重试")
             if event.is_set():
                 raise RenderCancelled("preview preparation cancelled")
