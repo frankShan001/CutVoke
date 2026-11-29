@@ -177,7 +177,7 @@ def _resolve_media_source(ref, media_root: Optional[str]) -> Path:
     )
 
 
-def _scan_unknown_effects(project: Project, known_effect_ids) -> list[str]:
+def scan_unknown_effects(project: Project, known_effect_ids: Optional[set[str]]) -> list[str]:
     """扫描工程所有片段的效果，返回不在 known_effect_ids 里的 effectId。
 
     known_effect_ids 为 None 时跳过检查（返回空列表）。
@@ -185,17 +185,15 @@ def _scan_unknown_effects(project: Project, known_effect_ids) -> list[str]:
     """
     if known_effect_ids is None:
         return []
-    unknown: list[str] = []
+    unknown: set[str] = set()
     for sequence in _project_sequences(project):
         for track in sequence.tracks:
             for clip in track.clips:
                 for fx in clip.effects:
                     eid = fx.get("effectId") if isinstance(fx, dict) else None
-                    if eid is None:
-                        continue
-                    if eid not in known_effect_ids and eid not in unknown:
-                        unknown.append(eid)
-    return unknown
+                    if isinstance(eid, str) and eid and eid not in known_effect_ids:
+                        unknown.add(eid)
+    return sorted(unknown)
 
 
 # ---------------------------------------------------------------------------
@@ -377,7 +375,7 @@ def check_compatibility(manifest: dict, *, core_version: Optional[str] = None,
             report.warnings.append(f"LUT 在包中标记为缺失：{lut.get('originalPath')}")
 
     # 未知效果（需工程对象 + 已知集合）。
-    unknown = _scan_unknown_effects(project, known_effect_ids) if project else []
+    unknown = scan_unknown_effects(project, known_effect_ids) if project else []
     if unknown:
         report.unknown_effects.extend(unknown)
         report.warnings.append(
