@@ -324,5 +324,109 @@ class DetachAudioTests(unittest.TestCase):
                     edit("history.undo")
                     self.assertEqual(project().sequence.to_dict(), original)
 
+
+    def test_detach_retargets_ducking_and_does_not_edit_locked_lane(self) -> None:
+        with tempfile.TemporaryDirectory() as temp, \
+                ProjectStore(str(Path(temp) / "project.sqlite")) as store:
+            root = Path(temp)
+            video, music = root / "camera.mp4", root / "music.wav"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=160x90:r=24:d=2",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+                "-c:v", "libx264", "-c:a", "aac", str(video),
+            ], check=True, capture_output=True)
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                "sine=frequency=250:sample_rate=48000:duration=3", str(music),
+            ], check=True, capture_output=True)
+            service = EditService(store)
+            pid = "ducking"
+            service.create_project(pid, width=160, height=90)
+            serial = 0
+
+            def project():
+                return service.get_project(pid)
+
+            def command(kind, payload):
+                nonlocal serial
+                serial += 1
+                return Command(type=kind, payload=payload, project_id=pid,
+                               expected_revision=project().revision,
+                               command_id=f"duck-{serial}", actor=Actor("human", "test"))
+
+            def edit(operation, **payload):
+                return service.execute(command(operation, payload))
+
+            def rat(n, d=1):
+                return {"num": n, "den": d}
+
+            edit("track.add", trackId="picture", kind="video")
+            edit("track.add", trackId="music", kind="audio")
+            edit("clip.insert", trackId="picture", clipId="voice", sourcePath=str(video),
+                 timelineStart=rat(3, 4), timelineEnd=rat(9, 4))
+            edit("clip.insert", trackId="picture", clipId="other-key", sourcePath=str(video),
+                 timelineStart=rat(5, 2), timelineEnd=rat(3))
+            edit("clip.insert", trackId="music", clipId="bed", sourcePath=str(music),
+                 timelineStart=rat(0), timelineEnd=rat(3))
+
+            def levels(label):
+                out = root / f"{label}.mp4"
+                RenderService().render(project(), str(out))
+                raw = subprocess.run([
+                    "ffmpeg", "-v", "error", "-xerror", "-i", str(out),
+                    "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-",
+                ], check=True, capture_output=True).stdout
+                samples = np.frombuffer(raw, dtype="<i2")[69600:79200]
+                self.assertEqual(len(samples), 9600)
+                t = np.arange(len(samples)) / 48000
+                return [float(abs(2 * np.mean(samples * np.exp(-2j * np.pi * f * t))))
+                        for f in (250, 440)]
+
+            normal_music, _ = levels("no-duck")
+            edit("effect.add", clipId="bed", effectId="cutvoke.fx.sidechainDuck",
+                 params={"keyClipIds": ["other-key", "voice"], "reductionDb": -14,
+                         "thresholdDb": -41, "attackMs": 11})
+            edit("track.update", trackId="music", locked=True)
+            locked_revision = project().revision
+            locked_before = project().sequence.to_dict()
+            detach = {"clipId": "voice", "audioClipId": "voice-detached"}
+            for invoke in service.preview_command, service.execute:
+                with self.assertRaisesRegex(EditError, "track music is locked.*ducking key"):
+                    invoke(command("clip.detachAudio", detach))
+                self.assertEqual(project().revision, locked_revision)
+                self.assertEqual(project().sequence.to_dict(), locked_before)
+
+            edit("track.update", trackId="music", locked=False)
+            before = project().sequence.to_dict()
+            def get_effect():
+                return next(t for t in project().sequence.tracks if t.id == "music").clips[0].effects[0]
+            original_effect = get_effect()
+            before_music, before_voice = levels("duck-before")
+            self.assertLess(before_music, normal_music / 2)
+            self.assertGreater(before_voice, 1000)
+            preview = service.preview_command(command("clip.detachAudio", detach))
+            self.assertIn("bed", {e["id"] for e in preview["changedEntities"]})
+            self.assertEqual(project().sequence.to_dict(), before)
+
+            lease = service.acquire_edit_lease(pid, owner="another-editor", ttl_seconds=30)
+            with self.assertRaises(EditError) as blocked:
+                edit("clip.detachAudio", **detach)
+            self.assertEqual(blocked.exception.code, ErrorCode.EDIT_LOCKED)
+            self.assertEqual(project().sequence.to_dict(), before)
+            self.assertTrue(service.release_edit_lease(pid, lease["leaseId"]))
+
+            change = edit("clip.detachAudio", **detach)
+            self.assertIn({"type": "clip", "id": "bed", "change": "effect.updated",
+                           "reason": "ducking_key_retargeted"}, change.changed_entities)
+            expected_params = dict(original_effect["params"], keyClipIds=["other-key", "voice-detached"])
+            self.assertEqual(get_effect(), dict(original_effect, params=expected_params))
+            after_music, after_voice = levels("duck-after")
+            self.assertAlmostEqual(after_music / before_music, 1, delta=.10)
+            self.assertAlmostEqual(after_voice / before_voice, 1, delta=.10)
+            edit("history.undo")
+            self.assertEqual(project().sequence.to_dict(), before)
+            self.assertEqual(EditService(store).get_project(pid).sequence.to_dict(), before)
+
+
 if __name__ == "__main__":
     unittest.main()
