@@ -786,7 +786,7 @@ class EditService:
             ],
         },
         "clip.detachAudio": {
-            "description": "把视频片段的原声分离到相邻音轨；保留原素材、时间映射、音频属性和视频关联，一次撤销恢复。",
+            "description": "把视频片段的原声分离到相邻音轨；保留原素材、时间映射、音频属性和视频关联，重定向同一序列中的侧链下压触发片段，一次撤销恢复。",
             "params": [
                 {"name": "clipId", "description": "含原声的视频片段 ID", "required": True},
                 {"name": "audioTrackId", "description": "新音轨 ID（缺省自动生成）", "required": False},
@@ -3661,11 +3661,36 @@ class EditService:
                           muted=source_track.muted, visible=source_track.visible,
                           audio_mix=routing)
         proj.sequence.tracks.insert(proj.sequence.tracks.index(source_track) + 1, new_track)
-        return [
+        changes = [
             {"type": "clip", "id": clip_id, "change": "updated", "reason": "audio_detached"},
             {"type": "track", "id": track_id, "change": "created"},
             {"type": "clip", "id": audio_id, "change": "created", "attachedToClipId": clip_id},
         ]
+        # Ducking in this sequence now needs the new audio stream. Rewrite
+        # this one typed dependency in the same transaction, not generic
+        # attachment IDs or effects in a separate local clip namespace.
+        for track in proj.sequence.tracks:
+            for target in track.clips:
+                retargeted = False
+                for effect in target.effects:
+                    if effect.get("effectId") != "cutvoke.fx.sidechainDuck":
+                        continue
+                    params = effect.get("params")
+                    keys = params.get("keyClipIds") if isinstance(params, dict) else None
+                    if not isinstance(keys, list) or clip_id not in keys:
+                        continue
+                    if track.locked:
+                        raise EditError(
+                            ErrorCode.INVALID_ARGUMENT,
+                            f"track {track.id} is locked; unlock it before detaching audio "
+                            "used as a ducking key on that track",
+                        )
+                    params["keyClipIds"] = [audio_id if key == clip_id else key for key in keys]
+                    retargeted = True
+                if retargeted and target.id not in (clip_id, audio_id):
+                    changes.append({"type": "clip", "id": target.id, "change": "effect.updated",
+                                    "reason": "ducking_key_retargeted"})
+        return changes
 
     def _h_clip_batch(self, proj: Project, p: dict) -> list[dict]:
         """批量修改同一轨道上多个片段：{trackId, clipIds?, params:{speed?|volume?|
