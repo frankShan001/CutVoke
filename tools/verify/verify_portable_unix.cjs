@@ -2,6 +2,7 @@ const { verifyNativeCaptionFonts } = require("./verify_native_caption_fonts.cjs"
 const { scheduleStackCapture } = require("../../apps/desktop/qa-diagnostics.cjs");
 const { verifyNativePreview } = require("./verify_native_preview.cjs");
 const { verifyNativeTransition } = require("./verify_native_transition.cjs");
+const { verifyNativeSpeedCurve } = require("./verify_native_speed_curve.cjs");
 const { verifyUnixFrozenRecovery } = require("./verify_unix_frozen_recovery.cjs");
 // Extract and run the exact Unix download, with a sandboxed visible renderer.
 // Shares the established Windows GUI/MCP/import/preview/export acceptance flow.
@@ -346,6 +347,7 @@ async function main() {
     }
     report.checks.guiExportAndFullVideoAudioDecode = true;
     report.transitionClock = await verifyNativeTransition({ origin, engine, ffmpeg, out, env, dataPath: runtime.dataPath });
+    report.speedCurve = await verifyNativeSpeedCurve({ origin, ffmpeg, ffprobe, out, env });
     if (target === "linux-x64") {
       report.checks.linuxFrozenRecoveryFailsClosed = await verifyUnixFrozenRecovery({
         origin, engine, ffmpeg, ffprobe, env, dataPath: runtime.dataPath,

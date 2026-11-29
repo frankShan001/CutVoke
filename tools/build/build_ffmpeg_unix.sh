@@ -44,11 +44,36 @@ meson_library harfbuzz -Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dc
 meson_library fribidi -Ddocs=false -Dbin=false -Dtests=false
 meson_library libass -Dtest=disabled -Dcompare=disabled -Dprofile=disabled -Dfuzz=disabled -Dcheckasm=disabled \
   "${task_ass[@]}" -Dlibunibreak=disabled
+meson_library rubberband -Dauto_features=disabled -Dfft=builtin -Dresampler=builtin
+# FFmpeg 7.1.5 hard-codes GNU libstdc++ in both parts of this probe.
+# Apple's Clang toolchain provides libc++; keep the stock GNU choice elsewhere.
+if [[ "$(uname -s)" == Darwin ]]; then
+  python3 - "$task_work/ffmpeg/configure" <<'PYTHON'
+from pathlib import Path
+import sys
+
+configure = Path(sys.argv[1])
+source = configure.read_text()
+lines = source.splitlines(keepends=True)
+indexes = [index for index, line in enumerate(lines)
+           if line.startswith('enabled librubberband ') and 'rubberband_new' in line]
+if len(indexes) != 1:
+    raise SystemExit('Recheck the pinned FFmpeg Rubber Band configure probe')
+index = indexes[0]
+line = lines[index]
+if line.count('-lstdc++') == 2 and '-lc++' not in line:
+    lines[index] = line.replace('-lstdc++', '-lc++')
+    configure.write_text(''.join(lines))
+elif line.count('-lc++') != 2 or '-lstdc++' in line:
+    raise SystemExit('Recheck the pinned FFmpeg Rubber Band configure linker flags')
+PYTHON
+fi
+
 cd "$task_work/ffmpeg"
 ./configure --prefix="$task_prefix" --pkg-config=pkg-config --pkg-config-flags=--static \
   --disable-autodetect --disable-shared --enable-static --disable-debug --disable-doc --disable-ffplay \
   --enable-gpl --enable-version3 --enable-libx264 --enable-zlib --enable-libass \
-  --enable-libfreetype --enable-libharfbuzz --enable-libfribidi \
+  --enable-libfreetype --enable-libharfbuzz --enable-libfribidi --enable-librubberband \
   --extra-cflags="-I$task_prefix/include $CFLAGS" --extra-ldflags="-L$task_prefix/lib $LDFLAGS"
 cp ffbuild/config.log "$task_output/licenses/ffmpeg-config.log"
 make -j"$task_jobs"
@@ -63,7 +88,7 @@ cp "$task_root/tools/build/prepare_ffmpeg_sources.py" "$task_work/sources/"
 cp "$task_root/apps/desktop/ffmpeg-sources.json" "$task_output/licenses/"
 cp COPYING.GPLv3 "$task_output/licenses/FFmpeg-GPLv3.txt"
 cp LICENSE.md "$task_output/licenses/FFmpeg-LICENSE.md"
-for task_lib in zlib x264 freetype harfbuzz fribidi libass; do
+for task_lib in zlib x264 freetype harfbuzz fribidi libass rubberband; do
   mkdir -p "$task_output/licenses/$task_lib"
   find "$task_work/$task_lib" -maxdepth 2 -type f \( -iname '*license*' -o -iname 'copying*' -o -iname 'FTL.TXT' -o -iname 'GPLv2.TXT' \) \
     -exec cp '{}' "$task_output/licenses/$task_lib/" \;

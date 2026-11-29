@@ -1,6 +1,7 @@
 const { verifyNativeCaptionFonts } = require("./verify_native_caption_fonts.cjs");
 const { verifyNativePreview } = require("./verify_native_preview.cjs");
 const { verifyNativeTransition } = require("./verify_native_transition.cjs");
+const { verifyNativeSpeedCurve } = require("./verify_native_speed_curve.cjs");
 const { verifyWindowsResourceInstall } = require("./verify_windows_resource_install.cjs");
 // Runs the shipped ZIP's CutVoke.exe on Windows, with no development runtimes
 // on the app's PATH. Playwright drives its actual, visible Electron window.
@@ -274,6 +275,7 @@ async function main() {
     report.exportProbe = probe;
     report.checks.guiExportAndFullVideoAudioDecode = true;
     report.transitionClock = await verifyNativeTransition({ origin, engine, ffmpeg, out, env, dataPath: runtime.dataPath });
+    report.speedCurve = await verifyNativeSpeedCurve({ origin, ffmpeg, ffprobe, out, env });
     report.captionFonts = await verifyNativeCaptionFonts({ origin, engine, ffmpeg, out, env, dataPath: runtime.dataPath, assets: path.join(folder, "resources/engine/_internal/cutvoke/assets") });
     report.checks.packagedCaptionColdExport = true;
     report.checks.threeShotTransitionClockAndPixels = true;
