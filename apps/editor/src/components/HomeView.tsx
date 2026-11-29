@@ -45,7 +45,9 @@ function unnamedLabel(iso: string): string {
   return tr("未命名工程 {0}-{1}", mm, dd);
 }
 
-export function HomeView() {
+export function HomeView({ onConvertedPackageWarnings }: {
+  onConvertedPackageWarnings: (projectId: string, warnings: string[]) => void;
+}) {
   useLocale();
   const { state, dispatch } = useEditor();
   const [name, setName] = useState("");
@@ -75,16 +77,10 @@ export function HomeView() {
     void loadProjects(dispatch);
   }, [dispatch]);
 
-  const enterEditor = (projectId: string, projectName: string, warnings: string[] = []) => {
+  const enterEditor = (projectId: string, projectName: string) => {
     dispatch({ type: "PROJECT_NAME_SET", name: projectName });
     dispatch({ type: "VIEW_SET", view: "editor" });
-    void selectProject(dispatch, projectId, projectName).then(ready => {
-      // Project refresh writes “ready”; show import warnings after that so
-      // conversion navigation does not hide them with the home view.
-      if (ready && warnings.length) {
-        dispatch({ type: "STATUS_SET", severity: "warn", text: warnings.join(" · ") });
-      }
-    });
+    void selectProject(dispatch, projectId, projectName);
   };
 
   const handleCreate = async () => {
@@ -173,8 +169,10 @@ export function HomeView() {
       if (!alive.current) return;
       conversionDialog.current?.close();
       setConversion(null);
-      enterEditor(result.projectId, result.name || result.projectId,
-        conversion.source.kind === "package" ? result.warnings : undefined);
+      if (conversion.source.kind === "package" && result.warnings?.length) {
+        onConvertedPackageWarnings(result.projectId, result.warnings);
+      }
+      enterEditor(result.projectId, result.name || result.projectId);
     } catch (error) {
       if (alive.current) {
         showError(dispatch, error);

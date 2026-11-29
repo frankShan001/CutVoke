@@ -95,7 +95,17 @@ for (const legacy of [false, true]) {
       const dialog = page.getByRole("dialog", { name: "旧工程需要转换" });
       await dialog.getByRole("button", { name: "转换副本并打开", exact: true }).click();
       await expect(page.getByRole("heading", { name: "时间线", exact: true })).toBeVisible();
-      await expect(page.locator(".statusbar__msg--warn")).toContainText(effectId);
+      const notice = page.locator(".package-import-notice");
+      await expect(notice).toContainText(effectId);
+      // This real project triggers the continuous-preview fallback. Its status
+      // warning must be allowed to appear without hiding the import warning.
+      await expect(page.locator(".statusbar__msg--warn")).toContainText("连续预览失败，已切换到单帧预览");
+      await expect(notice).toContainText(effectId);
+      await page.getByRole("button", { name: "返回工程列表", exact: true }).click();
+      await page.getByRole("textbox", { name: "新工程名称", exact: true }).fill(`No package warnings ${root.slice(-6)}`);
+      await page.getByRole("button", { name: "创建工程", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "时间线", exact: true })).toBeVisible();
+      await expect(notice).toHaveCount(0);
     } else {
       await expect(page.locator(".home__pack-warnings")).toContainText(effectId);
     }
