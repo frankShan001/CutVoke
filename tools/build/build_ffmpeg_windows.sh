@@ -53,11 +53,13 @@ meson_library harfbuzz -Dfreetype=enabled -Dglib=disabled -Dgobject=disabled -Dc
 meson_library fribidi -Ddocs=false -Dbin=false -Dtests=false
 meson_library libass -Dtest=disabled -Dcompare=disabled -Dprofile=disabled -Dfuzz=disabled -Dcheckasm=disabled \
   -Dfontconfig=disabled -Ddirectwrite=enabled -Dcoretext=disabled -Dlibunibreak=disabled
+meson_library rubberband -Dauto_features=disabled -Dfft=builtin -Dresampler=builtin
+
 cd "$task_work/ffmpeg"
 ./configure --prefix="$task_prefix" --target-os=mingw32 --arch=x86_64 --cross-prefix=x86_64-w64-mingw32- \
   --pkg-config=pkg-config --pkg-config-flags=--static --disable-autodetect --disable-shared --enable-static \
   --disable-debug --disable-doc --disable-ffplay --enable-gpl --enable-version3 --enable-libx264 \
-  --enable-zlib --enable-libass --enable-libfreetype --enable-libharfbuzz --enable-libfribidi \
+  --enable-zlib --enable-libass --enable-libfreetype --enable-libharfbuzz --enable-libfribidi --enable-librubberband \
   --extra-cflags="-I$task_prefix/include -O2" --extra-ldflags="-L$task_prefix/lib $LDFLAGS" --extra-libs=-lstdc++
 cp ffbuild/config.log "$task_output/licenses/ffmpeg-config.log"
 make -j"$task_jobs"
@@ -69,7 +71,7 @@ cp "$task_root/tools/build/prepare_ffmpeg_sources.py" "$task_work/sources/"
 cp "$task_root/apps/desktop/ffmpeg-sources.json" "$task_output/licenses/"
 cp COPYING.GPLv3 "$task_output/licenses/FFmpeg-GPLv3.txt"
 cp LICENSE.md "$task_output/licenses/FFmpeg-LICENSE.md"
-for task_lib in zlib x264 freetype harfbuzz fribidi libass; do
+for task_lib in zlib x264 freetype harfbuzz fribidi libass rubberband; do
   mkdir -p "$task_output/licenses/$task_lib"
   find "$task_work/$task_lib" -maxdepth 2 -type f \( -iname '*license*' -o -iname 'copying*' -o -iname 'FTL.TXT' -o -iname 'GPLv2.TXT' \) \
     -exec cp '{}' "$task_output/licenses/$task_lib/" \;
