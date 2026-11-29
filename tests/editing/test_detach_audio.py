@@ -132,5 +132,109 @@ class DetachAudioTests(unittest.TestCase):
             self.assertEqual(service.get_project("detach-audio").revision, revision)
 
 
+    def test_detach_keeps_automated_gain_and_split_fade_in_full_and_ranged_exports(self) -> None:
+        from cutvoke.domain.rational import Rational
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "recording.mp4"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:s=160x90:r=24:d=5",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=5",
+                "-c:v", "libx264", "-c:a", "aac", str(source),
+            ], check=True, capture_output=True)
+
+            def rat(num, den=1):
+                return {"num": num, "den": den}
+
+            for scenario in ("volume", "split", "split-fade"):
+                with self.subTest(scenario=scenario), ProjectStore(str(root / (scenario + ".sqlite"))) as store:
+                    service = EditService(store=store)
+                    project_id = "detach-clock"
+                    service.create_project(project_id, width=160, height=90, fps=Rational.of(24))
+
+                    def project():
+                        return service.get_project(project_id)
+
+                    def edit(command_type, **payload):
+                        revision = project().revision
+                        return service.execute(Command(
+                            type=command_type, payload=payload, command_id=f"{command_type}-{revision}",
+                            project_id=project_id, expected_revision=revision,
+                            actor=Actor("human", "detach-test"),
+                        ))
+
+                    edit("track.add", trackId="video", kind="video")
+                    edit("clip.insert", trackId="video", clipId="shot", sourcePath=str(source),
+                         timelineStart=rat(0), timelineEnd=rat(3), sourceStart=rat(1, 4))
+                    clip_id = "shot"
+                    if scenario == "volume":
+                        edit("clip.keyframe", clipId=clip_id, param="opacity", time=0, value=1)
+                        for time, level in [(0, 0.2), (1.5, 1.0)]:
+                            edit("clip.keyframe", clipId=clip_id, param="volume", time=time,
+                                 value=level, interpolation="hold")
+                    else:
+                        if scenario == "split-fade":
+                            edit("clip.audio", clipId=clip_id, volume=0.8, fadeIn=2, fadeOut=0.7)
+                        edit("clip.split", clipId=clip_id, at=rat(3, 2))
+                        clip_id = project().sequence.tracks[0].clips[1].id
+
+                    renderer = RenderService()
+                    originally = project().sequence.to_dict()
+
+                    def pcm(label, **bounds):
+                        target = root / f"{scenario}-{label}.mp4"
+                        result = renderer.render(project(), str(target), **bounds)
+                        self.assertEqual(result["audio_start_time"], 0.0)
+                        self.assertEqual(result["video_start_time"], 0.0)
+                        expected = bounds.get("output_duration", 3.0)
+                        self.assertAlmostEqual(result["duration"], expected, delta=0.02)
+                        raw = subprocess.run([
+                            "ffmpeg", "-v", "error", "-xerror", "-i", str(target),
+                            "-vn", "-ac", "1", "-ar", "48000", "-f", "s16le", "-",
+                        ], check=True, capture_output=True).stdout
+                        return np.frombuffer(raw, dtype="<i2").astype(np.float64)
+
+                    whole_before = pcm("before")
+                    ranged_before = pcm("range-before", output_start=1.5, output_duration=1.0)
+                    original = next(clip for clip in project().sequence.tracks[0].clips if clip.id == clip_id)
+                    edit("clip.detachAudio", clipId=clip_id, audioTrackId="detached-track",
+                         audioClipId="detached-clip")
+                    video, audio = project().sequence.tracks
+                    detached = audio.clips[0]
+                    picture = next(clip for clip in video.clips if clip.id == clip_id)
+                    self.assertEqual(detached.asset_ref, original.asset_ref)
+                    self.assertEqual(detached.source_start, original.source_start)
+                    self.assertEqual(detached.timeline_start, original.timeline_start)
+                    self.assertEqual(detached.attached_to_clip_id, original.id)
+                    self.assertEqual(detached.audio_fade_offset, original.audio_fade_offset)
+                    self.assertEqual(detached.audio_fade_duration, original.audio_fade_duration)
+                    self.assertEqual(detached.keyframes,
+                                     {k: v for k, v in original.keyframes.items() if k == "volume"})
+                    self.assertEqual(picture.keyframes,
+                                     {k: v for k, v in original.keyframes.items() if k != "volume"})
+                    self.assertEqual(picture.volume, Rational.of(0))
+
+                    whole_after = pcm("after")
+                    ranged_after = pcm("range-after", output_start=1.5, output_duration=1.0)
+
+                    def assert_mix(before, after, times):
+                        self.assertEqual(len(before), len(after))
+                        for time in times:
+                            first = round(time * 48000)
+                            end = first + 3840
+                            before_seg, after_seg = before[first:end], after[first:end]
+                            ref_rms = float(np.sqrt(np.mean(before_seg ** 2)))
+                            result_rms = float(np.sqrt(np.mean(after_seg ** 2)))
+                            self.assertGreater(ref_rms, 100)
+                            self.assertAlmostEqual(result_rms / ref_rms, 1.0, delta=0.03)
+                            self.assertGreater(float(np.corrcoef(before_seg, after_seg)[0, 1]), 0.99)
+
+                    assert_mix(whole_before, whole_after, (0.3, 1.65, 2.2, 2.75))
+                    assert_mix(ranged_before, ranged_after, (0.15, 0.55, 0.8))
+                    edit("history.undo")
+                    self.assertEqual(project().sequence.to_dict(), originally)
+
+
 if __name__ == "__main__":
     unittest.main()
