@@ -1,4 +1,5 @@
 import { tr } from "../i18n";
+import type { PackageWarnings } from "./packageWarnings";
 import { getLocale } from "../i18n/locale";
 import { expandProject, reuseProjectStructure, type CompactProject } from "./projectSync";
 /** HTTP API 封装（与 src/cutvoke/interfaces/httpapi.py 对齐）。
@@ -741,12 +742,10 @@ export async function packageProject(
 }
 
 /** POST /packages/open 结果。 */
-export interface OpenPackageResult {
+export interface OpenPackageResult extends PackageWarnings {
   projectId: string;
   name: string;
   importedAssets: number;
-  /** 缺失素材/未知效果等非阻断警示。 */
-  warnings: string[];
 }
 
 /** POST /packages/open（body: {packagePath, targetDir?}）。解包并导入为新工程。 */

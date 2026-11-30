@@ -13,6 +13,8 @@ import { TopToolbar } from "./components/TopToolbar";
 import { StatusBar } from "./components/StatusBar";
 import { ErrorModal } from "./components/ErrorModal";
 import { HomeView } from "./components/HomeView";
+import { PackageWarning } from "./components/PackageWarning";
+import type { PackageWarnings } from "./lib/packageWarnings";
 import { TemplateGallery } from "./components/TemplateGallery";
 import { ExportDialog } from "./components/ExportDialog";
 import { EditLeaseNotice } from "./components/EditLeaseNotice";
@@ -52,7 +54,7 @@ function AppShell() {
   const { state, dispatch } = useEditor({ subscribeToClock: false });
   useTimelineClipboardShortcuts(state, dispatch);
   const preparation = useProjectPreparation();
-  const [packageNotice, setPackageNotice] = useState<{ projectId: string; warnings: string[] } | null>(null);
+  const [packageNotice, setPackageNotice] = useState<({ projectId: string } & PackageWarnings) | null>(null);
   useEffect(() => {
     if (state.view === "home") setPackageNotice(null);
   }, [state.view]);
@@ -243,7 +245,7 @@ function AppShell() {
     return (
       <>
       <div className="app-shell" inert={state.opening || undefined} aria-hidden={state.opening || undefined}>
-        <HomeView onConvertedPackageWarnings={(projectId, warnings) => setPackageNotice({ projectId, warnings })} />
+        <HomeView onConvertedPackageWarnings={(projectId, result) => setPackageNotice({ projectId, ...result })} />
         <ErrorModal />
         {state.templateOpen ? <TemplateGallery /> : null}
       </div>
@@ -273,7 +275,7 @@ function AppShell() {
       {packageNotice && state.currentId === packageNotice.projectId && (
         <div className="package-import-notice">
           <ul aria-live="polite">
-            {packageNotice.warnings.map(warning => <li key={warning}>{warning}</li>)}
+            {packageNotice.warnings.map((_, index) => <li key={index}><PackageWarning result={packageNotice} index={index} /></li>)}
           </ul>
           <button type="button" className="cv-btn cv-btn--sm" onClick={() => setPackageNotice(null)}>
             {tr("关闭")}
