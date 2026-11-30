@@ -243,7 +243,12 @@ class HttpApi:
                 self.service.get_project(project_id)
                 return self
             if project_id not in self._directory_apis:
-                self._directory_apis[project_id] = HttpApi(EditService(store=store), self.render,
+                # Modules are installed per profile. Keep the old directory
+                # library as a read-only fallback for this project alone.
+                project_service = EditService(
+                    store=store, effect_modules_dir=self.service.effect_modules.root,
+                    effect_modules_fallback_dir=store.root / "effect-modules")
+                self._directory_apis[project_id] = HttpApi(project_service, self.render,
                     logger=self.logger, limits=self.limiter.limits, session=self.session,
                     media_dir=str(store.root / "media"), _directory_owner=self)
             return self._directory_apis[project_id]

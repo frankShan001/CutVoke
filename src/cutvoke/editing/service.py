@@ -336,7 +336,8 @@ def _serialize_memory_lease(fn):
 
 class EditService:
     def __init__(self, store: Optional["ProjectStore"] = None,
-                 registry: Optional[EffectRegistry] = None, *, effect_modules_dir=None) -> None:
+                 registry: Optional[EffectRegistry] = None, *, effect_modules_dir=None,
+                 effect_modules_fallback_dir=None) -> None:
         # project_id -> Project
         self._projects: dict[str, Project] = {}
         # project_id -> {command_id: CommandResult}  幂等记录
@@ -361,7 +362,8 @@ class EditService:
         module_root = (Path(store_path).resolve().parent / "effect-modules"
                        if store_path and store_path != ":memory:" and not store_path.startswith("file:")
                        else Path.home() / ".cutvoke" / "data" / "effect-modules")
-        self.effect_modules = EffectModuleLibrary(effect_modules_dir or module_root)
+        self.effect_modules = EffectModuleLibrary(effect_modules_dir or module_root,
+                                                   fallback_root=effect_modules_fallback_dir)
         # 导出队列单例（V02）：懒创建，见 _get_export_queue / close。
         self._export_queue: Optional["ExportQueue"] = None
         self._export_queue_lock = threading.Lock()
