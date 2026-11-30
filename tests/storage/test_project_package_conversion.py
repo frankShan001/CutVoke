@@ -283,10 +283,18 @@ def test_http_package_import_warns_only_for_missing_effects(tmp_path, legacy, in
             assert status == 200, imported
             if installed:
                 assert imported["warnings"] == []
+                assert imported["warningDetails"] == []
             else:
                 assert len(imported["warnings"]) == 1
-                assert effect_id in imported["warnings"][0]
-                assert "cutvoke.transition.crossfade" not in imported["warnings"][0]
+                assert imported["warningDetails"] == [{
+                    "code": "MISSING_INSTALLED_EFFECTS",
+                    "warningIndex": 0,
+                    "effectIds": [effect_id],
+                }]
+                assert imported["warnings"][0] == (
+                    "工程引用了未安装的效果（已保留，安装对应效果后重启 CutVoke）："
+                    + effect_id
+                )
             project = store.load(imported["projectId"])
             fx = project.sequence.tracks[0].clips[0].effects
             assert fx[1] == {"effectId": effect_id, "version": "1.0.0", "params": {"duration": .6}}

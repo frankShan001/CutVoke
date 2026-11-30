@@ -763,6 +763,7 @@
   "工程已修改，以上是旧版本的分析。": "El proyecto cambió; estas medidas corresponden a una revisión anterior.",
   "工程已变化，请重新发起": "El proyecto cambió; crea otra solicitud",
   "工程库目录": "Carpeta de proyectos",
+  "工程引用了未安装的效果。效果引用已保留，请安装下列效果并重启 CutVoke。": "Este proyecto usa efectos que no están instalados. Se han conservado sus referencias. Instala los siguientes efectos y reinicia CutVoke.",
   "工程或选择已变化，请重新预览后确认。": "El proyecto o la selección han cambiado. Vuelve a previsualizar antes de confirmar.",
   "工程检查有提醒，请查看原始诊断。": "La revisión del proyecto detectó un problema. Consulta el diagnóstico original.",
   "工程目录": "Carpeta del proyecto",

@@ -2947,7 +2947,13 @@ class HttpApi:
             # imported project and surface missing dependencies without loading
             # effects from the package or changing strict export behavior.
             unknown = scan_unknown_effects(imported, set(self.service._effects.ids()))
+            warning_details = []
             if unknown:
+                warning_details.append({
+                    "code": "MISSING_INSTALLED_EFFECTS",
+                    "warningIndex": len(warnings),
+                    "effectIds": unknown,
+                })
                 warnings = [*warnings,
                     "工程引用了未安装的效果（已保留，安装对应效果后重启 CutVoke）："
                     + ", ".join(unknown)]
@@ -2961,6 +2967,7 @@ class HttpApi:
                 "name": imported.name,
                 "importedAssets": len(asset_ids),
                 "warnings": warnings,
+                "warningDetails": warning_details,
             }
 
         # 只读检查（J10）：GET /api/v1/packages/inspect?path=<pkg>

@@ -7,7 +7,7 @@ import * as jsx from 'react/jsx-runtime';
 import { create, act } from 'react-test-renderer';
 import ts from 'typescript';
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-async function harness({ status = 'legacy', deferred = false, failure = false, inspectDeferred = false } = {}) {
+async function harness({ status = 'legacy', deferred = false, failure = false, inspectDeferred = false, packageWarnings = {} } = {}) {
   const calls = [];
   let resolveInspect;
   const inspectionDone = new Promise(resolve => { resolveInspect = resolve; });
@@ -21,20 +21,21 @@ async function harness({ status = 'legacy', deferred = false, failure = false, i
     'lucide-react': new Proxy({}, { get: () => () => null }),
     '../store/editor': { useEditor: () => ({ state: { projects: [{ id: 'old', name: 'Old' }] }, dispatch: a => calls.push(a) }), showError: (_, e) => calls.push(['error', String(e)]) },
     '../store/actions': { loadProjects: async () => {}, selectProject: (...a) => calls.push(['select', a[1]]), createProject() {}, renameProject() {} },
-    '../lib/api': { invalidateProject() {}, openPackage: async path => { calls.push(["package-open", path]); return {projectId:"imported",name:"Imported",warnings:[]}; } },
+    '../lib/api': { invalidateProject() {}, openPackage: async path => { calls.push(["package-open", path]); return {projectId:"imported",name:"Imported",warnings:[],...packageWarnings}; } },
     '../lib/projectDirectories': {
       inspectProjectFormat: async source => { calls.push(['inspect', source]); if (inspectDeferred) await inspectionDone; return inspected; },
       openProjectDirectory: async () => { calls.push(['open']); return inspected; },
-      convertProjectCopy: async (source, token) => { calls.push(['convert', source, token]); if (failure) throw Error('stale'); if (deferred) await done; return { projectId: 'copy', name: 'Copy' }; },
+      convertProjectCopy: async (source, token) => { calls.push(['convert', source, token]); if (failure) throw Error('stale'); if (deferred) await done; return { projectId: 'copy', name: 'Copy', ...packageWarnings }; },
     },
     './CacheSettings': { CacheSettings: () => null }, './LanguageSelect': { LanguageSelect: () => null },
+    './PackageWarning': { PackageWarning: ({ result, index }) => result.warnings[index] },
   };
   const source = readFileSync(new URL('../src/components/HomeView.tsx', import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } });
   const exports = {};
   runInNewContext(outputText, { exports, require: name => { assert.ok(dependencies[name], name); return dependencies[name]; }, window: {}, Date });
   let tree;
-  await act(async () => { tree = create(React.createElement(exports.HomeView), { createNodeMock: node => node.type === 'dialog' ? { open: false, showModal() { this.open = true; }, close() { this.open = false; } } : null }); });
+  await act(async () => { tree = create(React.createElement(exports.HomeView, { onConvertedPackageWarnings: (projectId, result) => calls.push(['warnings', projectId, result]) }), { createNodeMock: node => node.type === 'dialog' ? { open: false, showModal() { this.open = true; }, close() { this.open = false; } } : null }); });
   const button = label => tree.root.findAllByType('button').find(b => b.children.includes(label));
   return { calls, tree,
     recent: () => act(async () => tree.root.findByProps({ className: 'home__item-main' }).props.onClick()),
@@ -122,4 +123,16 @@ test('duplicate package click inspects once; unmount blocks delayed inspection i
   assert.equal(h.calls.filter(x => x[0] === 'inspect').length, 1);
   await h.unmount(); await h.inspectResolve();
   assert.equal(h.calls.filter(x => x[0] === 'package-open').length, 0);
+});
+
+test('converted package forwards structured details together with the legacy warning', async () => {
+  const warnings = ['missing test effect'];
+  const warningDetails = [{ code: 'MISSING_INSTALLED_EFFECTS', warningIndex: 0, effectIds: ['effect.test'] }];
+  const h = await harness({ packageWarnings: { warnings, warningDetails } });
+  await h.package(); await h.convert();
+  const actual = h.calls.find(x => x[0] === 'warnings');
+  assert.equal(actual[1], 'copy');
+  assert.equal(actual[2].warnings, warnings);
+  assert.equal(actual[2].warningDetails, warningDetails);
+  await h.unmount();
 });

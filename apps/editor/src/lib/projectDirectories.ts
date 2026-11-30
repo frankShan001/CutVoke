@@ -1,4 +1,5 @@
 import { previewRequest } from "./previewPreparation";
+import type { PackageWarnings } from "./packageWarnings";
 export interface ProjectDirectory {
   projectId: string;
   storageKind: "legacy" | "directory";
@@ -25,7 +26,7 @@ export interface ProjectFormatInspection {
   name: string;
 }
 export type ProjectOpenSource = { kind: "directory"; path: string } | { kind: "recent"; projectId: string } | { kind: "package"; path: string };
-export interface OpenedProject { projectId: string; name: string; directory?: string; warnings?: string[] }
+export interface OpenedProject extends Partial<PackageWarnings> { projectId: string; name: string; directory?: string }
 export function inspectProjectFormat(source: ProjectOpenSource) {
   if (source.kind === "package") return previewRequest<ProjectFormatInspection>("packages/format/inspect", undefined, { path: source.path });
   return source.kind === "directory"
