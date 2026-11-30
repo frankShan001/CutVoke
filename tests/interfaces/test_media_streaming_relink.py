@@ -118,11 +118,13 @@ def test_folder_preview_detects_ambiguity_and_verified_apply_rejects_wrong_conte
         Path(asset['path']).unlink();return asset
     first=upload('day1/a.png',red);second=upload('b.png',blue)
     manifest={'files':[{'fileId':'one','relativePath':'folder/day1/a.png','size':length},
+        {'fileId':'alternative','relativePath':'backup/a.png','size':length},
         {'fileId':'two','relativePath':'folder1/b.png','size':length},{'fileId':'three','relativePath':'folder2/b.png','size':length}]}
     status,result=request(port,'POST','/api/v1/assets/relink/scan',json.dumps(manifest).encode(),{'Content-Type':'application/json'})
     assert status==200,result
     rows={row['assetId']:row for row in result['items']}
-    assert rows[first['assetId']]['status']=='matched'
+    assert rows[first['assetId']]['status']=='ambiguous'
+    assert [item['fileId'] for item in rows[first['assetId']]['candidates']]==['one','alternative']
     assert rows[second['assetId']]['status']=='ambiguous'
     path=f"/api/v1/assets/{first['assetId']}/relink?name=a.png&verifyIdentity=1"
     status,error=request(port,'POST',path,blue)

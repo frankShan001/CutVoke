@@ -82,11 +82,11 @@ test("a valid video above 16 MiB uploads and relinks through the Web controls", 
 test("folder scan previews ambiguity and legacy confirmation before restoring selected media", async ({ page, request }) => {
   test.setTimeout(120000);
   const project = await open(page, request);
-  const upload = async (name: string) => {
-    const response = await request.post(`/api/v1/assets?name=${name}&projectId=${encodeURIComponent(project.id)}`, { data: readFileSync(sticker), headers: { "Content-Type": "application/octet-stream" } });
+  const upload = async (name: string, relativePath = name) => {
+    const response = await request.post(`/api/v1/assets?name=${name}&relativePath=${encodeURIComponent(relativePath)}&projectId=${encodeURIComponent(project.id)}`, { data: readFileSync(sticker), headers: { "Content-Type": "application/octet-stream" } });
     expect(response.ok(), await response.text()).toBeTruthy(); return response.json();
   };
-  const known = await upload("known.png"), legacy = await upload("legacy.png");
+  const known = await upload("known.png", "day1/known.png"), legacy = await upload("legacy.png");
   const directory = await (await request.get(`/api/v1/projects/${project.id}/directory`)).json();
   expect(directory.storageKind).toBe("directory");
   const database = join(directory.directory, "project-v2.sqlite");
@@ -94,8 +94,8 @@ test("folder scan previews ambiguity and legacy confirmation before restoring se
   execFileSync("python", ["-c", "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1]+'?mode=rw',uri=True); c.execute('UPDATE cv2_assets SET sha256=NULL WHERE asset_id=?',(sys.argv[2],)); c.commit(); c.close()", database, legacy.assetId]);
   unlinkSync(known.path); unlinkSync(legacy.path);
   const folder = join(evidence, "relink-folder");
-  mkdirSync(join(folder, "a"), { recursive: true }); mkdirSync(join(folder, "b"), { recursive: true });
-  copyFileSync(sticker, join(folder, "a", "known.png")); copyFileSync(sticker, join(folder, "b", "known.png"));
+  mkdirSync(join(folder, "a", "day1"), { recursive: true }); mkdirSync(join(folder, "b"), { recursive: true });
+  copyFileSync(sticker, join(folder, "a", "day1", "known.png")); copyFileSync(sticker, join(folder, "b", "known.png"));
   copyFileSync(sticker, join(folder, "legacy.png"));
   await page.reload();
   await page.getByRole("button", { name: `打开工程 ${project.name}`, exact: true }).click();
@@ -109,7 +109,10 @@ test("folder scan previews ambiguity and legacy confirmation before restoring se
   const legacyRow = panel.getByText("legacy.png", { exact: true }).locator("..");
   await expect(legacyRow.getByRole("checkbox")).not.toBeChecked();
   await expect(knownRow.getByRole("checkbox")).not.toBeChecked();
-  await knownRow.getByRole("combobox").selectOption({ label: "relink-folder/a/known.png" });
+  await expect(knownRow.getByRole("combobox").locator("option")).toHaveText([
+    "请选择候选文件", "relink-folder/a/day1/known.png", "relink-folder/b/known.png",
+  ]);
+  await knownRow.getByRole("combobox").selectOption({ label: "relink-folder/b/known.png" });
   await knownRow.getByRole("checkbox").check();
   await legacyRow.getByRole("combobox").selectOption({ label: "relink-folder/legacy.png" });
   await legacyRow.getByText("预览并核对候选文件", { exact: true }).click();
