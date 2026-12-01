@@ -1,14 +1,17 @@
-"""Bounded canonical-source installation; probe bytes are NOT installation evidence.
+"""Bounded installation from approved Ubuntu archives, with a same-bytes timeout fallback.
 
 Run after an authenticated, fail-on-any-error apt update, inside the workflow's
 9-minute process-group deadline. Only task-local source/index copies are changed.
-The final apt update/install performs normal Release/Packages/deb authentication.
+Both routes preserve APT Release/Packages/deb authentication. Probe bytes are not install evidence.
 """
+from datetime import datetime, timedelta, timezone
+import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import tempfile
+import os
 from urllib.parse import urlsplit
 
 MIRROR_URI = 'mirror+file:/etc/apt/apt-mirrors.txt'
@@ -17,6 +20,10 @@ PROBE_BYTES = 1024 * 1024
 
 class _ProbeTimeout(ValueError):
     """Curl reported its bounded transfer timeout (exit 28)."""
+
+
+class _CanonicalTimeout(RuntimeError):
+    """The configured HTTPS archive timed out on both bounded attempts."""
 
 
 def candidates(text):
@@ -112,6 +119,8 @@ def select(urls, filename, size, directory, probe_fn=probe):
             print(json.dumps({'mirror': canonical, 'probe': 'retry', 'attempt': 2,
                               'curlExit': 28}), flush=True)
             elapsed = probe_fn(canonical, filename, size, directory)
+    except _ProbeTimeout as exc:
+        raise _CanonicalTimeout('Canonical transfer qualification failed after two timeouts; no fallback or installation inside select') from exc
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({'mirror': canonical, 'probe': 'failed', 'reason': str(exc)}), flush=True)
         raise RuntimeError('Canonical transfer qualification failed; no fallback or installation') from exc
@@ -157,6 +166,134 @@ def source_copy(etc, target, selected):
             '-o', f'Dir::Etc::sourceparts={copied}', '-o', f'Dir::State::lists={lists}']
 
 
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def snapshot_sources(root, destination, etc=Path('/etc/apt')):
+    lists = root / "lists"
+    archives = root / "archives"
+    for p in (root, lists, archives, lists/"partial", archives/"partial"):
+        p.mkdir(mode=0o755)
+    original = etc / "sources.list"
+    require(not original.exists() or not any(
+        line.strip() and not line.lstrip().startswith("#")
+        for line in original.read_text().splitlines()
+    ), "unexpected legacy APT source")
+    parts = etc / "sources.list.d"
+    # Both plans use only this isolated, Ubuntu-keyring-bound configuration.
+    # Do not admit the hosted image's unrelated third-party source files.
+    text = (parts / "ubuntu.sources").read_text()
+    suites = set()
+    blocks = []
+    for stanza in re.split(r"\n\s*\n", text.strip()):
+        lines = [line for line in stanza.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        if not lines:
+            continue
+        entries = [line.split(": ", 1) for line in lines]
+        require(all(len(pair) == 2 for pair in entries), "unexpected APT header")
+        fields = dict(entries)
+        require(len(fields) == len(entries) and fields.get("Signed-By") == "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+                and fields.get("Types") == "deb"
+                and fields.get("URIs") in {MIRROR_URI, "http://security.ubuntu.com/ubuntu/",
+                                           "https://security.ubuntu.com/ubuntu/"}
+                and set(fields) <= {"Types","URIs","Suites","Components","Signed-By"},
+                "unexpected hosted runner APT configuration")
+        pockets = fields["Suites"].split()
+        require(not (set(pockets) & suites) and len(set(pockets)) == len(pockets),
+                "duplicate Ubuntu archive suite")
+        require(fields["URIs"] == MIRROR_URI or pockets == ["noble-security"],
+                "unexpected dedicated Ubuntu security suite")
+        suites.update(pockets)
+        if destination is not None:
+            fields["URIs"] = destination
+        blocks.append("\n".join(f"{k}: {v}" for k, v in fields.items()))
+    require(suites == {"noble","noble-updates","noble-backports","noble-security"},
+            "required Noble archive suites, including security, missing")
+    (root/"ubuntu.sources").write_text("\n\n".join(blocks)+"\n")
+    opts = ["-o",f"Dir::Etc::sourcelist={root/'ubuntu.sources'}",
+            "-o","Dir::Etc::sourceparts=-",
+            "-o",f"Dir::State::lists={lists}",
+            "-o",f"Dir::Cache::archives={archives}",
+            "-o","Dir::Cache::pkgcache=","-o","Dir::Cache::srcpkgcache=",
+            "-o","APT::Update::Error-Mode=any","-o","Acquire::Retries=1",
+            "-o","Acquire::http::Timeout=25","-o","Acquire::https::Timeout=25",
+            "-o","Acquire::Languages=none","-o","APT::Get::AllowUnauthenticated=false",
+            "-o","Acquire::AllowInsecureRepositories=false",
+            "-o","Acquire::AllowDowngradeToInsecureRepositories=false",
+            "-o", "Acquire::Check-Valid-Until=true", "-o", "Acquire::Check-Date=true"]
+    return opts
+
+
+def command(args, collect=False):
+    p = subprocess.run(args, check=True, capture_output=collect, text=True)
+    return p.stdout if collect else ""
+
+
+def planned_packages(out, expected_version):
+    installed, removed = {}, []
+    for line in out.splitlines():
+        if line.startswith("Remv "):
+            removed.append(line)
+        if line.startswith("Inst "):
+            m = re.fullmatch(r"Inst (\S+) (?:\[[^]]+\] )?\((\S+) .*\)(?: \[.*\])?",line)
+            require(m, "unexpected simulated install row")
+            name, row_version = m.groups()
+            require(name not in installed, "duplicate planned package")
+            installed[name] = row_version
+    require(not removed and installed.get("ffmpeg") == expected_version,
+            "expected exact FFmpeg and no package removals")
+    return installed
+
+
+def package_identities(packages, opts, apt=command):
+    manifest = []
+    # Fetch all planned identities from authenticated apt metadata.
+    for n, v in sorted(packages.items()):
+        text = apt(["apt-cache",*opts,"show","--no-all-versions",f"{n}={v}"],True)
+        rows = set()
+        for block in text.strip().split("\n\n"):
+            fields = dict(line.split(": ",1) for line in block.splitlines() if ": " in line
+                          and not line.startswith(" "))
+            if fields.get("Package") == n.split(":")[0] and fields.get("Version") == v:
+                vals = tuple(fields.get(k,"") for k in ("Architecture","Filename","Size","SHA256"))
+                require(vals[0] in {"amd64","all"} and re.fullmatch(r"pool/(?:[A-Za-z0-9.+~_-]+/)+[A-Za-z0-9.+~_-]+\.deb", vals[1])
+                        and re.fullmatch(r"[1-9][0-9]*", vals[2]) and re.fullmatch(r"[0-9a-f]{64}",vals[3]),
+                        "missing authenticated package hash")
+                rows.add(vals)
+        require(len(rows)==1, "missing or inconsistent authenticated package metadata")
+        manifest.append((n,v,*rows.pop()))
+    return manifest
+
+
+def install_snapshot(root, version, apt=command):
+    # The workflow's fail-on-any-error APT update must already have succeeded.
+    # Never accept older or changed bytes simply because a snapshot is signed.
+    stamp = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y%m%dT%H%M%SZ")
+    uri = f"https://snapshot.ubuntu.com/ubuntu/{stamp}/"
+    require(os.geteuid() == 0, "snapshot installation requires the CI runner")
+    live = snapshot_sources(root / "live", None)
+    opts = snapshot_sources(root / "snapshot", uri)
+    for source in (live, opts):
+        apt(["apt-get", *source, "update"])
+    live_policy = apt(["apt-cache", *live, "policy", "ffmpeg"], True)
+    policy = apt(["apt-cache", *opts, "policy", "ffmpeg"], True)
+    candidate = r"(?m)^\s*Candidate: " + re.escape(version) + r"\s*$"
+    require(re.search(candidate, live_policy) and re.search(candidate, policy)
+            and re.search(r"(?m)^\s+\d+\s+" + re.escape(uri.rstrip("/")) +
+                          r"/?\s+noble(?:-[a-z]+)?/[^\s]+\s", policy),
+            "snapshot is not the approved source for the live FFmpeg version")
+    names = []
+    for sources in (live, opts):
+        plan = apt(["apt-get", *sources, "--simulate", "install", f"ffmpeg={version}"], True)
+        names.append(package_identities(planned_packages(plan, version), sources, apt))
+    require(names[0] == names[1], "authenticated live and snapshot dependency identities differ")
+    print(json.dumps({"snapshot": stamp, "matchedPackages": len(names[0]),
+                      "closureSha256": hashlib.sha256(json.dumps(names[0]).encode()).hexdigest()}), flush=True)
+    apt(["apt-get", *opts, "install", "--yes", "--no-remove", f"ffmpeg={version}"])
+
+
 def main():
     run = subprocess.run
     def command(args, timeout=60):
@@ -172,13 +309,20 @@ def main():
     print(command(['apt-get', '--simulate', 'install', '-y', 'ffmpeg']), flush=True)
     with tempfile.TemporaryDirectory(prefix='cutvoke-apt-') as temp:
         root = Path(temp)
-        selected = select(urls, filename, size, root)
+        try:
+            selected = select(urls, filename, size, root)
+        except _CanonicalTimeout:
+            print(json.dumps({'qualification': 'two canonical timeouts', 'route': 'authenticated snapshot parity'}),
+                  flush=True)
+            root.chmod(0o755)
+            install_snapshot(root, match[1])
+            return
         options = source_copy(Path('/etc/apt'), root, selected)
         options += ['-o', 'Acquire::Retries=1', '-o', 'Acquire::http::Timeout=30',
                     '-o', 'Acquire::https::Timeout=30', '-o', 'APT::Update::Error-Mode=any']
         print(json.dumps({'selected': selected, 'probePackage': filename,
                           'authentication': 'APT Release/Packages/deb validation, no overrides'}), flush=True)
-        # No fallback install loop. Any signature, update, solver or install error stops.
+        # Any signature, update, solver or install error stops; only probe timeouts can switch sources.
         # Only the workflow's process-group deadline terminates APT. An inner
         # direct-child timeout could orphan acquire/dpkg subprocesses.
         run(['apt-get', *options, 'update'], check=True)

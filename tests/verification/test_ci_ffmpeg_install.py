@@ -226,7 +226,7 @@ class MirrorInstall(unittest.TestCase):
                 for first, second in zip(*paths):
                     self.assertNotEqual(first, second)
 
-    def test_second_curl_timeout_is_terminal(self):
+    def test_only_second_curl_timeout_qualifies_for_snapshot(self):
         with tempfile.TemporaryDirectory() as d:
             calls = []
 
@@ -234,7 +234,7 @@ class MirrorInstall(unittest.TestCase):
                 calls.append(args[-1])
                 return SimpleNamespace(returncode=28, stdout='')
 
-            with self.assertRaisesRegex(RuntimeError, 'no fallback or installation') as error:
+            with self.assertRaises(guard._CanonicalTimeout) as error:
                 guard.select([EC2, ARCHIVE], 'file', 1900000, Path(d),
                              lambda *args: guard.probe(*args, run=curl))
             self.assertRegex(str(error.exception.__cause__), r'failed \(28\)')
@@ -343,3 +343,116 @@ class MirrorInstall(unittest.TestCase):
             self.assertEqual(result.count('URIs: '+ARCHIVE), 2)
             self.assertIn('Suites: noble-security', result)
             self.assertEqual(result.count('Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg'), 2)
+
+class SnapshotFallbackTests(unittest.TestCase):
+    version = '7:6.1.1-3ubuntu5'
+    plan = f'Inst ffmpeg ({version} Ubuntu:24.04/noble [amd64])\n'
+
+    def test_plan_checks_ffmpeg_version_independently_of_last_dependency(self):
+        dep = 'Inst libexample (9.2 Ubuntu:24.04/noble [amd64])\n'
+        self.assertEqual(guard.planned_packages(self.plan + dep, self.version),
+                         {'ffmpeg': self.version, 'libexample': '9.2'})
+        wrong = self.plan.replace(self.version, '9.2')
+        with self.assertRaisesRegex(ValueError, 'expected exact FFmpeg'):
+            guard.planned_packages(wrong + dep, self.version)
+
+    def test_main_dispatches_only_canonical_double_timeout(self):
+        def runner(args, **kwargs):
+            if args[:3] == ['apt-cache', 'policy', 'ffmpeg']:
+                return SimpleNamespace(stdout=f'  Candidate: {self.version}\n')
+            if args[:2] == ['apt-cache', 'show']:
+                return SimpleNamespace(stdout=METADATA)
+            if '--simulate' in args:
+                return SimpleNamespace(stdout=self.plan)
+            self.fail(f'unexpected process {args[0]}')
+        for exc, expect_fallback in ((guard._CanonicalTimeout('double timeout'), True),
+                                     (RuntimeError('TLS error'), False)):
+            with self.subTest(exc=exc), patch.object(guard.Path, 'read_text', return_value=ARCHIVE), \
+                    patch.object(guard, 'select', side_effect=exc), \
+                    patch.object(guard, 'install_snapshot') as fallback, \
+                    patch.object(guard.subprocess, 'run', side_effect=runner):
+                if expect_fallback:
+                    guard.main()
+                    fallback.assert_called_once()
+                    self.assertEqual(fallback.call_args.args[1], self.version)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        guard.main()
+                    fallback.assert_not_called()
+
+    def test_snapshot_uses_same_signed_identity_and_never_installs_on_mismatch(self):
+        for failure in (None, 'signature', 'source', 'version', 'live-version', 'hash', 'removal'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
+                uri = None
+                calls = []
+                def create(root, target):
+                    nonlocal uri
+                    if target is None:
+                        return ['-o', 'Live=yes']
+                    uri = target
+                    return ['-o', 'Snapshot=yes']
+
+                def apt(args, collect=False):
+                    calls.append(args)
+                    snap = 'Snapshot=yes' in args
+                    if args[-1] == 'update':
+                        self.assertTrue(snap or 'Live=yes' in args)
+                        if failure == 'signature' and snap:
+                            raise subprocess.CalledProcessError(100, args)
+                    elif 'policy' in args:
+                        self.assertTrue(snap or 'Live=yes' in args)
+                        effective = uri if snap and failure != 'source' else ARCHIVE
+                        mismatch = (snap and failure == 'version') or (not snap and failure == 'live-version')
+                        v = '7:6.1.2-1' if mismatch else self.version
+                        return f'  Candidate: {v}\n 500 {effective.rstrip("/")} noble/universe amd64 Packages\n'
+                    elif '--simulate' in args:
+                        return self.plan + ('Remv unrelated [2]\n' if failure == 'removal' and snap else '')
+                    elif 'show' in args:
+                        return METADATA.replace('a' * 64, 'b' * 64) if (failure == 'hash' and snap) else METADATA
+                    elif 'install' in args:
+                        self.assertIsNone(failure)
+                        self.assertTrue(snap and '--no-remove' in args)
+                        self.assertEqual(args[-1], f'ffmpeg={self.version}')
+                    else:
+                        self.fail(args)
+
+                with patch.object(guard, 'snapshot_sources', side_effect=create), \
+                        patch.object(guard.os, 'geteuid', return_value=0):
+                    if failure:
+                        with self.assertRaises((ValueError, subprocess.CalledProcessError)):
+                            guard.install_snapshot(Path(tmp), self.version, apt)
+                    else:
+                        guard.install_snapshot(Path(tmp), self.version, apt)
+                self.assertEqual(sum('--no-remove' in args for args in calls), int(failure is None))
+
+    def test_snapshot_source_keeps_all_pockets_and_cannot_disable_verification(self):
+        for source, valid in ((SOURCE, True),
+                              (SOURCE.replace('noble-security', 'noble'), False),
+                              (SOURCE + 'Trusted: yes\n', False)):
+            with self.subTest(valid=valid), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                parts = root / 'etc' / 'sources.list.d'
+                parts.mkdir(parents=True)
+                src = parts / 'ubuntu.sources'
+                src.write_text(source)
+                (parts / 'unrelated.list').write_text('deb https://example.invalid/ubuntu unrelated main\n')
+                target = root / 'target'
+                if not valid:
+                    with self.assertRaises(ValueError):
+                        guard.snapshot_sources(target, 'https://snapshot.ubuntu.com/ubuntu/test/', root / 'etc')
+                    continue
+                opts = guard.snapshot_sources(target, 'https://snapshot.ubuntu.com/ubuntu/test/', root / 'etc')
+                contents = (target / 'ubuntu.sources').read_text()
+                self.assertEqual(contents.count('URIs: https://snapshot.ubuntu.com/ubuntu/test/'), 2)
+                self.assertIn('Suites: noble-security', contents)
+                self.assertEqual(opts[::2], ['-o'] * (len(opts) // 2))
+                self.assertIn('Acquire::Check-Date=true', opts[1::2])
+                self.assertIn('Acquire::Check-Valid-Until=true', opts[1::2])
+                self.assertIn('APT::Get::AllowUnauthenticated=false', opts)
+                self.assertIn('Dir::Etc::sourceparts=-', opts)
+                self.assertFalse((target / 'unrelated.list').exists())
+                live = root / 'live'
+                guard.snapshot_sources(live, None, root / 'etc')
+                self.assertIn(guard.MIRROR_URI, (live / 'ubuntu.sources').read_text())
+                self.assertFalse((live / 'unrelated.list').exists())
+                self.assertEqual(src.read_text(), source)
