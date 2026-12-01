@@ -1,7 +1,7 @@
 """Stage one verified Mac archive on an existing bound release draft only."""
 
 from argparse import ArgumentParser
-from http.client import HTTPSConnection
+from http.client import HTTPException, HTTPSConnection
 import json
 import os
 import re
@@ -12,6 +12,10 @@ from draft_contract import Identity, REPO, bind_draft, require, verify_archive, 
 
 ROOT = f"/repos/{REPO}"
 MAX_RESPONSE = 2**20
+
+
+class UncertainUpload(RuntimeError):
+    """No dependable POST response; re-read the bound draft without retrying."""
 
 
 class GitHubDraftTransport:
@@ -54,8 +58,13 @@ class GitHubDraftTransport:
 
     def upload(self, identity, archive, size):
         query = urlencode({"name": identity.filename})
-        status, payload = self._request("uploads.github.com", f"{ROOT}/releases/{identity.release_id}/assets?{query}",
-                                        archive=archive, size=size)
+        try:
+            status, payload = self._request("uploads.github.com", f"{ROOT}/releases/{identity.release_id}/assets?{query}",
+                                            archive=archive, size=size)
+        except (HTTPException, OSError, ValueError) as error:
+            raise UncertainUpload("GitHub upload response was lost or unreadable") from error
+        if status >= 500 or status == 422:
+            raise UncertainUpload(f"GitHub upload returned HTTP {status}")
         require(status == 201, f"upload was not confirmed (HTTP {status}); inspect the draft before retrying")
         return payload
 
@@ -69,14 +78,30 @@ def draft_snapshot(transport, identity):
     return draft
 
 
+def matching_asset(draft, identity):
+    asset = next((a for a in draft["assets"] if a["name"] == identity.filename), None)
+    if asset and asset.get("state") == "starter" and type(asset.get("size")) is int and asset["size"] == 0:
+        asset_id = asset.get("id")
+        require(type(asset_id) is int and asset_id > 0, "incomplete asset has no valid ID")
+        raise ValueError(f"Draft {identity.release_id} contains empty starter asset {asset_id} ({identity.filename}); "
+                         "no asset was deleted or replaced")
+    return asset
+
+
 def stage(transport, identity, root):
     archive, size, digest = verify_archive(identity, root)
     draft = draft_snapshot(transport, identity)
-    existing = [a for a in draft["assets"] if a["name"] == identity.filename]
-    if existing:
-        staged = existing[0]  # Exact match can be resumed without mutating the draft.
-    else:
-        staged = transport.upload(identity, archive, size)
+    staged = matching_asset(draft, identity)
+    if staged is None:
+        try:
+            staged = transport.upload(identity, archive, size)
+        except UncertainUpload as error:
+            # A lost response may nonetheless have written the correct asset.
+            # Never repeat the POST; accept only a freshly re-read exact match.
+            staged = matching_asset(draft_snapshot(transport, identity), identity)
+            if staged is None:
+                raise UncertainUpload(f"No matching asset visible in draft {identity.release_id} after {error}; "
+                                      "original ZIP left untouched; no retry was attempted") from error
     verify_uploaded(identity, staged, size, digest)
     final = draft_snapshot(transport, identity)
     matches = [a for a in final["assets"] if a["name"] == identity.filename]

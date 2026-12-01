@@ -9,7 +9,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from draft_contract import Identity, PLATFORMS, REPO, SIGNED, require
-from stage import GitHubDraftTransport, stage
+from stage import GitHubDraftTransport, UncertainUpload, stage
 
 
 class Fake:
@@ -101,6 +101,33 @@ class StagingTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         stage(f, identity, root)
                     self.assertEqual(f.events, [])
+
+            receipt.write_text(json.dumps(info))
+            f = Fake(identity, size, sha)
+            def lost_response(_):
+                raise UncertainUpload("network lost after GitHub committed the upload")
+            f.after_upload = lost_response
+            self.assertEqual(stage(f, identity, root)["asset_id"], 500)
+            self.assertEqual(f.events.count("upload"), 1)
+
+            f = Fake(identity, size, sha)
+            def starter_response(state):
+                state.draft["assets"][0].update(state="starter", size=0, id=512, digest=None)
+                raise UncertainUpload("HTTP 502")
+            f.after_upload = starter_response
+            with self.assertRaisesRegex(ValueError, "Draft 101 contains empty starter asset 512"):
+                stage(f, identity, root)
+            self.assertEqual(f.events.count("upload"), 1)
+            self.assertTrue(archive.is_file())
+            with self.assertRaisesRegex(ValueError, "starter asset 512"):
+                stage(f, identity, root)
+            self.assertEqual(f.events.count("upload"), 1)
+
+            f = Fake(identity, size, sha)
+            with patch.object(f, "upload", side_effect=UncertainUpload("connection reset")) as write:
+                with self.assertRaisesRegex(UncertainUpload, "No matching asset visible"):
+                    stage(f, identity, root)
+            write.assert_called_once()
 
             t = GitHubDraftTransport("example_token")
             with patch.object(t, "_request", return_value=(302, None)):
