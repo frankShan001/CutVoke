@@ -222,7 +222,7 @@ def snapshot_sources(root, destination, etc=Path('/etc/apt')):
             "-o","Acquire::Languages=none","-o","APT::Get::AllowUnauthenticated=false",
             "-o","Acquire::AllowInsecureRepositories=false",
             "-o","Acquire::AllowDowngradeToInsecureRepositories=false",
-            "Acquire::Check-Valid-Until=true", "Acquire::Check-Date=true"]
+            "-o", "Acquire::Check-Valid-Until=true", "-o", "Acquire::Check-Date=true"]
     return opts
 
 
