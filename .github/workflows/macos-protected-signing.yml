@@ -1,0 +1,73 @@
+name: macOS protected signing verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful main-push macOS/Linux packaging run ID
+        required: true
+        type: string
+      source_commit:
+        description: Full source commit SHA of that main-push run
+        required: true
+        type: string
+      source_version:
+        description: Exact portable package version, e.g. 0.3.7
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: cutvoke-macos-protected-signing
+  cancel-in-progress: false
+
+jobs:
+  verify-and-sign:
+    name: Sign, notarize, and verify (${{ matrix.target }})
+    if: github.repository == 'frankShan001/CutVoke' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.event_name == 'workflow_dispatch'
+    environment: macos-signing
+    timeout-minutes: 80
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: macos-arm64, runner: macos-15 }
+          - { target: macos-x64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact main-push archive before loading any signing secret
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RAW_RUN: ${{ inputs.source_run }}
+          RAW_COMMIT: ${{ inputs.source_commit }}
+          RAW_VERSION: ${{ inputs.source_version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          [[ "$RAW_RUN" =~ ^[1-9][0-9]{0,17}$ && "$RAW_COMMIT" =~ ^[a-f0-9]{40}$ && "$RAW_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          source_data="$RUNNER_TEMP/source"
+          mkdir -m 700 "$source_data"
+          base="/repos/$GITHUB_REPOSITORY/actions"
+          gh api "$base/runs/$RAW_RUN" > "$source_data/run.json"
+          gh api "$base/runs/$RAW_RUN/artifacts?per_page=100" > "$source_data/artifacts.json"
+          args=("$source_data/run.json" "$source_data/artifacts.json" "$RAW_RUN" "$RAW_COMMIT" "$TARGET" "$RAW_VERSION")
+          tool="tools/build/macos_signing/prepare_macos_signing.py"
+          id="$(python3 "$tool" "${args[@]}")"
+          gh api "$base/artifacts/$id/zip" > "$source_data/input.zip"
+          python3 "$tool" "${args[@]}" --wrapper "$source_data/input.zip" --out "$RUNNER_TEMP/sign-stage" --extract
+      - name: Sign and notarize in a dedicated ephemeral keychain; no publication
+        env:
+          MACOS_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
+          MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
+          MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          MACOS_NOTARY_APP_PASSWORD: ${{ secrets.MACOS_NOTARY_APP_PASSWORD }}
+          MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
+          MACOS_CERT_SHA1: ${{ vars.MACOS_CERT_SHA1 }}
+        run: bash tools/build/macos_signing/protected_sign_and_notarize.sh
