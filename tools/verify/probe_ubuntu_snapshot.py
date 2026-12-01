@@ -114,7 +114,7 @@ def main():
             require(re.search(r"Candidate:\s*"+re.escape(EXPECTED_VERSION)+r"\s*$",policy,re.M),
                     "live or snapshot candidate changed; do not install")
             if label=="snapshot":
-                require(uri in policy, "snapshot was not used")
+                require(re.search(r"(?m)^\s+\d+\s+" + re.escape(uri.rstrip("/")) + r"/?\s+noble(?:-[a-z]+)?/[^\s]+\s", policy), "snapshot was not used")
         a=hashes(candidates(command(["apt-get",*live,"--simulate","install","ffmpeg"],True)),live)
         b=hashes(candidates(command(["apt-get",*snap,"--simulate","install","ffmpeg"],True)),snap)
         print(json.dumps({"matched":a==b,"packages":len(a),
