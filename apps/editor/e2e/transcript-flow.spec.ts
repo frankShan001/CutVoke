@@ -210,6 +210,64 @@ test(`transcript audition stops actual video and native audio at the selected wo
 
 }
 
+test('one late native resume restarts a word audition before any audible playback', async ({ page, request }) => {
+  await page.addInitScript(() => {
+    const qa = window as any;
+    qa.__cutvokeNativeStartupDiagnostics = true;
+    const voices: HTMLAudioElement[] = [];
+    const samples: Array<{time: number; cursor: number[]; rms: number}> = [];
+    const initialMuted: boolean[] = [];
+    const native = window.Audio;
+    qa.__warmResumeObservation = { voices, samples, initialMuted, injected: 0 };
+    window.Audio = new Proxy(native, { construct(target, args) {
+      const audio = Reflect.construct(target, args) as HTMLAudioElement;
+      const order = voices.push(audio) - 1;
+      const play = audio.play.bind(audio);
+      let calls = 0;
+      audio.play = async () => {
+        const call = ++calls;
+        if (call <= 3) initialMuted.push(audio.muted);
+        await play();
+        if (order === 1 && call === 2) {
+          qa.__warmResumeObservation.injected++;
+          await new Promise(resolve => setTimeout(resolve, 130));
+        }
+      };
+      return audio;
+    } });
+    window.addEventListener('cutvoke:transport-clock', (event: Event) => {
+      const { time, playing } = (event as CustomEvent).detail;
+      if (playing && voices.length === 2 && voices.every(audio => !audio.muted && !audio.paused)) {
+        const rms = Number((document.querySelector('[data-testid="live-audio-meter"]') as HTMLElement | null)?.dataset.rms ?? 0);
+        if (samples.length < 120) samples.push({time, cursor: voices.map(audio => audio.currentTime), rms});
+      }
+    });
+  });
+  const id = await fixture(request), panel = await open(page, id);
+  const before = await read(request, id);
+  await expect(page.getByTestId('live-audio-meter')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
+  await panel.locator('select').selectOption('words');
+  await panel.getByRole('button', { name: '你好', exact: true }).click();
+  await panel.getByRole('button', { name: '试听 3.00–3.50 秒', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__warmResumeObservation.samples.length), { intervals: [10, 20, 30] }).toBeGreaterThan(0);
+  await expect(page.locator('.player__play')).toHaveAttribute('aria-label', '播放');
+  const outcome = await page.evaluate(() => {
+    const qa = window as any, source = qa.__warmResumeObservation;
+    return { injected: source.injected, events: qa.__cutvokeNativeStartupEvidence().events,
+      muted: source.initialMuted, samples: source.samples, paused: source.voices.every((v: HTMLAudioElement) => v.paused),
+      cursors: source.voices.map((v: HTMLAudioElement) => v.currentTime) };
+  });
+  expect(outcome.injected).toBe(1);
+  expect(outcome.muted).toEqual([true, true, true, true, true, true]);
+  expect(outcome.events.filter((e: any) => e.reason === 'resume-drift-retry')).toHaveLength(1);
+  expect(outcome.events.filter((e: any) => e.reason === 'committed')).toHaveLength(1);
+  expect(outcome.samples.some((s: any) => s.time >= 3 && s.time < 3.5 && s.rms > 0)).toBe(true);
+  expect(outcome.samples[0].cursor.every((t: number) => t >= 3 && t < 3.14)).toBe(true);
+  expect(outcome.paused).toBe(true);
+  expect(outcome.cursors.every((t: number) => Math.abs(t - 3.5) < .1)).toBe(true);
+  expect((await read(request, id)).revision).toBe(before.revision);
+});
+
 test('locked downstream track blocks transcript preview and deletion', async ({ page, request }) => {
   const id = await fixture(request); await apply(request, id, 'track.update', { trackId: 'audio', locked: true });
   const before = await read(request, id); const panel = await open(page, id);
