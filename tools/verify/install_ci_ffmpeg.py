@@ -231,7 +231,7 @@ def command(args, collect=False):
     return p.stdout if collect else ""
 
 
-def planned_packages(out, version):
+def planned_packages(out, expected_version):
     installed, removed = {}, []
     for line in out.splitlines():
         if line.startswith("Remv "):
@@ -239,10 +239,10 @@ def planned_packages(out, version):
         if line.startswith("Inst "):
             m = re.fullmatch(r"Inst (\S+) (?:\[[^]]+\] )?\((\S+) .*\)(?: \[.*\])?",line)
             require(m, "unexpected simulated install row")
-            name, version = m.groups()
+            name, row_version = m.groups()
             require(name not in installed, "duplicate planned package")
-            installed[name] = version
-    require(not removed and installed.get("ffmpeg") == version,
+            installed[name] = row_version
+    require(not removed and installed.get("ffmpeg") == expected_version,
             "expected exact FFmpeg and no package removals")
     return installed
 

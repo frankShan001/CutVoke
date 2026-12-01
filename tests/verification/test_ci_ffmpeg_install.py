@@ -348,6 +348,14 @@ class SnapshotFallbackTests(unittest.TestCase):
     version = '7:6.1.1-3ubuntu5'
     plan = f'Inst ffmpeg ({version} Ubuntu:24.04/noble [amd64])\n'
 
+    def test_plan_checks_ffmpeg_version_independently_of_last_dependency(self):
+        dep = 'Inst libexample (9.2 Ubuntu:24.04/noble [amd64])\n'
+        self.assertEqual(guard.planned_packages(self.plan + dep, self.version),
+                         {'ffmpeg': self.version, 'libexample': '9.2'})
+        wrong = self.plan.replace(self.version, '9.2')
+        with self.assertRaisesRegex(ValueError, 'expected exact FFmpeg'):
+            guard.planned_packages(wrong + dep, self.version)
+
     def test_main_dispatches_only_canonical_double_timeout(self):
         def runner(args, **kwargs):
             if args[:3] == ['apt-cache', 'policy', 'ffmpeg']:
