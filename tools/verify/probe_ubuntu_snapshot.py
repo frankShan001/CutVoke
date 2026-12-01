@@ -26,11 +26,15 @@ def apt_sources(root, destination):
     text = Path("/etc/apt/sources.list.d/ubuntu.sources").read_text()
     suites = set()
     blocks = []
-    for stanza in text.strip().split("\n\n"):
-        fields = dict(line.split(": ", 1) for line in stanza.splitlines()
-                      if line and not line.startswith("#"))
-        require(fields["Signed-By"] == KEYRING and fields["Types"] == "deb"
-                and fields["URIs"] == MIRROR
+    for stanza in re.split(r"\n\s*\n", text.strip()):
+        lines = [line for line in stanza.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+        if not lines:
+            continue
+        entries = [line.split(": ", 1) for line in lines]
+        require(all(len(pair) == 2 for pair in entries), "unexpected APT header")
+        fields = dict(entries)
+        require(len(fields) == len(entries) and fields.get("Signed-By") == KEYRING
+                and fields.get("Types") == "deb" and fields.get("URIs") == MIRROR
                 and set(fields) <= {"Types","URIs","Suites","Components","Signed-By"},
                 "unexpected hosted runner APT configuration")
         suites.update(fields["Suites"].split())
