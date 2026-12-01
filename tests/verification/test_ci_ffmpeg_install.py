@@ -373,12 +373,14 @@ class SnapshotFallbackTests(unittest.TestCase):
                     fallback.assert_not_called()
 
     def test_snapshot_uses_same_signed_identity_and_never_installs_on_mismatch(self):
-        for failure in (None, 'signature', 'source', 'version', 'hash', 'removal'):
+        for failure in (None, 'signature', 'source', 'version', 'live-version', 'hash', 'removal'):
             with self.subTest(failure=failure), tempfile.TemporaryDirectory() as tmp:
                 uri = None
                 calls = []
                 def create(root, target):
                     nonlocal uri
+                    if target is None:
+                        return ['-o', 'Live=yes']
                     uri = target
                     return ['-o', 'Snapshot=yes']
 
@@ -386,13 +388,14 @@ class SnapshotFallbackTests(unittest.TestCase):
                     calls.append(args)
                     snap = 'Snapshot=yes' in args
                     if args[-1] == 'update':
-                        self.assertTrue(snap)
-                        if failure == 'signature':
+                        self.assertTrue(snap or 'Live=yes' in args)
+                        if failure == 'signature' and snap:
                             raise subprocess.CalledProcessError(100, args)
                     elif 'policy' in args:
-                        self.assertTrue(snap)
-                        effective = ARCHIVE if failure == 'source' else uri
-                        v = '7:6.1.2-1' if failure == 'version' else self.version
+                        self.assertTrue(snap or 'Live=yes' in args)
+                        effective = uri if snap and failure != 'source' else ARCHIVE
+                        mismatch = (snap and failure == 'version') or (not snap and failure == 'live-version')
+                        v = '7:6.1.2-1' if mismatch else self.version
                         return f'  Candidate: {v}\n 500 {effective.rstrip("/")} noble/universe amd64 Packages\n'
                     elif '--simulate' in args:
                         return self.plan + ('Remv unrelated [2]\n' if failure == 'removal' and snap else '')
@@ -424,6 +427,7 @@ class SnapshotFallbackTests(unittest.TestCase):
                 parts.mkdir(parents=True)
                 src = parts / 'ubuntu.sources'
                 src.write_text(source)
+                (parts / 'unrelated.list').write_text('deb https://example.invalid/ubuntu unrelated main\n')
                 target = root / 'target'
                 if not valid:
                     with self.assertRaises(ValueError):
@@ -435,4 +439,10 @@ class SnapshotFallbackTests(unittest.TestCase):
                 self.assertIn('Suites: noble-security', contents)
                 self.assertIn('Acquire::Check-Valid-Until=true', opts)
                 self.assertIn('APT::Get::AllowUnauthenticated=false', opts)
+                self.assertIn('Dir::Etc::sourceparts=-', opts)
+                self.assertFalse((target / 'unrelated.list').exists())
+                live = root / 'live'
+                guard.snapshot_sources(live, None, root / 'etc')
+                self.assertIn(guard.MIRROR_URI, (live / 'ubuntu.sources').read_text())
+                self.assertFalse((live / 'unrelated.list').exists())
                 self.assertEqual(src.read_text(), source)

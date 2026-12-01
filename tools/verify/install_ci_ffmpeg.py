@@ -182,8 +182,8 @@ def snapshot_sources(root, destination, etc=Path('/etc/apt')):
         for line in original.read_text().splitlines()
     ), "unexpected legacy APT source")
     parts = etc / "sources.list.d"
-    require(not [f for f in parts.iterdir() if f.name != "ubuntu.sources"
-                 and f.suffix in {".list", ".sources"}], "unexpected additional APT sources")
+    # Both plans use only this isolated, Ubuntu-keyring-bound configuration.
+    # Do not admit the hosted image's unrelated third-party source files.
     text = (parts / "ubuntu.sources").read_text()
     suites = set()
     blocks = []
@@ -206,7 +206,8 @@ def snapshot_sources(root, destination, etc=Path('/etc/apt')):
         require(fields["URIs"] == MIRROR_URI or pockets == ["noble-security"],
                 "unexpected dedicated Ubuntu security suite")
         suites.update(pockets)
-        fields["URIs"] = destination
+        if destination is not None:
+            fields["URIs"] = destination
         blocks.append("\n".join(f"{k}: {v}" for k, v in fields.items()))
     require(suites == {"noble","noble-updates","noble-backports","noble-security"},
             "required Noble archive suites, including security, missing")
@@ -272,15 +273,19 @@ def install_snapshot(root, version, apt=command):
     stamp = (datetime.now(timezone.utc) - timedelta(hours=2)).strftime("%Y%m%dT%H%M%SZ")
     uri = f"https://snapshot.ubuntu.com/ubuntu/{stamp}/"
     require(os.geteuid() == 0, "snapshot installation requires the CI runner")
+    live = snapshot_sources(root / "live", None)
     opts = snapshot_sources(root / "snapshot", uri)
-    apt(["apt-get", *opts, "update"])
+    for source in (live, opts):
+        apt(["apt-get", *source, "update"])
+    live_policy = apt(["apt-cache", *live, "policy", "ffmpeg"], True)
     policy = apt(["apt-cache", *opts, "policy", "ffmpeg"], True)
-    require(re.search(r"(?m)^\s*Candidate: " + re.escape(version) + r"\s*$", policy)
+    candidate = r"(?m)^\s*Candidate: " + re.escape(version) + r"\s*$"
+    require(re.search(candidate, live_policy) and re.search(candidate, policy)
             and re.search(r"(?m)^\s+\d+\s+" + re.escape(uri.rstrip("/")) +
                           r"/?\s+noble(?:-[a-z]+)?/[^\s]+\s", policy),
             "snapshot is not the approved source for the live FFmpeg version")
     names = []
-    for sources in ([], opts):
+    for sources in (live, opts):
         plan = apt(["apt-get", *sources, "--simulate", "install", f"ffmpeg={version}"], True)
         names.append(package_identities(planned_packages(plan, version), sources, apt))
     require(names[0] == names[1], "authenticated live and snapshot dependency identities differ")
