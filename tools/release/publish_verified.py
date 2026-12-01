@@ -342,6 +342,10 @@ def main():
     tag = os.environ['GITHUB_REF_NAME']
     version = tomllib.loads((ROOT / 'pyproject.toml').read_text())['project']['version']
     require(repo == 'frankShan001/CutVoke' and tag == 'v' + version, 'Unexpected repository/tag/version')
+    # The legacy producer accepts ad-hoc macOS packages. New versions must use
+    # the separate Developer ID and notarization path, never this tag publisher.
+    require(version in {'0.3.4', '0.3.5', '0.3.6'},
+            'This version requires the signed macOS release path; legacy publication is disabled')
     require(json.loads((ROOT / 'apps/desktop/package.json').read_text())['version'] == version, 'Desktop version mismatch')
     require(len(sha) == 40, 'Invalid source commit')
 

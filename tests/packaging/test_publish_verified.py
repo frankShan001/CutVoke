@@ -16,22 +16,22 @@ def publication(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("verified_publication", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    repo, sha, tag = "frankShan001/CutVoke", "a" * 40, "v0.3.3"
+    repo, sha, tag = "frankShan001/CutVoke", "a" * 40, "v0.3.6"
     monkeypatch.setattr(module, "ROOT", tmp_path)
     for key, value in {"GITHUB_REPOSITORY": repo, "GITHUB_SHA": sha,
                        "GITHUB_REF_NAME": tag, "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}.items():
         monkeypatch.setenv(key, value)
-    (tmp_path / "pyproject.toml").write_text('[project]\nversion="0.3.3"\n')
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion="0.3.6"\n')
     (tmp_path / "apps/desktop").mkdir(parents=True)
-    (tmp_path / "apps/desktop/package.json").write_text('{"version":"0.3.3"}')
+    (tmp_path / "apps/desktop/package.json").write_text('{"version":"0.3.6"}')
     (tmp_path / "docs/development").mkdir(parents=True)
     (tmp_path / f"docs/development/release-notes-{tag}.md").write_text("Preview")
     state = {"created": False, "uploaded": False, "published": False, "mode": None,
              "by_id_reads": 0, "downloads": []}
     packages, artifacts = {}, []
     for index, (platform, (workflow, artifact_name, suffix)) in enumerate(module.PACKAGES.items()):
-        filename = f"CutVoke-0.3.3-{platform}{suffix}"
-        info = {"version": "0.3.3", "commit": sha, "platform": platform}
+        filename = f"CutVoke-0.3.6-{platform}{suffix}"
+        info = {"version": "0.3.6", "commit": sha, "platform": platform}
         payload = io.BytesIO()
         if suffix.endswith(".zip"):
             with zipfile.ZipFile(payload, "w") as archive:
@@ -146,3 +146,21 @@ def test_bad_upload_stale_source_or_ambiguous_draft_cannot_publish(publication, 
     with pytest.raises(RuntimeError, match=message):
         module.main()
     assert not state["published"] and not state["downloads"]
+
+
+@pytest.mark.parametrize("version", ["0.3.7", "0.3.8", "1.0.0", "0.3.7rc1", "0.3.7+vendor"])
+def test_new_versions_cannot_enter_legacy_release_path(publication, monkeypatch, version):
+    module, state = publication
+    monkeypatch.setenv("GITHUB_REF_NAME", f"v{version}")
+    (module.ROOT / "pyproject.toml").write_text(f'[project]\nversion="{version}"\n')
+
+    (module.ROOT / "apps/desktop/package.json").write_text(json.dumps({"version": version}))
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Legacy release contacted GitHub for a signed-release version")
+
+    monkeypatch.setattr(module, "api", forbidden)
+    monkeypatch.setattr(module, "gh", forbidden)
+    with pytest.raises(RuntimeError, match="requires the signed macOS release path"):
+        module.main()
+    assert not state["created"] and not state["uploaded"] and not state["published"]
