@@ -5,7 +5,7 @@ type Request = { key: string; voices: StartupVoice[]; context: AudioContext;
   current(): boolean; begin?(): void; commit(): boolean; failed(): void };
 type DiagnosticPhase = 'context' | 'initial-seek' | 'prime-play' | 'final-seek' | 'resume-play' | 'commit' | 'running';
 type CancelReason = 'cancelled' | 'superseded' | 'audition-stop' | 'disabled' | 'transport-stopped' | 'scrubbing' | 'disposed';
-type DiagnosticReason = CancelReason | 'started' | 'committed' | 'timeout' | 'stale' | 'context-failed' | 'context-interrupted' | 'seek-failed' | 'play-failed' | 'seek-drift' | 'resume-drift' | 'commit-refused';
+type DiagnosticReason = CancelReason | 'started' | 'committed' | 'timeout' | 'stale' | 'context-failed' | 'context-interrupted' | 'seek-failed' | 'play-failed' | 'seek-drift' | 'resume-drift' | 'resume-drift-retry' | 'commit-refused';
 type Diagnostic = { attempt: number; phase: DiagnosticPhase; reason: DiagnosticReason };
 type Attempt = { id: number; stage: DiagnosticPhase; request: Request; abort: AbortController; phase: 'pending' | 'running' | 'failed'; timer?: ReturnType<typeof setTimeout> };
 export class NativeAudioStartup {
@@ -84,21 +84,28 @@ export class NativeAudioStartup {
           // slower peer prepares. The final seek barrier must run paused.
           element.pause();
         })); check();
-        // Restore the requested start with every decoder paused, so an early
-        // seeked event cannot consume the audition while another seek is pending.
-        attempt.stage = 'final-seek'; reason = 'seek-failed';
-        await Promise.all(request.voices.map(seek)); check();
-        reason = 'seek-drift';
-        if (request.voices.some(({ element, time }) => element.seeking || Math.abs(element.currentTime - time) > .04)) throw new Error('native seek drifted before commit');
-        // All sources are now primed and positioned. Resume as one batch; retain
-        // the same drift protection if a device still delays a resumed voice.
-        attempt.stage = 'resume-play'; reason = 'play-failed';
-        await Promise.all(request.voices.map(async ({ element }) => {
-          await element.play();
-          if (!current()) { if (this.owners.get(element) === attempt) element.pause(); check(); }
-        })); check();
-        reason = 'resume-drift';
-        if (request.voices.some(({ element, time }) => element.seeking || Math.abs(element.currentTime - time) > .04)) throw new Error('native resume drifted before commit');
+        const drifted = () => request.voices.some(
+          ({ element, time }) => element.seeking || Math.abs(element.currentTime - time) > .04);
+        for (let pass = 0; ; pass++) {
+          // Restore the requested start with every decoder paused.
+          attempt.stage = 'final-seek'; reason = 'seek-failed';
+          await Promise.all(request.voices.map(seek)); check();
+          reason = 'seek-drift';
+          if (drifted()) throw new Error('native seek drifted before commit');
+          attempt.stage = 'resume-play'; reason = 'play-failed';
+          await Promise.all(request.voices.map(async ({ element }) => {
+            await element.play();
+            if (!current()) { if (this.owners.get(element) === attempt) element.pause(); check(); }
+          })); check();
+          if (!drifted()) break;
+          reason = 'resume-drift';
+          if (pass !== 0) throw new Error('native resume drifted before commit');
+          // A delayed initial resume can advance otherwise ready voices while
+          // muted. Retry once from the same boundary, never after audible output.
+          // Keep the original deadline, ownership and drift checks.
+          this.record(attempt, 'resume-drift-retry');
+          this.pause(attempt);
+        }
         attempt.stage = 'commit'; reason = 'context-interrupted';
         if (request.context.state !== 'running') throw new Error('native commit cancelled');
         reason = 'commit-refused';
