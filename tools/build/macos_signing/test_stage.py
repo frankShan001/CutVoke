@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
+from acquire_staged_archive import acquire
 from draft_contract import Identity, PLATFORMS, REPO, SIGNED, require
 from stage import GitHubDraftTransport, UncertainUpload, stage
 
@@ -128,6 +129,34 @@ class StagingTests(unittest.TestCase):
                 with self.assertRaisesRegex(UncertainUpload, "No matching asset visible"):
                     stage(f, identity, root)
             write.assert_called_once()
+
+            # The independent reader handles only the expected private ZIP.
+            wanted = archive.read_bytes()
+            other_folder = root / "download"
+            other_folder.mkdir()
+            dest = other_folder / archive.name
+            f = Fake(identity, size, sha)
+            f.draft["assets"] = [f.asset]
+            def matching_download(asset_id, tmp):
+                self.assertEqual(asset_id, 500)
+                tmp.write_bytes(wanted)
+            self.assertEqual(acquire(f, identity, dest, download=matching_download), sha)
+            self.assertEqual(dest.read_bytes(), wanted)
+            self.assertNotIn("upload", f.events)
+            with self.assertRaisesRegex(ValueError, "occupied"):
+                acquire(f, identity, dest, download=matching_download)
+            dest.unlink()
+            def corrupt_download(asset_id, tmp):
+                tmp.write_bytes(wanted[:-1] + bytes([wanted[-1] ^ 1]))
+            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                acquire(f, identity, dest, download=corrupt_download)
+            self.assertFalse(dest.exists())
+            def swapped_asset(asset_id, tmp):
+                matching_download(asset_id, tmp)
+                f.asset["id"] = 601
+            with self.assertRaisesRegex(ValueError, "ID changed"):
+                acquire(f, identity, dest, download=swapped_asset)
+            self.assertFalse(dest.exists())
 
             t = GitHubDraftTransport("example_token")
             with patch.object(t, "_request", return_value=(302, None)):
