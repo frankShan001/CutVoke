@@ -64,7 +64,10 @@ PY
   --password "$MACOS_NOTARY_APP_PASSWORD" --keychain "$keychain"
 unset MACOS_NOTARY_APPLE_ID MACOS_NOTARY_APP_PASSWORD
 python3 "$src/notarize_macos_staging.py" "$stage" cutvoke-notary "$keychain" "$MACOS_TEAM_ID" "$out"
-# The public repository does not publish a release or expose signed ZIPs from this workflow.
+# Signing verification is complete; require actual deletion before any later stage.
+/usr/bin/security delete-keychain "$keychain"
+[[ ! -e "$keychain" && ! -e "$safe/publisher.p12" ]]
+# This step itself never uploads or publishes a release.
 python3 - "$out/download-info.json" <<'PY'
 import json, sys
 from pathlib import Path
