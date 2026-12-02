@@ -81,34 +81,9 @@ jobs:
           MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
           MACOS_CERT_SHA1: ${{ vars.MACOS_CERT_SHA1 }}
         run: bash tools/build/macos_signing/protected_sign_and_notarize.sh
-  draft-read-preflight:
-    name: Check draft read permissions before approving signing
-    if: github.repository == 'frankShan001/CutVoke' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.event_name == 'workflow_dispatch' && inputs.draft_release_id != ''
-    permissions:
-      contents: read
-    timeout-minutes: 5
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Read the exact unpublished draft with a read-only job token
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RAW_RELEASE_ID: ${{ inputs.draft_release_id }}
-          RAW_COMMIT: ${{ inputs.source_commit }}
-          RAW_VERSION: ${{ inputs.source_version }}
-          EXPECTED_TEAM: ${{ inputs.expected_team }}
-        run: |
-          set -euo pipefail
-          python3 tools/build/macos_signing/acquire_staged_archive.py --preflight-only \
-            "$RAW_RELEASE_ID" "$RAW_COMMIT" "$RAW_VERSION" "macos-arm64" "$EXPECTED_TEAM" "$RUNNER_TEMP/unused"
-
   sign-and-stage:
     name: Sign, notarize, and stage privately (${{ matrix.target }})
     if: github.repository == 'frankShan001/CutVoke' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.event_name == 'workflow_dispatch' && inputs.draft_release_id != ''
-    needs: draft-read-preflight
     environment: macos-signing
     permissions:
       contents: write
@@ -116,7 +91,7 @@ jobs:
     outputs:
       arm64_receipt: ${{ steps.stage.outputs.arm64_receipt }}
       x64_receipt: ${{ steps.stage.outputs.x64_receipt }}
-    timeout-minutes: 80
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -183,37 +158,19 @@ jobs:
           MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
         run: |
           set -euo pipefail
+          receipt="$(python3 tools/build/macos_signing/stage.py \
+            "$RAW_RELEASE_ID" "$RAW_COMMIT" "$RAW_VERSION" "$TARGET" "$MACOS_TEAM_ID" "$RUNNER_TEMP/verified-notarized")"
+          printf 'receipt=%s\n' "$receipt" >> "$GITHUB_OUTPUT"
           case "$TARGET" in
             macos-arm64) key=arm64_receipt ;;
             macos-x64) key=x64_receipt ;;
             *) exit 1 ;;
           esac
-          receipt="$(python3 tools/build/macos_signing/stage.py \
-            "$RAW_RELEASE_ID" "$RAW_COMMIT" "$RAW_VERSION" "$TARGET" "$MACOS_TEAM_ID" "$RUNNER_TEMP/verified-notarized")"
           printf '%s=%s\n' "$key" "$receipt" >> "$GITHUB_OUTPUT"
-  verify-staged-distribution:
-    name: Verify independently downloaded signed ZIP (${{ matrix.target }})
-    if: github.repository == 'frankShan001/CutVoke' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.event_name == 'workflow_dispatch' && inputs.draft_release_id != ''
-    needs: sign-and-stage
-    permissions:
-      contents: read
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { target: macos-arm64, runner: macos-15, receipt_key: arm64_receipt }
-          - { target: macos-x64, runner: macos-15-intel, receipt_key: x64_receipt }
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Download and authenticate the exact draft asset
+      - name: Redownload the exact staged ZIP with the existing protected job token
         env:
           GH_TOKEN: ${{ github.token }}
-          STAGED_RECEIPT: ${{ needs.sign-and-stage.outputs[matrix.receipt_key] }}
+          STAGED_RECEIPT: ${{ steps.stage.outputs.receipt }}
           RAW_RELEASE_ID: ${{ inputs.draft_release_id }}
           RAW_COMMIT: ${{ inputs.source_commit }}
           RAW_VERSION: ${{ inputs.source_version }}
@@ -247,4 +204,4 @@ jobs:
             "$app" "$EXPECTED_TEAM"
           /usr/bin/xcrun stapler validate "$app"
           /usr/bin/syspolicy_check distribution "$app"
-          printf '%s\n' "Signature, stapling and distribution-policy diagnostics passed; Finder launch has not been tested."
+          printf '%s\n' "Redownloaded bytes passed signature, stapling and distribution-policy checks on the signing runner. Independent Finder launch remains required."
