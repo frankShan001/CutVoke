@@ -69,6 +69,7 @@ def acquire(transport, identity, destination, *, download=download_gh_asset):
 
 def main():
     cli = ArgumentParser(description=__doc__)
+    cli.add_argument("--preflight-only", action="store_true")
     cli.add_argument("release_id", type=int)
     cli.add_argument("commit")
     cli.add_argument("version")
@@ -84,7 +85,12 @@ def main():
                                                   "MACOS_NOTARY_APP_PASSWORD")),
             "draft acquisition must be independent of signing credentials")
     transport = GitHubDraftTransport(os.environ.get("GH_TOKEN"))
-    sha = acquire(transport, Identity(a.release_id, a.commit, a.version, a.platform, a.team), a.destination)
+    identity = Identity(a.release_id, a.commit, a.version, a.platform, a.team)
+    if a.preflight_only:
+        draft_snapshot(transport, identity)
+        print("Read-only job token can access the bound unpublished draft metadata; asset bytes are not yet tested")
+        return
+    sha = acquire(transport, identity, a.destination)
     print(f"Verified draft bytes SHA-256: {sha}; app launch has not been tested")
 
 
