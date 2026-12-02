@@ -113,6 +113,9 @@ jobs:
     permissions:
       contents: write
       actions: read
+    outputs:
+      arm64_receipt: ${{ steps.stage.outputs.arm64_receipt }}
+      x64_receipt: ${{ steps.stage.outputs.x64_receipt }}
     timeout-minutes: 80
     strategy:
       fail-fast: false
@@ -170,6 +173,7 @@ jobs:
           MACOS_CERT_SHA1: ${{ vars.MACOS_CERT_SHA1 }}
         run: bash tools/build/macos_signing/protected_sign_and_notarize.sh
       - name: Stage only the exact signed ZIP after signing cleanup
+        id: stage
         env:
           GH_TOKEN: ${{ github.token }}
           RAW_RELEASE_ID: ${{ inputs.draft_release_id }}
@@ -179,8 +183,14 @@ jobs:
           MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
         run: |
           set -euo pipefail
-          python3 tools/build/macos_signing/stage.py \
-            "$RAW_RELEASE_ID" "$RAW_COMMIT" "$RAW_VERSION" "$TARGET" "$MACOS_TEAM_ID" "$RUNNER_TEMP/verified-notarized"
+          case "$TARGET" in
+            macos-arm64) key=arm64_receipt ;;
+            macos-x64) key=x64_receipt ;;
+            *) exit 1 ;;
+          esac
+          receipt="$(python3 tools/build/macos_signing/stage.py \
+            "$RAW_RELEASE_ID" "$RAW_COMMIT" "$RAW_VERSION" "$TARGET" "$MACOS_TEAM_ID" "$RUNNER_TEMP/verified-notarized")"
+          printf '%s=%s\n' "$key" "$receipt" >> "$GITHUB_OUTPUT"
   verify-staged-distribution:
     name: Verify independently downloaded signed ZIP (${{ matrix.target }})
     if: github.repository == 'frankShan001/CutVoke' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.event_name == 'workflow_dispatch' && inputs.draft_release_id != ''
@@ -192,8 +202,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: macos-arm64, runner: macos-15 }
-          - { target: macos-x64, runner: macos-15-intel }
+          - { target: macos-arm64, runner: macos-15, receipt_key: arm64_receipt }
+          - { target: macos-x64, runner: macos-15-intel, receipt_key: x64_receipt }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -203,6 +213,7 @@ jobs:
       - name: Download and authenticate the exact draft asset
         env:
           GH_TOKEN: ${{ github.token }}
+          STAGED_RECEIPT: ${{ needs.sign-and-stage.outputs[matrix.receipt_key] }}
           RAW_RELEASE_ID: ${{ inputs.draft_release_id }}
           RAW_COMMIT: ${{ inputs.source_commit }}
           RAW_VERSION: ${{ inputs.source_version }}

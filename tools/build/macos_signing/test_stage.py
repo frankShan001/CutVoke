@@ -137,25 +137,47 @@ class StagingTests(unittest.TestCase):
             dest = other_folder / archive.name
             f = Fake(identity, size, sha)
             f.draft["assets"] = [f.asset]
+            signer_receipt = {"draft_id":101, "asset_id":500, "commit":identity.commit, "version":identity.version,
+                              "platform":identity.platform, "bytes":size, "sha256":sha}
             def matching_download(asset_id, tmp):
                 self.assertEqual(asset_id, 500)
                 tmp.write_bytes(wanted)
-            self.assertEqual(acquire(f, identity, dest, download=matching_download), sha)
+            self.assertEqual(acquire(f, identity, dest, signer_receipt, download=matching_download), sha)
             self.assertEqual(dest.read_bytes(), wanted)
             self.assertNotIn("upload", f.events)
             with self.assertRaisesRegex(ValueError, "occupied"):
-                acquire(f, identity, dest, download=matching_download)
+                acquire(f, identity, dest, signer_receipt, download=matching_download)
             dest.unlink()
+            # The current draft and its ZIP can agree internally yet still
+            # have different bytes from the exact artifact staged by the signer.
+            replacement_path = other_folder / "replacement.zip"
+            with ZipFile(replacement_path, "w") as replacement:
+                replacement.writestr(archive.stem + "/build-info.json", json.dumps(fields))
+                replacement.writestr(archive.stem + "/extra.txt", b"Different package")
+            replacement_bytes = replacement_path.read_bytes()
+            f.draft["assets"] = [{**f.asset, "id":501, "size":len(replacement_bytes),
+                                  "digest":"sha256:" + hashlib.sha256(replacement_bytes).hexdigest()}]
+            with patch.object(f, "upload") as upload:
+                with self.assertRaisesRegex(ValueError, "differs from the signer receipt"):
+                    acquire(f, identity, dest, signer_receipt,
+                            download=lambda *args: self.fail("must reject replacement before download"))
+                upload.assert_not_called()
+            self.assertFalse(dest.exists())
+            f.draft["assets"] = [f.asset]
+            for bad in ({}, {**signer_receipt, "platform":"different"}, {**signer_receipt, "asset_id":True}):
+                with self.assertRaises(ValueError):
+                    acquire(f, identity, dest, bad,
+                            download=lambda *args: self.fail("must reject wrong receipt before download"))
             def corrupt_download(asset_id, tmp):
                 tmp.write_bytes(wanted[:-1] + bytes([wanted[-1] ^ 1]))
             with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
-                acquire(f, identity, dest, download=corrupt_download)
+                acquire(f, identity, dest, signer_receipt, download=corrupt_download)
             self.assertFalse(dest.exists())
             def swapped_asset(asset_id, tmp):
                 matching_download(asset_id, tmp)
                 f.asset["id"] = 601
             with self.assertRaisesRegex(ValueError, "ID changed"):
-                acquire(f, identity, dest, download=swapped_asset)
+                acquire(f, identity, dest, signer_receipt, download=swapped_asset)
             self.assertFalse(dest.exists())
 
             t = GitHubDraftTransport("example_token")

@@ -52,16 +52,35 @@ def check_payload(path, identity, asset):
     return checksum.hexdigest()
 
 
-def acquire(transport, identity, destination, *, download=download_gh_asset):
+def require_signer_receipt(identity, receipt):
+    keys = {"draft_id", "asset_id", "commit", "version", "platform", "bytes", "sha256"}
+    require(isinstance(receipt, dict) and set(receipt) == keys, "missing or incomplete signer receipt")
+    require(type(receipt["draft_id"]) is int and receipt["draft_id"] == identity.release_id and
+            type(receipt["asset_id"]) is int and receipt["asset_id"] > 0 and
+            type(receipt["bytes"]) is int and 0 < receipt["bytes"] < 2 * 1024**3 and matches(SHA256, receipt["sha256"]),
+            "invalid signer receipt identity, size or hash")
+    require(receipt["commit"] == identity.commit and receipt["version"] == identity.version and
+            receipt["platform"] == identity.platform, "signer receipt belongs to a different candidate")
+
+
+def require_receipt_match(asset, receipt):
+    require(asset["id"] == receipt["asset_id"] and asset["size"] == receipt["bytes"] and
+            asset["digest"] == "sha256:" + receipt["sha256"], "draft asset differs from the signer receipt")
+
+
+def acquire(transport, identity, destination, receipt, *, download=download_gh_asset):
     dest = Path(destination)
     require(dest.name == identity.filename and not dest.exists() and not dest.is_symlink(), "refusing wrong or occupied local path")
+    require_signer_receipt(identity, receipt)
     asset = select_asset(draft_snapshot(transport, identity), identity)
+    require_receipt_match(asset, receipt)
     with TemporaryDirectory(dir=dest.parent, prefix="cutvoke-draft-") as folder:
         temporary = Path(folder) / identity.filename
         download(asset["id"], temporary)
         sha = check_payload(temporary, identity, asset)
         current = select_asset(draft_snapshot(transport, identity), identity)
         require(current["id"] == asset["id"], "draft asset ID changed during download")
+        require_receipt_match(current, receipt)
         verify_uploaded(identity, current, asset["size"], sha)
         os.link(temporary, dest)  # Same filesystem; atomic, never replaces a local file.
     return sha
@@ -90,7 +109,11 @@ def main():
         draft_snapshot(transport, identity)
         print("Read-only job token can access the bound unpublished draft metadata; asset bytes are not yet tested")
         return
-    sha = acquire(transport, identity, a.destination)
+    try:
+        receipt = json.loads(os.environ.get("STAGED_RECEIPT", ""))
+    except ValueError as error:
+        raise ValueError("missing or unreadable signer job receipt") from error
+    sha = acquire(transport, identity, a.destination, receipt)
     print(f"Verified draft bytes SHA-256: {sha}; app launch has not been tested")
 
 
