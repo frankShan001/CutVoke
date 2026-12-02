@@ -70,6 +70,7 @@ jobs:
           python tools/verify/check_layering.py
           python tools/verify/check_asset_layout.py
           python tools/verify/check_repository_layout.py
+          python -m unittest discover -s tools/build/macos_signing -p test_stage.py
           python -m pytest -q
 
       - name: Build Web editor

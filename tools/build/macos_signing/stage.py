@@ -113,6 +113,7 @@ def stage(transport, identity, root):
 
 def main():
     p = ArgumentParser(description=__doc__)
+    p.add_argument("--preflight-only", action="store_true")
     p.add_argument("release_id", type=int)
     p.add_argument("commit")
     p.add_argument("version")
@@ -128,7 +129,14 @@ def main():
                                                   "MACOS_NOTARY_APP_PASSWORD")),
             "staging must be isolated from the signing credentials")
     identity = Identity(a.release_id, a.commit, a.version, a.platform, a.team)
-    result = stage(GitHubDraftTransport(os.environ.get("GH_TOKEN")), identity, a.root)
+    require(os.environ.get("GITHUB_SHA") == identity.commit,
+            "stage source must be the exact workflow dispatch commit")
+    transport = GitHubDraftTransport(os.environ.get("GH_TOKEN"))
+    if a.preflight_only:
+        draft = draft_snapshot(transport, identity)
+        require(matching_asset(draft, identity) is None, "the draft already has an archive for this architecture")
+        return
+    result = stage(transport, identity, a.root)
     print(json.dumps(result, sort_keys=True))
 
 
