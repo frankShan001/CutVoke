@@ -17,9 +17,34 @@ done
 stage="$RUNNER_TEMP/sign-stage"
 out="$RUNNER_TEMP/verified-notarized"
 src="$GITHUB_WORKSPACE/tools/build/macos_signing"
+# codesign's explicit keychain pins identity selection, but Security also
+# uses the user's search list when resolving the signing key/chain on CI.
+search_list=$(/usr/bin/security list-keychains -d user)
+old_keychains=()
+quoted_entry='^[[:space:]]*"([^"\\]+)"[[:space:]]*$'
+while IFS= read -r entry; do
+  [[ -z "$entry" ]] && continue
+  if ! [[ "$entry" =~ $quoted_entry && "${BASH_REMATCH[1]}" == /* ]]; then
+    echo "Unexpected signing runner keychain list; refusing to modify it" >&2
+    exit 1
+  fi
+  old_keychains+=("${BASH_REMATCH[1]}")
+done <<< "$search_list"
+if (( ${#old_keychains[@]} == 0 )); then
+  echo "No signing runner keychain search list to preserve" >&2
+  exit 1
+fi
 safe="$(mktemp -d "$RUNNER_TEMP/cutvoke-keychain.XXXXXX")"
 keychain="$safe/signing.keychain-db"
+search_list_changed=0
+restore_keychain_search_list() {
+  if (( search_list_changed )); then
+    /usr/bin/security list-keychains -d user -s "${old_keychains[@]}" || return 1
+    search_list_changed=0
+  fi
+}
 cleanup() {
+  restore_keychain_search_list || echo "Could not restore runner keychain search list" >&2
   /usr/bin/security delete-keychain "$keychain" >/dev/null 2>&1 || true
   rm -f "$safe/publisher.p12"
   rmdir "$safe" 2>/dev/null || true
@@ -44,6 +69,8 @@ unset MACOS_P12_PASSWORD
 rm -f "$safe/publisher.p12"
 /usr/bin/security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" >/dev/null
 unset pass
+search_list_changed=1
+/usr/bin/security list-keychains -d user -s "$keychain" "${old_keychains[@]}"
 /usr/bin/security find-identity -v -p codesigning "$keychain" |
   awk -v wanted="$MACOS_CERT_SHA1" '$2 == wanted && /Developer ID Application:/ { match_count++ } END { exit(match_count == 1 ? 0 : 1) }'
 app_name="$(python3 - "$stage/receipt.json" <<'PY'
@@ -64,7 +91,8 @@ PY
   --password "$MACOS_NOTARY_APP_PASSWORD" --keychain "$keychain"
 unset MACOS_NOTARY_APPLE_ID MACOS_NOTARY_APP_PASSWORD
 python3 "$src/notarize_macos_staging.py" "$stage" cutvoke-notary "$keychain" "$MACOS_TEAM_ID" "$out"
-# Signing verification is complete; require actual deletion before any later stage.
+# Signing verification is complete; restore and delete before any later stage.
+restore_keychain_search_list
 /usr/bin/security delete-keychain "$keychain"
 [[ ! -e "$keychain" && ! -e "$safe/publisher.p12" ]]
 # This step itself never uploads or publishes a release.
