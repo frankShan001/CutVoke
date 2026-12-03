@@ -72,8 +72,17 @@ try:
         report['signatureVerification'] = run('/usr/bin/codesign', '--verify', '--deep', '--strict', '--verbose=2', str(app))
         signature = subprocess.run(['/usr/bin/codesign', '-dv', '--verbose=4', str(app)], capture_output=True, text=True)
         report['signature'] = signature.stdout + signature.stderr
-        assert 'Signature=adhoc' in report['signature']
-        assert 'TeamIdentifier=not set' in report['signature']
+        team = os.environ.get("CUTVOKE_VERIFY_MAC_TEAM")
+        if team:
+            assert re.fullmatch(r"[A-Z0-9]{10}", team), "Invalid expected signing team"
+            assert f"TeamIdentifier={team}" in report["signature"].splitlines()
+            assert any(line.startswith("Authority=Developer ID Application:")
+                       for line in report["signature"].splitlines()), "Not a Developer ID Application"
+            run("/usr/bin/xcrun", "stapler", "validate", str(app))
+            run("/usr/bin/syspolicy_check", "distribution", str(app))
+        else:
+            assert 'Signature=adhoc' in report['signature']
+            assert 'TeamIdentifier=not set' in report['signature']
         try:
             gatekeeper = subprocess.run(['/usr/sbin/spctl', '--assess', '--type', 'execute', '--verbose=4', str(app)], capture_output=True, text=True, timeout=30)
             report['gatekeeperAssessment'] = {'exitCode': gatekeeper.returncode, 'output': gatekeeper.stdout + gatekeeper.stderr,
