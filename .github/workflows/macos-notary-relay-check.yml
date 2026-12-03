@@ -1,0 +1,37 @@
+name: macOS notarization contract checks
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/macos-notary-relay*.yml'
+      - 'tools/build/macos_signing/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/macos-notary-relay*.yml'
+      - 'tools/build/macos_signing/**'
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    name: Signing contracts (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.13']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Validate signing shell and exercise local contracts without secrets
+        run: |
+          bash -n tools/build/macos_signing/protected_sign_and_notarize.sh
+          python -m unittest discover -s tools/build/macos_signing -q
