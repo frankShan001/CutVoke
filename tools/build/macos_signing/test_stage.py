@@ -2,14 +2,17 @@
 from copy import deepcopy
 import hashlib
 import json
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
 from acquire_staged_archive import acquire
 from draft_contract import Identity, PLATFORMS, REPO, SIGNED, require
+from notarize_macos_staging import submit_and_poll
 from stage import GitHubDraftTransport, UncertainUpload, stage
 
 
@@ -195,3 +198,94 @@ class StagingTests(unittest.TestCase):
 
     def test_intel(self):
         self.exercise(PLATFORMS[1])
+
+
+class AppleSubmissionRehearsal(unittest.TestCase):
+    submission_id = "12345678-1234-4234-8234-123456789abc"
+
+    def setUp(self):
+        fixture = TemporaryDirectory()
+        self.addCleanup(fixture.cleanup)
+        self.directory = Path(fixture.name)
+        self.checkpoint = self.directory/"notary-state.json"
+        self.now = 0
+        self.calls = []
+        self.remote = []
+        for name, fn in [("run", self.reply), ("monotonic", lambda: self.now),
+                         ("sleep", self.advance), ("print", lambda *args, **kwargs: None)]:
+            mock = patch("notarize_macos_staging."+name, fn, create=name=="print")
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def advance(self, seconds):
+        self.now += seconds
+
+    def reply(self, args, seconds, **kwargs):
+        self.calls.append((args, seconds, kwargs))
+        if args[2] == "info":
+            self.assertEqual(json.loads(self.checkpoint.read_text())["id"], self.submission_id)
+        value = self.remote.pop(0)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    def ok(self, **fields):
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"id": self.submission_id, **fields}))
+
+    def process(self, max_wait=90):
+        return submit_and_poll(self.directory/"job-specific.zip", "cutvoke",
+                               self.directory/"fixture.keychain", self.checkpoint,
+                               max_wait=max_wait, interval=30)
+
+    def test_acceptance_uses_one_upload_and_distinct_status_queries(self):
+        self.remote = [self.ok(), self.ok(status="In Progress"), self.ok(status="Accepted")]
+        self.assertEqual(self.process(), (self.submission_id, "Accepted"))
+        self.assertEqual([args[2] for args, _, _ in self.calls], ["submit", "info", "info"])
+        self.assertNotIn("--wait", self.calls[0][0])
+        self.assertEqual(json.loads(self.checkpoint.read_text())["status"], "Accepted")
+
+    def test_pending_deadline_keeps_receipt_without_resubmitting(self):
+        self.remote = [self.ok(), self.ok(status="In Progress"), self.ok(status="In Progress")]
+        with self.assertRaisesRegex(RuntimeError, "not confirmed"):
+            self.process(max_wait=60)
+        self.assertEqual(json.loads(self.checkpoint.read_text())["status"], "In Progress")
+        self.assertEqual(sum(args[2]=="submit" for args, _, _ in self.calls),1)
+
+    def test_transient_info_timeout_does_not_resubmit(self):
+        self.remote = [self.ok(), subprocess.TimeoutExpired(["do not echo"], 45),
+                       self.ok(status="Accepted")]
+        self.assertEqual(self.process()[1], "Accepted")
+        self.assertEqual(sum(args[2]=="submit" for args, _, _ in self.calls),1)
+
+    def test_upload_failure_surfaces_stage_and_return_code_without_stderr(self):
+        self.remote = [SimpleNamespace(returncode=124, stdout="", stderr="do not echo")]
+        with self.assertRaisesRegex(RuntimeError, r"submit failed \(exit 124\)"):
+            self.process()
+        self.assertFalse(self.checkpoint.exists())
+        self.assertEqual(len(self.calls),1)
+
+    def test_repeated_info_errors_keep_the_original_receipt(self):
+        temporarily_unavailable = SimpleNamespace(returncode=1, stdout="", stderr="do not echo")
+        self.remote = [self.ok(), temporarily_unavailable, temporarily_unavailable, temporarily_unavailable]
+        with self.assertRaisesRegex(RuntimeError, "repeated status lookup failures"):
+            self.process()
+        self.assertEqual(json.loads(self.checkpoint.read_text())["status"], "Submitted")
+        self.assertEqual(sum(args[2]=="submit" for args, _, _ in self.calls),1)
+
+    def test_useless_submit_response_never_begins_polling(self):
+        self.remote = [self.ok(id="not-a-uuid")]
+        with self.assertRaisesRegex(ValueError, "no valid submission ID"):
+            self.process()
+        self.assertEqual(len(self.calls),1)
+        self.assertFalse(self.checkpoint.exists())
+
+    def test_mismatched_response_id_fails_closed(self):
+        self.remote = [self.ok(), self.ok(id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                                         status="Accepted")]
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            self.process()
+
+    def test_invalid_response_is_terminal_but_not_accepted(self):
+        self.remote = [self.ok(), self.ok(status="Invalid")]
+        self.assertEqual(self.process()[1], "Invalid")
+        self.assertEqual(json.loads(self.checkpoint.read_text())["status"], "Invalid")
