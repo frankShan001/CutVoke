@@ -90,7 +90,8 @@ PY
   --apple-id "$MACOS_NOTARY_APPLE_ID" --team-id "$MACOS_TEAM_ID" \
   --password "$MACOS_NOTARY_APP_PASSWORD" --keychain "$keychain"
 unset MACOS_NOTARY_APPLE_ID MACOS_NOTARY_APP_PASSWORD
-python3 "$src/notarize_macos_staging.py" "$stage" cutvoke-notary "$keychain" "$MACOS_TEAM_ID" "$out"
+python3 "$src/notarize_macos_staging.py" "$stage" cutvoke-notary "$keychain" "$MACOS_TEAM_ID" "$out" \
+  --wait-seconds "${CUTVOKE_NOTARY_WAIT_SECONDS:-2400}"
 # Signing verification is complete; restore and delete before any later stage.
 restore_keychain_search_list
 /usr/bin/security delete-keychain "$keychain"

@@ -91,7 +91,8 @@ jobs:
     outputs:
       arm64_receipt: ${{ steps.stage.outputs.arm64_receipt }}
       x64_receipt: ${{ steps.stage.outputs.x64_receipt }}
-    timeout-minutes: 100
+    # Two hours for Apple processing, with headroom for upload and final checks.
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -146,6 +147,7 @@ jobs:
           MACOS_NOTARY_APP_PASSWORD: ${{ secrets.MACOS_NOTARY_APP_PASSWORD }}
           MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
           MACOS_CERT_SHA1: ${{ vars.MACOS_CERT_SHA1 }}
+          CUTVOKE_NOTARY_WAIT_SECONDS: "7200"
         run: bash tools/build/macos_signing/protected_sign_and_notarize.sh
       - name: Stage only the exact signed ZIP after signing cleanup
         id: stage
