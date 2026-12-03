@@ -1,0 +1,156 @@
+name: macOS protected notarization relay
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Submit once or resume from a previously preserved ZIP
+        type: choice
+        options: [submit, resume]
+        required: true
+      source_run:
+        description: Exact successful main-push macOS/Linux packaging run
+        required: true
+        type: string
+      source_commit:
+        description: Full source candidate SHA, not the workflow SHA
+        required: true
+        type: string
+      source_version:
+        description: Exact package version
+        required: true
+        type: string
+      draft_release_id:
+        description: Exact final unpublished prerelease draft ID
+        required: true
+        type: string
+      expected_team:
+        description: Public Developer ID Team ID
+        required: true
+        type: string
+      holding_id:
+        description: Private holding draft ID (resume only)
+        type: string
+      original_run:
+        description: Original relay run ID (resume only)
+        type: string
+      original_attempt:
+        description: Original relay attempt (resume only)
+        type: string
+
+permissions: {}
+
+# Do not cancel or start concurrently with any other owner signing flow.
+concurrency:
+  group: cutvoke-macos-protected-signing
+  cancel-in-progress: false
+
+env:
+  RELAY_MODE: ${{ inputs.mode }}
+  RAW_RUN: ${{ inputs.source_run }}
+  RAW_COMMIT: ${{ inputs.source_commit }}
+  RAW_VERSION: ${{ inputs.source_version }}
+  RAW_RELEASE_ID: ${{ inputs.draft_release_id }}
+  EXPECTED_TEAM: ${{ inputs.expected_team }}
+  ORIGIN_RUN: ${{ inputs.mode == 'submit' && github.run_id || inputs.original_run }}
+  ORIGIN_ATTEMPT: ${{ inputs.mode == 'submit' && github.run_attempt || inputs.original_attempt }}
+
+jobs:
+  reserve:
+    name: Bind the private holding draft
+    if: github.repository == 'frankShan001/CutVoke' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event_name == 'workflow_dispatch'
+    environment: macos-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    outputs:
+      hold: ${{ steps.bind.outputs.hold }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate exact workflow and candidate provenance
+        env:
+          TARGET: macos-x64
+          MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
+          GH_TOKEN: ${{ github.token }}
+          INPUT_HOLD: ${{ inputs.holding_id }}
+          INPUT_ORIGIN: ${{ inputs.original_run }}
+          INPUT_ATTEMPT: ${{ inputs.original_attempt }}
+        id: bind
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$RELAY_MODE" == submit ]]; then
+            [[ -z "$INPUT_HOLD" && -z "$INPUT_ORIGIN" && -z "$INPUT_ATTEMPT" ]]
+            id="$(python3 tools/build/macos_signing/notary_relay.py reserve)"
+          else
+            [[ "$RELAY_MODE" == resume && "$INPUT_ORIGIN" =~ ^[1-9][0-9]{0,17}$ && "$INPUT_ATTEMPT" == 1 ]]
+            id="$INPUT_HOLD"
+          fi
+          [[ "$id" =~ ^[1-9][0-9]{0,17}$ ]]
+          printf 'hold=%s\n' "$id" >> "$GITHUB_OUTPUT"
+
+  relay:
+    name: Preserve or resume ${{ matrix.target }}
+    needs: reserve
+    if: github.repository == 'frankShan001/CutVoke' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event_name == 'workflow_dispatch'
+    environment: macos-signing
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 95
+    permissions:
+      contents: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: macos-arm64, runner: macos-15 }
+          - { target: macos-x64, runner: macos-15-intel }
+    env:
+      TARGET: ${{ matrix.target }}
+      HOLD_ID: ${{ needs.reserve.outputs.hold }}
+      MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify candidate, private drafts and exact build bytes before loading any secret
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 tools/build/macos_signing/notary_relay.py preflight
+          [[ "$RAW_RUN" =~ ^[1-9][0-9]{0,17}$ ]]
+          dir="$RUNNER_TEMP/source"
+          mkdir -m 700 "$dir"
+          base="/repos/$GITHUB_REPOSITORY/actions"
+          gh api "$base/runs/$RAW_RUN" > "$dir/run.json"
+          gh api "$base/runs/$RAW_RUN/artifacts?per_page=100" > "$dir/artifacts.json"
+          args=("$dir/run.json" "$dir/artifacts.json" "$RAW_RUN" "$RAW_COMMIT" "$TARGET" "$RAW_VERSION")
+          tool=tools/build/macos_signing/prepare_macos_signing.py
+          artifact="$(python3 "$tool" "${args[@]}")"
+          gh api "$base/artifacts/$artifact/zip" > "$dir/input.zip"
+          python3 "$tool" "${args[@]}" --wrapper "$dir/input.zip" --out "$RUNNER_TEMP/sign-stage" --extract
+      - name: Sign once using only the protected signing material
+        if: inputs.mode == 'submit'
+        env:
+          MACOS_CERT_SHA1: ${{ vars.MACOS_CERT_SHA1 }}
+          MACOS_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
+          MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
+        run: bash tools/build/macos_signing/protected_sign_and_notarize.sh --sign-only
+      - name: Prepare the signed submission after the signing keychain is deleted
+        if: inputs.mode == 'submit'
+        run: python3 tools/build/macos_signing/notary_relay.py pack
+      - name: Preserve and submit once, or resume without signing or resubmitting
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          MACOS_NOTARY_APP_PASSWORD: ${{ secrets.MACOS_NOTARY_APP_PASSWORD }}
+        run: python3 tools/build/macos_signing/notary_relay.py "$RELAY_MODE"

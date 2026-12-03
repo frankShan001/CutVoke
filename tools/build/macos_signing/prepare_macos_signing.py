@@ -72,16 +72,17 @@ def archive_paths(z):
     return paths, dirs
 
 
-def safe_inner(z, root):
+def safe_inner(z, root, *, app_only=False):
     paths, dirs = archive_paths(z)
-    base = (root, "CutVoke.app")
+    base = (root,) if app_only else (root, "CutVoke.app")
+    require(not app_only or base in dirs, "missing app bundle in notary archive")
     links = {}
     for p, (i, kind) in paths.items():
         require(p[0] == root or p == ("__MACOSX",) or p[:2] == ("__MACOSX", root),
                 "unexpected portable archive root")
         if kind != "link":
             continue
-        require(p[:2] == base and i.file_size <= 4096, "unexpected bundle symlink")
+        require(p[:len(base)] == base and i.file_size <= 4096, "unexpected bundle symlink")
         value = z.read(i).decode("utf8")
         require(value and not value.startswith("/") and
                 not any(c in "\\:" or ord(c) < 32 for c in value), "invalid symlink target")

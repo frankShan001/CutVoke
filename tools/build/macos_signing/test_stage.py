@@ -298,3 +298,30 @@ class AppleSubmissionRehearsal(unittest.TestCase):
         self.remote = [self.ok(), self.ok(status="Invalid")]
         self.assertEqual(self.process()[1], "Invalid")
         self.assertEqual(json.loads(self.checkpoint.read_text())["status"], "Invalid")
+
+
+class NotaryLogBindingTests(unittest.TestCase):
+    request_id = "9d3f14d2-9acf-4860-983a-e43139d638fd"
+    name = "CutVoke-0.3.7-macos-x64-6eb86603618f-12345-1.zip"
+    sha = "a" * 64
+
+    def log(self):
+        return dict(status="Accepted", jobId=self.request_id.upper(),
+                    archiveFilename=self.name, sha256=self.sha.upper(), issues=None)
+
+    def validate(self, log):
+        from notarize_macos_staging import require_accepted_submission
+        require_accepted_submission(log, self.request_id, self.name, self.sha)
+
+    def test_exact_accepted_archive(self):
+        self.validate(self.log())
+
+    def test_rejects_a_different_or_missing_binding_or_findings(self):
+        for key, wrong in (("status", "In Progress"), ("jobId", "a" * 36),
+                           ("archiveFilename", "other.zip"), ("sha256", "b" * 64),
+                           ("issues", [{"severity": "warning"}])):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.validate({**self.log(), key: wrong})
+        for key in ("status", "jobId", "archiveFilename", "sha256"):
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                self.validate({key_: value for key_, value in self.log().items() if key_ != key})

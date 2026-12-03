@@ -10,8 +10,16 @@ if [[ "$GITHUB_REPOSITORY" != frankShan001/CutVoke || "$GITHUB_REF" != refs/head
   echo "Refusing signing outside the owner's protected main dispatch on macOS" >&2
   exit 1
 fi
-for key in MACOS_P12_BASE64 MACOS_P12_PASSWORD MACOS_NOTARY_APPLE_ID MACOS_NOTARY_APP_PASSWORD MACOS_TEAM_ID MACOS_CERT_SHA1; do
-  if [[ -z "${!key}" ]]; then echo "Protected environment missing: $key" >&2; exit 1; fi
+mode="${1:-legacy}"
+[[ "$mode" == legacy || "$mode" == --sign-only ]]
+required=(MACOS_P12_BASE64 MACOS_P12_PASSWORD MACOS_TEAM_ID MACOS_CERT_SHA1)
+if [[ "$mode" == --sign-only ]]; then
+  [[ -z "${GH_TOKEN:-}" && -z "${MACOS_NOTARY_APPLE_ID:-}" && -z "${MACOS_NOTARY_APP_PASSWORD:-}" ]]
+else
+  required+=(MACOS_NOTARY_APPLE_ID MACOS_NOTARY_APP_PASSWORD)
+fi
+for key in "${required[@]}"; do
+  if [[ -z "${!key:-}" ]]; then echo "Protected environment missing: $key" >&2; exit 1; fi
 done
 [[ "$MACOS_CERT_SHA1" =~ ^[0-9A-F]{40}$ && "$MACOS_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]
 stage="$RUNNER_TEMP/sign-stage"
@@ -86,6 +94,12 @@ PY
 # Only signing material and the pinned Team ID are needed by these in-repo tools.
 /usr/bin/env -u MACOS_NOTARY_APPLE_ID -u MACOS_NOTARY_APP_PASSWORD python3 "$src/sign_staged_macos.py" \
   "$stage/$app_name/CutVoke.app" "$stage/receipt.json" --identity "$MACOS_CERT_SHA1" --keychain "$keychain" --team "$MACOS_TEAM_ID"
+if [[ "$mode" == --sign-only ]]; then
+  restore_keychain_search_list
+  /usr/bin/security delete-keychain "$keychain"
+  [[ ! -e "$keychain" && ! -e "$safe/publisher.p12" ]]
+  exit 0
+fi
 /usr/bin/xcrun notarytool store-credentials cutvoke-notary \
   --apple-id "$MACOS_NOTARY_APPLE_ID" --team-id "$MACOS_TEAM_ID" \
   --password "$MACOS_NOTARY_APP_PASSWORD" --keychain "$keychain"
