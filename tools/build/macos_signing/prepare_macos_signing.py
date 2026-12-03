@@ -21,8 +21,12 @@ WORKFLOW = 386213262
 
 
 def digest(path):
+    """Hash package bytes with bounded memory, including on Python 3.10."""
+    sha256 = hashlib.sha256()
     with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        for block in iter(lambda: f.read(1024**2), b""):
+            sha256.update(block)
+    return sha256.hexdigest()
 
 
 def validate_run(run, artifacts, run_id, sha, target):
