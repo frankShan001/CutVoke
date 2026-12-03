@@ -23,6 +23,7 @@ FLOW = ".github/workflows/"
 SIGNING = "tools/build/macos_signing/"
 ALLOWED_DIFF = {
     FLOW + "read-037-apple-notary.yml", FLOW + "macos-notary-relay.yml",
+    FLOW + "macos-notary-relay-check.yml",
     *(SIGNING + name for name in (
         "notarize_macos_staging.py", "notary_relay.py", "notary_hold.py", "notary_resume.py",
         "prepare_macos_signing.py", "protected_sign_and_notarize.sh",
