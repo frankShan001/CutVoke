@@ -5,11 +5,13 @@ validated stage. This command neither creates credentials nor publishes.
 """
 from argparse import ArgumentParser
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 
 from prepare_macos_signing import digest, require, safe_inner
 from sign_staged_macos import signed_matches
@@ -30,6 +32,85 @@ def signed(app, team):
     require(signed_matches(p.stdout+p.stderr,team,True),"app lacks the pinned Developer ID signature")
 
 
+SUBMISSION_ID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+FINAL_STATUSES = {"Accepted", "Invalid", "Rejected"}
+
+
+def service_json(result, phase):
+    if result.returncode != 0:
+        raise RuntimeError(f"Apple notarytool {phase} failed (exit {result.returncode})")
+    try:
+        body = json.loads(result.stdout)
+    except (ValueError, TypeError):
+        raise RuntimeError(f"Apple notarytool {phase} returned no readable JSON") from None
+    if not isinstance(body, dict):
+        raise RuntimeError(f"Apple notarytool {phase} returned an unexpected JSON shape")
+    return body
+
+
+def notary_call(args, seconds, phase):
+    try:
+        reply = run(args, seconds, checked=False, capture=True)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"Apple notarytool {phase} did not respond within {seconds}s") from None
+    return service_json(reply, phase)
+
+
+def record_status(checkpoint, submission, request_id, status):
+    tmp = checkpoint.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"submissionName": submission.name, "id": request_id,
+                               "status": status})+"\n", "utf8")
+    tmp.replace(checkpoint)
+
+
+def submit_and_poll(submission, profile, keychain, checkpoint, *, max_wait=2400, interval=30):
+    auth = ["--keychain", str(keychain), "--keychain-profile", profile]
+    command = [XCRUN, "notarytool"]
+    # This name identifies the upload in Apple history even if the runner expires.
+    # Do not publish the UUID, raw CLI output, credentials, or notary history.
+    print(f"Submitting Apple notarization: {submission.name}", flush=True)
+    response = notary_call(command+["submit", str(submission)]+auth+["--output-format", "json"],
+                           1200, "submit")
+    request_id = response.get("id")
+    require(isinstance(request_id, str) and SUBMISSION_ID.fullmatch(request_id),
+            "Apple notarytool submit returned no valid submission ID")
+    record_status(checkpoint, submission, request_id, "Submitted")
+    print("Apple upload confirmed; checking processing status", flush=True)
+    deadline = monotonic()+max_wait
+    previous = None
+    consecutive_errors = 0
+    while deadline-monotonic() >= 1:
+        seconds = min(45, int(deadline-monotonic()))
+        if seconds < 1:
+            break
+        try:
+            status = notary_call(command+["info", request_id]+auth+["--output-format", "json"],
+                                 seconds, "info")
+        except RuntimeError as exc:
+            consecutive_errors += 1
+            print(str(exc), flush=True)
+            if consecutive_errors >= 3:
+                raise RuntimeError("Apple submission recorded; repeated status lookup failures") from None
+        else:
+            found = status.get("id")
+            require(isinstance(found, str) and found.lower() == request_id.lower(),
+                    "Apple status receipt does not match the uploaded submission")
+            current = status.get("status")
+            require(isinstance(current, str) and current in FINAL_STATUSES | {"In Progress"},
+                    "Apple returned an unknown notarization status")
+            consecutive_errors = 0
+            if current != previous:
+                record_status(checkpoint, submission, request_id, current)
+                print(f"Apple notarization status: {current}", flush=True)
+                previous = current
+            if current in FINAL_STATUSES:
+                return request_id, current
+        remaining = deadline-monotonic()
+        if remaining > 0:
+            sleep(min(interval, remaining))
+    raise RuntimeError("Apple submission recorded; acceptance not confirmed before the polling deadline")
+
+
 def notarize(staging, profile, keychain, team, out):
     require(sys.platform=="darwin","notarytool is macOS only")
     require(re.fullmatch(r"[A-Z0-9]{10}",team) and re.fullmatch(r"[A-Za-z0-9_.-]+",profile),
@@ -45,23 +126,21 @@ def notarize(staging, profile, keychain, team, out):
     out.mkdir(mode=0o700)
     with TemporaryDirectory(prefix="cutvoke-notary-") as temp:
         temp=Path(temp)
-        submission=temp/"submission.zip"
+        run_id = os.environ.get("GITHUB_RUN_ID", "")
+        attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+        require(re.fullmatch(r"[0-9]{1,20}", run_id) and re.fullmatch(r"[0-9]{1,6}", attempt),
+                "missing GitHub run identity for Apple submission")
+        commit = receipt.get("commit")
+        require(isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit),
+                "missing verified commit for Apple submission")
+        submission = temp/f"{name}-{commit[:12]}-{run_id}-{attempt}.zip"
         run([DITTO,"-c","-k","--sequesterRsrc","--keepParent",str(app),str(submission)],180)
-        reply=run([XCRUN,"notarytool","submit",str(submission),"--keychain",str(keychain),"--keychain-profile",profile,
-                   "--wait","--timeout","45m","--output-format","json"],2800, checked=False,capture=True)
-        try:
-            status=json.loads(reply.stdout)
-        except (ValueError,TypeError):
-            raise RuntimeError("Apple returned no readable receipt; nothing was packaged") from None
-        submission_id=status.get("id")
-        require(isinstance(submission_id,str) and re.fullmatch(
-            r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",submission_id),
-                "Apple did not return a valid submission ID")
-        event=run([XCRUN,"notarytool","log",submission_id,"--keychain",str(keychain),"--keychain-profile",profile],90,capture=True)
-        log=json.loads(event.stdout)
-        # Store the exact service JSON for review, never its command or environment.
+        submission_id, status = submit_and_poll(submission, profile, keychain, out/"notary-state.json")
+        log = notary_call([XCRUN,"notarytool","log",submission_id,"--keychain",str(keychain),
+                           "--keychain-profile",profile],90,"log")
+        # Store exact service JSON on the protected runner; never print or upload it.
         (out/"notary-log.json").write_text(json.dumps(log,indent=2)+"\n","utf8")
-        require(reply.returncode==0 and status.get("status")=="Accepted" and log.get("status")=="Accepted",
+        require(status=="Accepted" and log.get("status")=="Accepted",
                 "Apple did not accept the signed Mac payload")
         require(not log.get("issues"),"Apple reported notarization findings; review notary-log before proceeding")
         run([XCRUN,"stapler","staple",str(app)],180)
