@@ -48,8 +48,12 @@ class ProtectedSigningKeychainTests(unittest.TestCase):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 check_lifecycle(Path(directory), mode)
 
+    def test_formal_wait_reaches_notarizer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            check_lifecycle(Path(directory), "ok", wait_seconds="7200")
 
-def check_lifecycle(tmp_path, mode):
+
+def check_lifecycle(tmp_path, mode, *, wait_seconds=None):
     # Replace commands only in a test-local copy, never the production signer.
     def executable(name, body):
         path = tmp_path / name
@@ -82,7 +86,8 @@ def check_lifecycle(tmp_path, mode):
     (build / "notarize_macos_staging.py").write_text(
         'import json, os, pathlib, sys\n'
         'with open(os.environ["TEST_LOG"],"a") as log: log.write("notarize\\n")\n'
-        'p=pathlib.Path(sys.argv[-1]); p.mkdir()\n'
+        'assert sys.argv[6:] == ["--wait-seconds", os.environ["EXPECTED_WAIT_SECONDS"]]\n'
+        'p=pathlib.Path(sys.argv[5]); p.mkdir()\n'
         '(p/"download-info.json").write_text(json.dumps(dict.fromkeys(('
         '"commit","version","platform","sha256","bytes","quarantinedFinderLaunchAccepted"),0)))\n',
         encoding="utf-8",
@@ -108,6 +113,10 @@ def check_lifecycle(tmp_path, mode):
         MACOS_CERT_SHA1="A" * 40,
         MACOS_TEAM_ID="A" * 10,
     )
+    env.pop("CUTVOKE_NOTARY_WAIT_SECONDS", None)
+    env["EXPECTED_WAIT_SECONDS"] = wait_seconds or "2400"
+    if wait_seconds is not None:
+        env["CUTVOKE_NOTARY_WAIT_SECONDS"] = wait_seconds
     result = subprocess.run(
         ["bash", str(fixture)], capture_output=True, text=True, env=env, timeout=15
     )
