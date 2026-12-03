@@ -1,0 +1,88 @@
+name: Read CutVoke v0.3.7 Apple notarization results
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  history:
+    if: github.repository == 'frankShan001/CutVoke' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner
+    runs-on: macos-15
+    timeout-minutes: 8
+    environment: macos-signing
+    steps:
+      - name: Query the two existing submissions without signing or uploading
+        env:
+          MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          MACOS_NOTARY_APP_PASSWORD: ${{ secrets.MACOS_NOTARY_APP_PASSWORD }}
+          MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          safe=$(mktemp -d "$RUNNER_TEMP/cutvoke-history.XXXXXX")
+          keychain="$safe/history.keychain-db"
+          cleanup() {
+            /usr/bin/security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            rmdir "$safe" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          pass=$(/usr/bin/openssl rand -hex 32)
+          echo "::add-mask::$pass"
+          /usr/bin/security create-keychain -p "$pass" "$keychain"
+          /usr/bin/security unlock-keychain -p "$pass" "$keychain"
+          unset pass
+          if ! /usr/bin/xcrun notarytool store-credentials cutvoke-history \
+            --apple-id "$MACOS_NOTARY_APPLE_ID" --team-id "$MACOS_TEAM_ID" \
+            --password "$MACOS_NOTARY_APP_PASSWORD" --keychain "$keychain" >/dev/null 2>&1; then
+            echo "::error::Apple notary credentials could not be initialized"
+            exit 1
+          fi
+          unset MACOS_NOTARY_APPLE_ID MACOS_NOTARY_APP_PASSWORD MACOS_TEAM_ID
+          python3 - "$keychain" <<'PY'
+          import json
+          import re
+          import subprocess
+          import sys
+
+          auth = ["--keychain", sys.argv[1], "--keychain-profile", "cutvoke-history", "--output-format", "json"]
+          valid = {"Accepted", "Invalid", "Rejected", "In Progress"}
+
+          def apple(*command):
+              try:
+                  response = subprocess.run(["/usr/bin/xcrun", "notarytool", *command, *auth],
+                                            capture_output=True, text=True, timeout=60)
+                  if response.returncode == 0:
+                      parsed = json.loads(response.stdout)
+                      if isinstance(parsed, dict):
+                          return parsed
+              except (OSError, ValueError, subprocess.TimeoutExpired):
+                  pass
+              raise SystemExit("Apple notary query failed; no raw response or credentials were printed")
+
+          selected = apple("history").get("history")
+          if not isinstance(selected, list) or not all(isinstance(item, dict) for item in selected):
+              raise SystemExit("Apple history response did not contain a submission list")
+          for arch in ("x64", "arm64"):
+              name = f"CutVoke-0.3.7-macos-{arch}-6eb86603618f-47080461652-1.zip"
+              entries = [item for item in selected if item.get("name") == name]
+              if len(entries) != 1:
+                  print(f"{arch}: " + ("not found in Apple history" if not entries else "ambiguous matches in Apple history"))
+                  continue
+              ident = entries[0].get("id")
+              if not isinstance(ident, str) or not re.fullmatch(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", ident):
+                  print(f"{arch}: Apple history ID could not be verified")
+                  continue
+              try:
+                  info = apple("info", ident)
+              except SystemExit:
+                  print(f"{arch}: Apple status query failed")
+                  continue
+              returned = info.get("id")
+              value = info.get("status")
+              if not isinstance(returned, str) or returned.lower() != ident.lower() or not isinstance(value, str) or value not in valid:
+                  print(f"{arch}: Apple status could not be verified for this submission")
+                  continue
+              print(f"{arch}: {value}")
+          PY
