@@ -14,6 +14,12 @@ on:
         options: [both, macos-arm64, macos-x64]
         default: both
         required: true
+      arm_runner:
+        description: Apple silicon runner (alternate standard image for ARM-only work)
+        type: choice
+        options: [macos-15, macos-26]
+        default: macos-15
+        required: true
       source_run:
         description: Exact successful main-push macOS/Linux packaging run
         required: true
@@ -86,16 +92,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_HOLD: ${{ inputs.holding_id }}
           SELECTED_TARGET: ${{ inputs.target }}
+          SELECTED_ARM_RUNNER: ${{ inputs.arm_runner }}
           INPUT_ORIGIN: ${{ inputs.original_run }}
           INPUT_ATTEMPT: ${{ inputs.original_attempt }}
         id: bind
         shell: bash
         run: |
           set -euo pipefail
-          case "$SELECTED_TARGET" in
-            macos-arm64) matrix='[{"target":"macos-arm64","runner":"macos-15"}]' ;;
-            macos-x64) matrix='[{"target":"macos-x64","runner":"macos-15-intel"}]' ;;
-            both) matrix='[{"target":"macos-arm64","runner":"macos-15"},{"target":"macos-x64","runner":"macos-15-intel"}]' ;;
+          case "$SELECTED_TARGET:$SELECTED_ARM_RUNNER" in
+            macos-arm64:macos-15) matrix='[{"target":"macos-arm64","runner":"macos-15"}]' ;;
+            macos-arm64:macos-26) matrix='[{"target":"macos-arm64","runner":"macos-26"}]' ;;
+            macos-x64:macos-15) matrix='[{"target":"macos-x64","runner":"macos-15-intel"}]' ;;
+            both:macos-15) matrix='[{"target":"macos-arm64","runner":"macos-15"},{"target":"macos-x64","runner":"macos-15-intel"}]' ;;
             *) exit 2 ;;
           esac
           printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
