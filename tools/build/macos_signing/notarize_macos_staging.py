@@ -111,7 +111,7 @@ def submit_and_poll(submission, profile, keychain, checkpoint, *, max_wait=2400,
     raise RuntimeError("Apple submission recorded; acceptance not confirmed before the polling deadline")
 
 
-def notarize(staging, profile, keychain, team, out):
+def notarize(staging, profile, keychain, team, out, *, max_wait=2400):
     require(sys.platform=="darwin","notarytool is macOS only")
     require(re.fullmatch(r"[A-Z0-9]{10}",team) and re.fullmatch(r"[A-Za-z0-9_.-]+",profile),
             "invalid Apple team or notary profile")
@@ -135,7 +135,8 @@ def notarize(staging, profile, keychain, team, out):
                 "missing verified commit for Apple submission")
         submission = temp/f"{name}-{commit[:12]}-{run_id}-{attempt}.zip"
         run([DITTO,"-c","-k","--sequesterRsrc","--keepParent",str(app),str(submission)],180)
-        submission_id, status = submit_and_poll(submission, profile, keychain, out/"notary-state.json")
+        submission_id, status = submit_and_poll(
+            submission, profile, keychain, out/"notary-state.json", max_wait=max_wait)
         log = notary_call([XCRUN,"notarytool","log",submission_id,"--keychain",str(keychain),
                            "--keychain-profile",profile],90,"log")
         # Store exact service JSON on the protected runner; never print or upload it.
@@ -188,6 +189,8 @@ if __name__=="__main__":
     p.add_argument("keychain",type=Path)
     p.add_argument("team")
     p.add_argument("out",type=Path)
+    p.add_argument("--wait-seconds", type=int, choices=(2400, 7200), default=2400,
+                   help="Apple status polling budget; the release job waits longer than rehearsal")
     a=p.parse_args()
-    notarize(a.staging,a.profile,a.keychain,a.team,a.out)
+    notarize(a.staging,a.profile,a.keychain,a.team,a.out,max_wait=a.wait_seconds)
 

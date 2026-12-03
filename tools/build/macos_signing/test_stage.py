@@ -244,6 +244,15 @@ class AppleSubmissionRehearsal(unittest.TestCase):
         self.assertNotIn("--wait", self.calls[0][0])
         self.assertEqual(json.loads(self.checkpoint.read_text())["status"], "Accepted")
 
+    def test_release_accepts_original_submission_after_old_deadline(self):
+        # Apple can accept after the rehearsal window, without another upload.
+        self.remote = [self.ok(), *[self.ok(status="In Progress") for _ in range(100)],
+                       self.ok(status="Accepted")]
+        self.assertEqual(self.process(max_wait=7200), (self.submission_id, "Accepted"))
+        self.assertEqual(self.now, 3000)
+        self.assertEqual(sum(args[2] == "submit" for args, _, _ in self.calls), 1)
+        self.assertEqual(json.loads(self.checkpoint.read_text())["status"], "Accepted")
+
     def test_pending_deadline_keeps_receipt_without_resubmitting(self):
         self.remote = [self.ok(), self.ok(status="In Progress"), self.ok(status="In Progress")]
         with self.assertRaisesRegex(RuntimeError, "not confirmed"):
