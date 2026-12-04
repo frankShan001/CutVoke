@@ -1,3 +1,4 @@
+import errno
 import json
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -36,6 +37,32 @@ class ArchiveUtilityTests(unittest.TestCase):
 
         with patch.object(finder, "mac_run", side_effect=expand):
             self.assertEqual(finder.expand_with_archive_utility(self.archive), self.app)
+
+    def test_control_uses_same_archiver_and_checks_payload(self):
+        root = self.archive.parent
+        stamp = "0081;0;CutVoke QA;"
+        def expand(archive):
+            with ZipFile(archive) as source:
+                member = "cutvoke-control/message.txt"
+                output = root / member
+                output.parent.mkdir()
+                output.write_bytes(source.read(member))
+        with patch.object(finder, "mark_zip_quarantine") as mark, patch.object(finder, "open_archive", side_effect=expand):
+            finder.expand_control(root, stamp)
+        mark.assert_called_once_with(root / "control.zip", stamp)
+
+    def test_permission_reports_stage_without_absolute_path(self):
+        self.make_zip(self.member)
+        problem = PermissionError(errno.EACCES, "test private value", "/Users/private/data")
+        with patch.object(finder, "open_archive", side_effect=problem):
+            with self.assertRaisesRegex(finder.VerificationError, r"^production ZIP open: PermissionError \(errno 13\)$"):
+                finder.expand_with_archive_utility(self.archive)
+
+    def test_cleanup_does_not_mask_body_exception(self):
+        with patch.object(finder.shutil, "rmtree", side_effect=PermissionError(errno.EACCES, "cleanup denied")):
+            with self.assertRaisesRegex(finder.VerificationError, "primary failure"):
+                with finder.isolated_fixture(self.archive.parent):
+                    raise finder.VerificationError("primary failure")
 
     def test_wrong_wrapper_or_nonexecutable_archive_member_stops_before_open(self):
         for name, mode in [("wrong/" + self.member, 0o100755), (self.member, 0o100644)]:
