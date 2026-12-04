@@ -259,6 +259,16 @@ Open `http://127.0.0.1:8787` in your browser. Windows users can alternatively ru
 | `cutvoke-person-model` | Download and configure local person segmentation models |
 | `cutvoke-resource-pack` | Verify, package, and sign reusable resource & effect packs |
 
+## Tools
+
+For the [portable desktop app](#option-1-download-the-portable-desktop-app-recommended-for-creators), open CutVoke once and copy the `cutvoke` entry from the generated `profile/mcp-config.json` into your MCP client. The app includes the engine; Python virtual environments are only for the source setup above.
+
+- `editor_help` — Get the editing workflow and look up the exact schema of a command before using it.
+- `project_list` — Find an existing project by name to work on the same timeline as the desktop editor.
+- `preview_frames` — Inspect actual PNG frames from media or the project before applying edits or exporting.
+
+Start with these tools to check the project and review frames without changing the timeline. See the [agent editing guide](docs/user/external-agent-editing.md) for a complete editing workflow.
+
 ## Community Effects & Open-Source Contributions
 
 One of CutVoke's core design goals is building an **open, reusable ecosystem of video effects, transitions, motion titles, and creative assets**. Instead of locking effects inside compiled binary plugins, CutVoke defines effects as inspectable, parameterized recipes inside [`effects/`](effects/) and [`resources/`](resources/).
