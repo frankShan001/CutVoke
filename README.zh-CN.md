@@ -259,6 +259,16 @@ cutvoke serve
 | `cutvoke-person-model` | 下载并配置本地人物分割/抠像模型 |
 | `cutvoke-resource-pack` | 校验、打包与签名可复用的特效与贴纸资源包 |
 
+## MCP 工具
+
+使用[桌面免安装版](#方式一下载桌面免安装版推荐普通创作者)时，先打开一次 CutVoke，再把生成的 `profile/mcp-config.json` 里的 `cutvoke` 配置复制到 MCP 客户端。桌面包已经内置引擎，上面的 Python 虚拟环境仅用于从源码启动。
+
+- `editor_help`：查看剪辑流程，调用命令前核对其参数。
+- `project_list`：按名称找到已有工程，和桌面编辑器操作同一条时间线。
+- `preview_frames`：在改动或导出前查看素材或工程的真实 PNG 画面。
+
+先用这三个工具确认工程和画面，不会改动时间线。完整流程见 [Agent 剪辑指南](docs/user/external-agent-editing.md)。
+
 ## 社区特效共建与开源贡献指南
 
 CutVoke 的核心愿景之一，是打造一个**开放、透明、人人可复用的视频特效与创意素材生态**。在 CutVoke 中，转场、滤镜、动态标题和贴纸不再是加密封闭的二进制插件，而是存放在 [`effects/`](effects/) 与 [`resources/`](resources/) 下**可读、可参数化调节、可版本化管理的声明式配方（Recipes）**。
