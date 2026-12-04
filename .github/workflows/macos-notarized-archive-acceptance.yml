@@ -8,6 +8,8 @@ on:
       - tools/verify/test_acquire_notarized_candidate.py
       - tools/verify/verify_portable_unix.cjs
       - tools/verify/verify_unix_runtime.py
+      - tools/verify/verify_quarantined_macos_finder.py
+      - tools/verify/test_verify_quarantined_macos_finder.py
   workflow_dispatch:
     inputs:
       source:
@@ -34,6 +36,11 @@ on:
         description: Verified SHA-256 of the Intel ZIP
         required: true
         type: string
+      finder_only:
+        description: Verify Finder/Archive Utility and moved-app MCP, without repeating editor tests
+        required: false
+        default: false
+        type: boolean
 
 permissions: {}
 
@@ -56,6 +63,7 @@ jobs:
           python3 -m unittest discover -s tools/verify -p test_acquire_notarized_candidate.py
           python3 -m py_compile tools/verify/verify_unix_runtime.py
           node --check tools/verify/verify_portable_unix.cjs
+          python3 -m unittest discover -s tools/verify -p test_verify_quarantined_macos_finder.py
   accept:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'frankShan001/CutVoke' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     name: Validate signed ${{ matrix.target }}
@@ -109,6 +117,7 @@ jobs:
         with:
           python-version: '3.13.16'
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: ${{ !inputs.finder_only }}
         with:
           node-version: '24.15.0'
       - name: Acquire exact archive without any Apple credential
@@ -119,10 +128,18 @@ jobs:
           test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_SOURCE"
           git -C control merge-base --is-ancestor "$EXPECTED_SOURCE" HEAD
           python control/tools/verify/acquire_notarized_candidate.py candidate/dist/portable
+      - name: Exercise Finder first launch and Applications relocation
+        if: inputs.finder_only
+        timeout-minutes: 8
+        run: |
+          python control/tools/verify/verify_quarantined_macos_finder.py candidate/dist/portable
+          printf '%s\n' 'Hosted native Finder and Archive Utility with an explicit synthetic quarantine ZIP fixture. First open, Finder relocation to the user Applications folder, and copied external MCP verified. Not a browser-generated quarantine or physical-device test.' >> "$GITHUB_STEP_SUMMARY"
       - name: Install locked test harness dependencies
+        if: ${{ !inputs.finder_only }}
         working-directory: candidate/apps/editor
         run: npm ci
       - name: Exercise actual editor and bundled tools on the original ZIP
+        if: ${{ !inputs.finder_only }}
         id: editor
         timeout-minutes: 13
         run: |
