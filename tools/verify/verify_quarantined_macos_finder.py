@@ -1,4 +1,5 @@
 """Hosted native Finder/Archive Utility and relocated MCP acceptance."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -7,7 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
-from tempfile import TemporaryDirectory
+from tempfile import mkdtemp
 import time
 from zipfile import ZipFile
 
@@ -47,6 +48,60 @@ def need(condition, detail):
         raise VerificationError(detail)
 
 
+@contextmanager
+def phase(name):
+    try:
+        yield
+    except OSError as error:
+        number = error.errno
+        suffix = f" (errno {number})" if isinstance(number, int) else ""
+        raise VerificationError(f"{name}: {type(error).__name__}{suffix}") from None
+    except subprocess.TimeoutExpired:
+        raise VerificationError(f"{name}: system command timed out") from None
+
+
+@contextmanager
+def isolated_fixture(runner_temp):
+    with phase("create isolated fixture"):
+        folder = Path(mkdtemp(prefix="cutvoke-finder-", dir=runner_temp))
+    try:
+        yield folder
+    finally:
+        try:
+            shutil.rmtree(folder)
+        except OSError as error:
+            # An error removing a partial extraction must not hide the failure
+            # that occurred before cleanup. The ephemeral runner owns this path.
+            print(f"Fixture cleanup incomplete: {type(error).__name__} (errno {error.errno})",
+                  file=sys.stderr, flush=True)
+
+
+def mark_zip_quarantine(archive, stamp):
+    mac_run("/usr/bin/xattr", "-w", QUARANTINE, stamp, str(archive))
+    need(mac_run("/usr/bin/xattr", "-p", QUARANTINE, str(archive)) == stamp,
+         "synthetic ZIP quarantine fixture missing")
+
+
+def open_archive(archive):
+    mac_run("/usr/bin/open", "-b", "com.apple.archiveutility", str(archive))
+
+
+def expand_control(folder, stamp):
+    archive = folder / "control.zip"
+    value = b"CutVoke Archive Utility acceptance control\n"
+    with phase("control ZIP prepare"):
+        with ZipFile(archive, "w") as zipped:
+            zipped.writestr("cutvoke-control/message.txt", value)
+        mark_zip_quarantine(archive, stamp)
+    with phase("control ZIP open"):
+        open_archive(archive)
+    with phase("control output read"):
+        output = folder / "cutvoke-control" / "message.txt"
+        wait_for(lambda: output.is_file(), "Archive Utility did not expand the small control ZIP", seconds=35)
+        need(output.read_bytes() == value, "small control ZIP payload changed")
+    print("Archive Utility expanded the small control ZIP", flush=True)
+
+
 def mac_run(*args, timeout=30):
     res = subprocess.run(args, env=BASE, capture_output=True, text=True, timeout=timeout)
     if res.returncode:
@@ -81,22 +136,28 @@ def archive_app(archive):
 
 
 def expand_with_archive_utility(archive):
-    app = archive_app(archive)
-    # Target the system GUI unzip application, not the hosted user's default
-    # ZIP association. Finder is still used to open, move and reopen the app.
-    mac_run("/usr/bin/open", "-b", "com.apple.archiveutility", str(archive))
+    with phase("production ZIP inventory"):
+        app = archive_app(archive)
+    # Explicitly target the system GUI unzip application. Finder opens and
+    # moves the app, and no application is started by the smoke control.
+    with phase("production ZIP open"):
+        open_archive(archive)
     try:
-        wait_for(lambda: (app / ENGINE).is_file() and os.access(app / ENGINE, os.X_OK),
-                 "Archive Utility did not produce the executable at the contracted path", seconds=105)
+        with phase("production expansion status"):
+            wait_for(lambda: (app / ENGINE).is_file() and os.access(app / ENGINE, os.X_OK),
+                     "Archive Utility did not produce the executable at the contracted path", seconds=105)
     except VerificationError:
-        # Only classify the contents of our owned fixture; don't print names
-        # or search the user's real Downloads, Desktop, or Applications.
-        folder = archive.parent
-        print("Archive Utility fixture status: "
-              f"zip_present={archive.is_file()}, root_present={app.parent.is_dir()}, "
-              f"app_present={app.is_dir()}, engine_present={(app / ENGINE).is_file()}, "
-              f"unexpected_siblings={sum(p not in (archive, app.parent) for p in folder.iterdir())}",
-              flush=True)
+        # Observe only the owned fixture. Do not let another permission error
+        # while inspecting it replace the original phase error.
+        try:
+            folder = archive.parent
+            print("Archive Utility fixture status: "
+                  f"zip_present={archive.is_file()}, root_present={app.parent.is_dir()}, "
+                  f"app_present={app.is_dir()}, engine_present={(app / ENGINE).is_file()}, "
+                  f"unexpected_siblings={sum(p not in (archive, app.parent) for p in folder.iterdir())}",
+                  flush=True)
+        except OSError as error:
+            print(f"Cannot inspect expansion fixture: {type(error).__name__} (errno {error.errno})", flush=True)
         raise
     return app
 
@@ -144,28 +205,30 @@ def verify_mcp(config, expected_engine, expected_home):
     need({"runtime", "media_import"} <= tools, "expected native MCP tools missing")
 
 
-def verify(archive, downloads, install_dir, profile_base, expected_digest, team):
+def verify(archive, runner_temp, install_dir, profile_base, expected_digest, team):
     config = profile_base / "profile/mcp-config.json"
     installed = install_dir / APP
     need(not profile_base.exists() and not installed.exists() and not app_processes(),
          "runner has a prior CutVoke install or profile")
-    with TemporaryDirectory(prefix="CutVoke Finder QA ", dir=downloads) as raw:
-        folder = Path(raw)
+    # The authenticated CLI download does not provide browser quarantine.
+    # Give the two ZIPs the same synthetic flag, never the extracted app.
+    stamp = f"0081;{int(time.time()):x};CutVoke QA;"
+    with isolated_fixture(runner_temp) as control_folder:
+        expand_control(control_folder, stamp)
+    with isolated_fixture(runner_temp) as folder:
         preserved = folder / archive.name
-        shutil.copyfile(archive, preserved)
-        with preserved.open("rb") as stream:
-            need(hashlib.file_digest(stream, "sha256").hexdigest() == expected_digest,
-                 "Finder fixture differs from the verified archive")
-        # The authenticated CLI download does not provide browser quarantine.
-        # Add the explicit fixture to the ZIP, not the app; test propagation.
-        stamp = f"0081;{int(time.time()):x};CutVoke QA;"
-        mac_run("/usr/bin/xattr", "-w", QUARANTINE, stamp, str(preserved))
-        need(mac_run("/usr/bin/xattr", "-p", QUARANTINE, str(preserved)) == stamp, "ZIP quarantine fixture missing")
+        with phase("production ZIP fixture prepare"):
+            shutil.copyfile(archive, preserved)
+            with preserved.open("rb") as stream:
+                need(hashlib.file_digest(stream, "sha256").hexdigest() == expected_digest,
+                     "Finder fixture differs from the verified archive")
+            mark_zip_quarantine(preserved, stamp)
         print("verified archive and prepared explicitly synthetic download quarantine", flush=True)
         unpacked = expand_with_archive_utility(preserved)
         # No fallback xattr on the app and no removal or bypass of quarantine.
-        wait_for(lambda: QUARANTINE in mac_run("/usr/bin/xattr", str(unpacked)).splitlines(),
-                 "Archive Utility did not naturally propagate quarantine onto the app", seconds=20)
+        with phase("inherited app quarantine"):
+            wait_for(lambda: QUARANTINE in mac_run("/usr/bin/xattr", str(unpacked)).splitlines(),
+                     "Archive Utility did not naturally propagate quarantine onto the app", seconds=20)
         mac_run("/usr/bin/codesign", "--verify", "--deep", "--strict", str(unpacked))
         certificate = subprocess.run(["/usr/bin/codesign", "-dv", "--verbose=4", str(unpacked)],
                                      env=BASE, capture_output=True, text=True, check=True, timeout=30)
@@ -204,16 +267,17 @@ def main():
     data = json.loads((root / "download-info.json").read_text(encoding="utf-8"))
     name = data["filename"]
     need(re.fullmatch(r"CutVoke-\d+\.\d+\.\d+-macos-(arm64|x64)\.zip", name), "unexpected archive filename")
-    downloads = Path.home() / "Downloads"
+    runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    need(runner_temp.is_dir() and runner_temp.stat().st_uid == os.getuid(),
+         "runner scratch is not an owned directory")
     applications = Path.home() / "Applications"
-    for directory in (downloads, applications):
-        directory.mkdir(exist_ok=True)
-        need(directory.resolve() == directory, "unexpected symlink for hosted QA directory")
+    applications.mkdir(exist_ok=True)
+    need(applications.resolve() == applications, "unexpected symlink for hosted Applications")
     profile = Path.home() / "Library/Application Support/CutVoke"
     assessment = mac_run("/usr/sbin/spctl", "--status")
     need(assessment == "assessments enabled", "Gatekeeper assessments are not confirmed enabled on this host")
     print("Gatekeeper assessments enabled on this host; no policy settings changed", flush=True)
-    verify(root / name, downloads, applications, profile, data["sha256"], data["signingTeamId"])
+    verify(root / name, runner_temp, applications, profile, data["sha256"], data["signingTeamId"])
 
 
 if __name__ == "__main__":
