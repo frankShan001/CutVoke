@@ -42,6 +42,12 @@ on:
         default: false
         type: boolean
 
+      app_only_probe:
+        description: Private comparison using the same stapled app in a new app-only ZIP (requires Finder mode)
+        required: false
+        default: false
+        type: boolean
+
 permissions: {}
 
 concurrency:
@@ -65,7 +71,7 @@ jobs:
           node --check tools/verify/verify_portable_unix.cjs
           python3 -m unittest discover -s tools/verify -p test_verify_quarantined_macos_finder.py
   accept:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'frankShan001/CutVoke' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    if: github.event_name == 'workflow_dispatch' && (!inputs.app_only_probe || inputs.finder_only) && github.repository == 'frankShan001/CutVoke' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     name: Validate signed ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     environment: macos-signing
@@ -130,9 +136,16 @@ jobs:
           python control/tools/verify/acquire_notarized_candidate.py candidate/dist/portable
       - name: Exercise Finder first launch and Applications relocation
         if: inputs.finder_only
-        timeout-minutes: 8
+        timeout-minutes: 14
+        env:
+          APP_ONLY_PROBE: ${{ inputs.app_only_probe }}
         run: |
-          python control/tools/verify/verify_quarantined_macos_finder.py candidate/dist/portable
+          args=()
+          if [[ "$APP_ONLY_PROBE" == 'true' ]]; then
+            args+=(--app-only-probe)
+            printf '%s\n' 'Private app-only comparator, not the original delivery ZIP or a release result.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python control/tools/verify/verify_quarantined_macos_finder.py candidate/dist/portable "${args[@]}"
           printf '%s\n' 'Hosted native Archive Utility with an explicit synthetic quarantine ZIP fixture in runner scratch; enabled Gatekeeper assessments and Finder app open verified. First open, Finder relocation to the user Applications folder, and copied external MCP verified. Not a browser-generated quarantine or physical-device test.' >> "$GITHUB_STEP_SUMMARY"
       - name: Install locked test harness dependencies
         if: ${{ !inputs.finder_only }}

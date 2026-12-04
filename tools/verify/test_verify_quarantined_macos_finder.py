@@ -38,6 +38,28 @@ class ArchiveUtilityTests(unittest.TestCase):
         with patch.object(finder, "mac_run", side_effect=expand):
             self.assertEqual(finder.expand_with_archive_utility(self.archive), self.app)
 
+    def test_probe_inventory_requires_app_only_layout(self):
+        member = (Path(finder.APP) / finder.ENGINE).as_posix()
+        self.make_zip(member)
+        self.assertEqual(finder.archive_app(self.archive, bundle_only=True), self.archive.parent / finder.APP)
+        with self.assertRaisesRegex(finder.VerificationError, "contracted app path"):
+            finder.archive_app(self.archive)
+
+    def test_probe_verifies_unchanged_app_before_repack(self):
+        self.make_zip(self.member)
+        destination = self.archive.parent / "private-comparator.zip"
+        calls = []
+        def invoke(*args, **_):
+            calls.append(args[1])
+            if args[1] == "-c":
+                destination.touch()
+        with patch.object(finder, "mac_run", side_effect=invoke), \
+             patch.object(finder, "verify_app", side_effect=lambda app, team: calls.append(team)), \
+             patch.object(finder, "fingerprint", return_value=(b"sealed",)):
+            self.assertEqual(finder.create_app_probe(self.archive, self.archive.parent, destination, "team"),
+                             (b"sealed",))
+        self.assertEqual(calls, ["-x", "team", "-c"])
+
     def test_control_uses_same_archiver_and_checks_payload(self):
         root = self.archive.parent
         stamp = "0081;0;CutVoke QA;"
