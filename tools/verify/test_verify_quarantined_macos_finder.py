@@ -4,8 +4,46 @@ from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile, ZipInfo
 
 import verify_quarantined_macos_finder as finder
+
+
+class ArchiveUtilityTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.archive = Path(temp.name) / "CutVoke-0.3.7-macos-arm64.zip"
+        self.app = self.archive.parent / self.archive.stem / finder.APP
+        self.member = (Path(self.archive.stem) / finder.APP / finder.ENGINE).as_posix()
+
+    def make_zip(self, name, mode=0o100755):
+        info = ZipInfo(name)
+        info.create_system = 3
+        info.external_attr = mode << 16
+        with ZipFile(self.archive, "w") as zipped:
+            zipped.writestr(info, "fixture")
+
+    def test_uses_system_gui_and_requires_exact_extracted_engine(self):
+        self.make_zip(self.member)
+
+        def expand(*args):
+            self.assertEqual(args, ("/usr/bin/open", "-b", "com.apple.archiveutility", str(self.archive)))
+            engine = self.app / finder.ENGINE
+            engine.parent.mkdir(parents=True)
+            engine.touch()
+            engine.chmod(0o755)
+
+        with patch.object(finder, "mac_run", side_effect=expand):
+            self.assertEqual(finder.expand_with_archive_utility(self.archive), self.app)
+
+    def test_wrong_wrapper_or_nonexecutable_archive_member_stops_before_open(self):
+        for name, mode in [("wrong/" + self.member, 0o100755), (self.member, 0o100644)]:
+            with self.subTest(name=name, mode=mode), patch.object(finder, "mac_run") as run:
+                self.make_zip(name, mode)
+                with self.assertRaisesRegex(finder.VerificationError, "contracted app path"):
+                    finder.expand_with_archive_utility(self.archive)
+                run.assert_not_called()
 
 
 class RelocatedMCPTests(unittest.TestCase):
