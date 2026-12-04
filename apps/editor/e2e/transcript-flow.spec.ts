@@ -97,8 +97,11 @@ test('Chinese word selection locates exact timing and ordinary caption editing n
   expect((await read(request, id)).sequence.tracks).toEqual(before.sequence.tracks);
 });
 
-for (const delayedFrames of [false, true]) {
-test(`transcript audition stops actual video and native audio at the selected word boundary${delayedFrames ? ' with delayed animation frames' : ''}`, async ({ page, request }, testInfo) => {
+for (const scenario of ['normal', 'delayed-frames', 'checkpoint-after-close'] as const) {
+const delayedFrames = scenario === 'delayed-frames';
+const checkpointAfterClose = scenario === 'checkpoint-after-close';
+test(checkpointAfterClose ? 'word audition checkpoint survives browser page closure'
+  : `transcript audition stops actual video and native audio at the selected word boundary${delayedFrames ? ' with delayed animation frames' : ''}`, async ({ page, request }, testInfo) => {
   const checkpointPrefix = 'cutvoke-test-word-audition-checkpoint-v1:';
   let checkpoints = 0;
   const retainCheckpoint = (message: { text(): string }) => {
@@ -216,6 +219,27 @@ test(`transcript audition stops actual video and native audio at the selected wo
       } catch { /* Extra evidence must not affect playback or assertions. */ }
     });
   });
+  if (checkpointAfterClose) {
+    // Exercise the same installed listener, console bridge and test attachment
+    // without requiring a rare native-media failure to occur on demand.
+    await page.goto('data:text/html,<title>Audition checkpoint fixture</title>');
+    await page.evaluate(() => {
+      (window as any).__armWordAuditionCheckpoint();
+      for (const [time, playing] of [[3.1, true], [3.3, false]] as const) {
+        window.dispatchEvent(new CustomEvent('cutvoke:transport-clock', { detail: { time, playing } }));
+      }
+    });
+    const retained = () => testInfo.attachments.find(item => item.name === 'audition-word-checkpoint-1')?.body;
+    await expect.poll(() => Boolean(retained())).toBe(true);
+    await page.close();
+    await expect(page.evaluate(() => document.visibilityState)).rejects.toThrow(/closed/i);
+    const body = JSON.parse(retained()!.toString('utf8'));
+    expect(body).toMatchObject({
+      reason: 'falling-edge', clock: { time: 3.3, playing: false }, voices: [],
+      critical: [expect.objectContaining({ kind: 'audition-clock-falling-edge', previousTime: 3.1, time: 3.3 })],
+    });
+    return;
+  }
   const id = await fixture(request); const panel = await open(page, id);
   await expect(page.getByTestId('live-audio-meter')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   if (delayedFrames) await page.evaluate(() => {
