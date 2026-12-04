@@ -9,6 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
+from zipfile import ZipFile
 
 QUARANTINE = "com.apple.quarantine"
 APP = "CutVoke.app"
@@ -67,6 +68,37 @@ def wait_for(test, failure, seconds=70):
             return
         time.sleep(0.25)
     raise VerificationError(failure)
+
+
+def archive_app(archive):
+    relative = Path(archive.stem) / APP
+    member = (relative / ENGINE).as_posix()
+    with ZipFile(archive) as zipped:
+        engines = [info for info in zipped.infolist() if info.filename == member]
+    need(len(engines) == 1 and bool((engines[0].external_attr >> 16) & 0o111),
+         "ZIP inventory does not contain one executable at its contracted app path")
+    return archive.parent / relative
+
+
+def expand_with_archive_utility(archive):
+    app = archive_app(archive)
+    # Target the system GUI unzip application, not the hosted user's default
+    # ZIP association. Finder is still used to open, move and reopen the app.
+    mac_run("/usr/bin/open", "-b", "com.apple.archiveutility", str(archive))
+    try:
+        wait_for(lambda: (app / ENGINE).is_file() and os.access(app / ENGINE, os.X_OK),
+                 "Archive Utility did not produce the executable at the contracted path", seconds=105)
+    except VerificationError:
+        # Only classify the contents of our owned fixture; don't print names
+        # or search the user's real Downloads, Desktop, or Applications.
+        folder = archive.parent
+        print("Archive Utility fixture status: "
+              f"zip_present={archive.is_file()}, root_present={app.parent.is_dir()}, "
+              f"app_present={app.is_dir()}, engine_present={(app / ENGINE).is_file()}, "
+              f"unexpected_siblings={sum(p not in (archive, app.parent) for p in folder.iterdir())}",
+              flush=True)
+        raise
+    return app
 
 
 def app_processes():
@@ -130,10 +162,7 @@ def verify(archive, downloads, install_dir, profile_base, expected_digest, team)
         mac_run("/usr/bin/xattr", "-w", QUARANTINE, stamp, str(preserved))
         need(mac_run("/usr/bin/xattr", "-p", QUARANTINE, str(preserved)) == stamp, "ZIP quarantine fixture missing")
         print("verified archive and prepared explicitly synthetic download quarantine", flush=True)
-        apple(FINDER_OPEN, preserved)
-        unpacked = folder / archive.stem / APP
-        wait_for(lambda: (unpacked / ENGINE).is_file() and os.access(unpacked / ENGINE, os.X_OK),
-                 "Finder did not expand the ZIP in place")
+        unpacked = expand_with_archive_utility(preserved)
         # No fallback xattr on the app and no removal or bypass of quarantine.
         wait_for(lambda: QUARANTINE in mac_run("/usr/bin/xattr", str(unpacked)).splitlines(),
                  "Archive Utility did not naturally propagate quarantine onto the app", seconds=20)
@@ -141,7 +170,7 @@ def verify(archive, downloads, install_dir, profile_base, expected_digest, team)
         certificate = subprocess.run(["/usr/bin/codesign", "-dv", "--verbose=4", str(unpacked)],
                                      env=BASE, capture_output=True, text=True, check=True, timeout=30)
         need(f"TeamIdentifier={team}" in certificate.stderr.splitlines(), "unpacked app has the wrong signing team")
-        print("Finder expanded the ZIP, quarantine propagated, signing team matches", flush=True)
+        print("Archive Utility expanded the ZIP, quarantine propagated, signing team matches", flush=True)
         apple(FINDER_OPEN, unpacked)
         wait_for(lambda: config.is_file() and config.stat().st_size > 0,
                  "Finder first open did not reach the editor; inspect native prompt or startup")
@@ -181,6 +210,9 @@ def main():
         directory.mkdir(exist_ok=True)
         need(directory.resolve() == directory, "unexpected symlink for hosted QA directory")
     profile = Path.home() / "Library/Application Support/CutVoke"
+    assessment = mac_run("/usr/sbin/spctl", "--status")
+    need(assessment == "assessments enabled", "Gatekeeper assessments are not confirmed enabled on this host")
+    print("Gatekeeper assessments enabled on this host; no policy settings changed", flush=True)
     verify(root / name, downloads, applications, profile, data["sha256"], data["signingTeamId"])
 
 
