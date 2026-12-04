@@ -99,6 +99,18 @@ test('Chinese word selection locates exact timing and ordinary caption editing n
 
 for (const delayedFrames of [false, true]) {
 test(`transcript audition stops actual video and native audio at the selected word boundary${delayedFrames ? ' with delayed animation frames' : ''}`, async ({ page, request }, testInfo) => {
+  const checkpointPrefix = 'cutvoke-test-word-audition-checkpoint-v1:';
+  let checkpoints = 0;
+  const retainCheckpoint = (message: { text(): string }) => {
+    const value = message.text();
+    if (checkpoints >= 2 || value.length > 65536 || !value.startsWith(checkpointPrefix)) return;
+    void testInfo.attach(`audition-word-checkpoint-${++checkpoints}`, {
+      body: value.slice(checkpointPrefix.length), contentType: 'application/json',
+    }).catch(() => { /* Preserve the original assertion or timeout. */ });
+  };
+  // Save evidence before the deadline, rather than depending on a responsive
+  // browser after Playwright has already cancelled the test.
+  page.on('console', retainCheckpoint);
   try {
   await page.addInitScript(() => {
     (window as any).__cutvokeNativeStartupDiagnostics = true;
@@ -150,6 +162,29 @@ test(`transcript audition stops actual video and native audio at the selected wo
     (window as any).__transport = [];
     let previousAuditionClock: { time: number; playing: boolean } | undefined;
     let fallingEdges = 0;
+    let stoppedCheckpoint = false;
+    let checkpointArmed = false;
+    const emitCheckpoint = (reason: 'falling-edge' | 'no-falling-edge-yet') => {
+      try {
+        const clock = previousAuditionClock;
+        const startup = (window as any).__cutvokeNativeStartupEvidence?.();
+        console.debug('cutvoke-test-word-audition-checkpoint-v1:' + JSON.stringify({
+          reason, clock: clock ? { time: clock.time, playing: clock.playing } : null,
+          dropped, criticalDropped, critical: critical.slice(-32), startup: startup?.events?.slice(-12),
+          uiPlaying: document.querySelector('.player__play')?.getAttribute('aria-label') === '暂停',
+          voices: captured.slice(0, 8).map(voice => ({
+            time: voice.currentTime, paused: voice.paused, muted: voice.muted,
+            seeking: voice.seeking, readyState: voice.readyState,
+          })),
+        }));
+      } catch { /* A diagnostic must not affect the test or media. */ }
+    };
+    (window as any).__armWordAuditionCheckpoint = () => {
+      checkpointArmed = true;
+      window.setTimeout(() => {
+        if (checkpointArmed && !stoppedCheckpoint) emitCheckpoint('no-falling-edge-yet');
+      }, 3000);
+    };
     window.addEventListener('cutvoke:transport-clock', event => {
       const detail = (event as CustomEvent).detail;
       (window as any).__transport.push(detail);
@@ -174,6 +209,10 @@ test(`transcript audition stops actual video and native audio at the selected wo
             muted: voice.muted, seeking: voice.seeking, readyState: voice.readyState })),
           startup: startup?.events?.slice(-4),
         });
+        if (checkpointArmed && !stoppedCheckpoint) {
+          stoppedCheckpoint = true;
+          emitCheckpoint('falling-edge');
+        }
       } catch { /* Extra evidence must not affect playback or assertions. */ }
     });
   });
@@ -192,6 +231,7 @@ test(`transcript audition stops actual video and native audio at the selected wo
     window.cancelAnimationFrame = id => { cancel(id); const timer = delayed.get(id); if (timer !== undefined) clearTimeout(timer); delayed.delete(id); };
   });
   await panel.locator('select').selectOption('words'); await panel.getByRole('button', { name: '你好', exact: true }).click();
+  await page.evaluate(() => (window as any).__armWordAuditionCheckpoint());
   await panel.getByRole('button', { name: '试听 3.00–3.50 秒', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__transcriptAudio.some((audio: HTMLAudioElement) => !audio.paused && audio.currentTime >= 3)), { intervals: [10, 20, 30] }).toBe(true);
   await expect(page.locator('.player__play')).toHaveAttribute('aria-label', '播放');
@@ -244,6 +284,8 @@ test(`transcript audition stops actual video and native audio at the selected wo
       });
     } catch { /* Preserve the original assertion/page failure. */ }
     throw error;
+  } finally {
+    page.off('console', retainCheckpoint);
   }
 });
 
