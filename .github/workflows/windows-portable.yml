@@ -11,6 +11,7 @@ on:
       - tools/verify/**
       - tests/rendering/test_canvas_eof_clock.py
       - .github/workflows/windows-portable.yml
+      - .github/workflows/macos-protected-signing.yml
       - .gitattributes
   push:
     branches: [main]
@@ -22,9 +23,11 @@ on:
       - tools/verify/verify_native_mcpb.py
       - tools/verify/verify_native_preview.cjs
       - tools/verify/verify_native_transition.cjs
+      - tools/verify/verify_native_speed_curve.cjs
       - tests/rendering/test_canvas_eof_clock.py
       - tools/verify/verify_portable_windows.*
       - .github/workflows/windows-portable.yml
+      - .github/workflows/macos-protected-signing.yml
       - .gitattributes
 
 permissions:

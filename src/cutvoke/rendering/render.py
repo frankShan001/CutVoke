@@ -3507,7 +3507,10 @@ class RenderService:
                         audio_fx += f",atrim=start={-relative_start:.9f},asetpts=PTS-STARTPTS"
                     delay_samples = max(0, round(relative_start * sr))
                     if delay_samples:
-                        audio_fx += f",adelay={delay_samples}S:all=1"
+                        # adelay materializes the offset as silence, but FFmpeg
+                        # 7.1 can emit its first synthetic block without PTS.
+                        # Rebuild this segment's sample clock before nested mixes.
+                        audio_fx += f",adelay={delay_samples}S:all=1,asetpts=N/SR/TB"
                     # Sample delays and asetrate use the sequence rate. Convert
                     # 44.1 kHz inputs first, before applying 48 kHz sample counts.
                     parts.append(

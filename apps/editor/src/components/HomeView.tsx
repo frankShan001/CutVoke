@@ -13,6 +13,8 @@ import { invalidateProject } from "../lib/api";
 import { openProjectDirectory, inspectProjectFormat, convertProjectCopy, type ProjectOpenSource, type ProjectFormatInspection } from "../lib/projectDirectories";
 import { CacheSettings } from "./CacheSettings";
 import { LanguageSelect } from "./LanguageSelect";
+import { PackageWarning } from "./PackageWarning";
+import type { PackageWarnings } from "../lib/packageWarnings";
 
 const DEFAULT_W = 1920;
 const DEFAULT_H = 1080;
@@ -45,7 +47,9 @@ function unnamedLabel(iso: string): string {
   return tr("未命名工程 {0}-{1}", mm, dd);
 }
 
-export function HomeView() {
+export function HomeView({ onConvertedPackageWarnings }: {
+  onConvertedPackageWarnings: (projectId: string, result: PackageWarnings) => void;
+}) {
   useLocale();
   const { state, dispatch } = useEditor();
   const [name, setName] = useState("");
@@ -69,7 +73,7 @@ export function HomeView() {
   // 解包打开资源包（J10 异机交接：接收者在本机打开交接包继续编辑）
   const [packPath, setPackPath] = useState("");
   const [packBusy, setPackBusy] = useState(false);
-  const [packWarnings, setPackWarnings] = useState<string[]>([]);
+  const [packWarnings, setPackWarnings] = useState<PackageWarnings>({ warnings: [] });
 
   useEffect(() => {
     void loadProjects(dispatch);
@@ -114,7 +118,7 @@ export function HomeView() {
     if (opening.current || conversion) return;
     opening.current = true;
     setDirectoryBusy(true);
-    if (source.kind === "package") { setPackBusy(true); setPackWarnings([]); }
+    if (source.kind === "package") { setPackBusy(true); setPackWarnings({ warnings: [] }); }
     try {
       const inspection = await inspectProjectFormat(source);
       if (!alive.current) return;
@@ -126,7 +130,7 @@ export function HomeView() {
       if (source.kind === "package") {
         const result = await openPackage(source.path);
         if (!alive.current) return;
-        setPackWarnings(result.warnings || []);
+        setPackWarnings({ warnings: result.warnings || [], warningDetails: result.warningDetails });
         await loadProjects(dispatch);
         if (!alive.current) return;
         dispatch({ type: "STATUS_SET", severity: "ok", text: msg("已解包导入工程：{0}", result.name || result.projectId) });
@@ -161,15 +165,15 @@ export function HomeView() {
     try {
       const result = await convertProjectCopy(conversion.source, conversion.inspection.token);
       if (!alive.current) return;
-      if (conversion.source.kind === "package") {
-        setPackWarnings(result.warnings || []);
-        setPackPath("");
-      }
+      if (conversion.source.kind === "package") setPackPath("");
       invalidateProject(result.projectId);
       await loadProjects(dispatch);
       if (!alive.current) return;
       conversionDialog.current?.close();
       setConversion(null);
+      if (conversion.source.kind === "package" && result.warnings?.length) {
+        onConvertedPackageWarnings(result.projectId, { warnings: result.warnings, warningDetails: result.warningDetails });
+      }
       enterEditor(result.projectId, result.name || result.projectId);
     } catch (error) {
       if (alive.current) {
@@ -296,10 +300,10 @@ export function HomeView() {
           </button>
         </div>
         <p className="cv-hint">{tr("打开他人交接的 .cutvokepack 资源包：解包素材并导入为新工程，可继续编辑。")}</p>
-        {packWarnings.length > 0 && (
+        {packWarnings.warnings.length > 0 && (
           <div className="home__pack-warnings" aria-live="polite">
-            {packWarnings.map((w) => (
-              <div key={w} className="cv-hint">{w}</div>
+            {packWarnings.warnings.map((_, index) => (
+              <div key={index} className="cv-hint"><PackageWarning result={packWarnings} index={index} /></div>
             ))}
           </div>
         )}

@@ -336,7 +336,8 @@ def _serialize_memory_lease(fn):
 
 class EditService:
     def __init__(self, store: Optional["ProjectStore"] = None,
-                 registry: Optional[EffectRegistry] = None, *, effect_modules_dir=None) -> None:
+                 registry: Optional[EffectRegistry] = None, *, effect_modules_dir=None,
+                 effect_modules_fallback_dir=None) -> None:
         # project_id -> Project
         self._projects: dict[str, Project] = {}
         # project_id -> {command_id: CommandResult}  幂等记录
@@ -361,7 +362,8 @@ class EditService:
         module_root = (Path(store_path).resolve().parent / "effect-modules"
                        if store_path and store_path != ":memory:" and not store_path.startswith("file:")
                        else Path.home() / ".cutvoke" / "data" / "effect-modules")
-        self.effect_modules = EffectModuleLibrary(effect_modules_dir or module_root)
+        self.effect_modules = EffectModuleLibrary(effect_modules_dir or module_root,
+                                                   fallback_root=effect_modules_fallback_dir)
         # 导出队列单例（V02）：懒创建，见 _get_export_queue / close。
         self._export_queue: Optional["ExportQueue"] = None
         self._export_queue_lock = threading.Lock()
@@ -786,7 +788,7 @@ class EditService:
             ],
         },
         "clip.detachAudio": {
-            "description": "把视频片段的原声分离到相邻音轨；保留原素材、时间映射、音频属性和视频关联，一次撤销恢复。",
+            "description": "把视频片段的原声分离到相邻音轨；保留原素材、时间映射、音频属性和视频关联，重定向同一序列中的侧链下压触发片段，一次撤销恢复。",
             "params": [
                 {"name": "clipId", "description": "含原声的视频片段 ID", "required": True},
                 {"name": "audioTrackId", "description": "新音轨 ID（缺省自动生成）", "required": False},
@@ -3634,24 +3636,63 @@ class EditService:
             preserve_pitch=source.preserve_pitch,
             effects=copy.deepcopy(audio_effects),
             attached_to_clip_id=clip_id,
+            hidden=source.hidden,
             volume=source.volume,
             fade_in=source.fade_in,
             fade_out=source.fade_out,
+            audio_fade_offset=source.audio_fade_offset,
+            audio_fade_duration=source.audio_fade_duration,
             pitch=source.pitch,
+            keyframes={"volume": copy.deepcopy(source.keyframes["volume"])} if "volume" in source.keyframes else {},
         )
         source.effects = visual_effects
         source.volume = Rational.of(0, 1)
+        source.keyframes.pop("volume", None)
         source.fade_in = Rational.of(0, 1)
         source.fade_out = Rational.of(0, 1)
+        source.audio_fade_offset = Rational.of(0, 1)
+        source.audio_fade_duration = None
         source.pitch = Rational.of(1, 1)
         source.linked = False
-        new_track = Track(id=track_id, kind="audio", clips=[detached])
+        # Keep routing and audibility gates: separation must not expose a
+        # muted sound or send it around a soloed bus. Track-local processing
+        # is not cloned, since two independent tracks can change that mix.
+        routing = {key: source_track.audio_mix[key] for key in ("busId", "muted", "solo")
+                   if key in source_track.audio_mix}
+        new_track = Track(id=track_id, kind="audio", clips=[detached],
+                          muted=source_track.muted, visible=source_track.visible,
+                          audio_mix=routing)
         proj.sequence.tracks.insert(proj.sequence.tracks.index(source_track) + 1, new_track)
-        return [
+        changes = [
             {"type": "clip", "id": clip_id, "change": "updated", "reason": "audio_detached"},
             {"type": "track", "id": track_id, "change": "created"},
             {"type": "clip", "id": audio_id, "change": "created", "attachedToClipId": clip_id},
         ]
+        # Ducking in this sequence now needs the new audio stream. Rewrite
+        # this one typed dependency in the same transaction, not generic
+        # attachment IDs or effects in a separate local clip namespace.
+        for track in proj.sequence.tracks:
+            for target in track.clips:
+                retargeted = False
+                for effect in target.effects:
+                    if effect.get("effectId") != "cutvoke.fx.sidechainDuck":
+                        continue
+                    params = effect.get("params")
+                    keys = params.get("keyClipIds") if isinstance(params, dict) else None
+                    if not isinstance(keys, list) or clip_id not in keys:
+                        continue
+                    if track.locked:
+                        raise EditError(
+                            ErrorCode.INVALID_ARGUMENT,
+                            f"track {track.id} is locked; unlock it before detaching audio "
+                            "used as a ducking key on that track",
+                        )
+                    params["keyClipIds"] = [audio_id if key == clip_id else key for key in keys]
+                    retargeted = True
+                if retargeted and target.id not in (clip_id, audio_id):
+                    changes.append({"type": "clip", "id": target.id, "change": "effect.updated",
+                                    "reason": "ducking_key_retargeted"})
+        return changes
 
     def _h_clip_batch(self, proj: Project, p: dict) -> list[dict]:
         """批量修改同一轨道上多个片段：{trackId, clipIds?, params:{speed?|volume?|

@@ -1,0 +1,197 @@
+name: macOS notarized archive acceptance
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/macos-notarized-archive-acceptance.yml
+      - tools/verify/acquire_notarized_candidate.py
+      - tools/verify/test_acquire_notarized_candidate.py
+      - tools/verify/verify_portable_unix.cjs
+      - tools/verify/verify_unix_runtime.py
+      - tools/verify/verify_quarantined_macos_finder.py
+      - tools/verify/test_verify_quarantined_macos_finder.py
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Exact source commit recorded in the shipping draft
+        required: true
+        type: string
+      version:
+        description: Exact candidate version, without v
+        required: true
+        type: string
+      draft:
+        description: Existing unpublished release draft ID
+        required: true
+        type: string
+      team:
+        description: Expected public Developer ID Team ID
+        required: true
+        type: string
+      arm_sha256:
+        description: Verified SHA-256 of the Apple Silicon ZIP
+        required: true
+        type: string
+      intel_sha256:
+        description: Verified SHA-256 of the Intel ZIP
+        required: true
+        type: string
+      finder_only:
+        description: Verify Finder/Archive Utility and moved-app MCP, without repeating editor tests
+        required: false
+        default: false
+        type: boolean
+
+      app_only_probe:
+        description: Private comparison using the same stapled app in a new app-only ZIP (requires Finder mode)
+        required: false
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: cutvoke-notarized-archive-acceptance
+  cancel-in-progress: false
+
+jobs:
+  contract:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m unittest discover -s tools/verify -p test_acquire_notarized_candidate.py
+          python3 -m py_compile tools/verify/verify_unix_runtime.py
+          node --check tools/verify/verify_portable_unix.cjs
+          python3 -m unittest discover -s tools/verify -p test_verify_quarantined_macos_finder.py
+  accept:
+    if: github.event_name == 'workflow_dispatch' && (!inputs.app_only_probe || inputs.finder_only) && github.repository == 'frankShan001/CutVoke' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    name: Validate signed ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    environment: macos-signing
+    # An unpublished draft requires a token with push access. Expose it only
+    # to the isolated exact-asset download step. This workflow never writes
+    # remotely or receives an Apple credential or signing material.
+    permissions:
+      contents: write
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            runner: macos-26
+            arch: arm64
+          - target: macos-x64
+            runner: macos-15-intel
+            arch: x86_64
+    env:
+      EXPECTED_SOURCE: ${{ inputs.source }}
+      EXPECTED_VERSION: ${{ inputs.version }}
+      EXPECTED_DRAFT: ${{ inputs.draft }}
+      EXPECTED_TEAM: ${{ inputs.team }}
+      EXPECTED_TARGET: ${{ matrix.target }}
+      EXPECTED_ARCH: ${{ matrix.arch }}
+      EXPECTED_DIGEST: ${{ (matrix.target == 'macos-arm64' && inputs.arm_sha256) || inputs.intel_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: control
+          fetch-depth: 0
+      - name: Check fixed candidate input shape
+        shell: bash
+        run: |
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          [[ "$EXPECTED_SOURCE" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$EXPECTED_VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          [[ "$EXPECTED_DRAFT" =~ ^[1-9][0-9]*$ ]]
+          [[ "$EXPECTED_TEAM" =~ ^[A-Z0-9]{10}$ ]]
+          [[ "$EXPECTED_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          path: candidate
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13.16'
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        if: ${{ !inputs.finder_only }}
+        with:
+          node-version: '24.15.0'
+      - name: Acquire exact archive without any Apple credential
+        timeout-minutes: 12
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          git -C control merge-base --is-ancestor "$EXPECTED_SOURCE" HEAD
+          python control/tools/verify/acquire_notarized_candidate.py candidate/dist/portable
+      - name: Exercise Finder first launch and Applications relocation
+        if: inputs.finder_only
+        timeout-minutes: 14
+        env:
+          APP_ONLY_PROBE: ${{ inputs.app_only_probe }}
+        run: |
+          args=()
+          if [[ "$APP_ONLY_PROBE" == 'true' ]]; then
+            args+=(--app-only-probe)
+            printf '%s\n' 'Private app-only comparator, not the original delivery ZIP or a release result.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          python control/tools/verify/verify_quarantined_macos_finder.py candidate/dist/portable "${args[@]}"
+          printf '%s\n' 'Hosted native Archive Utility with an explicit synthetic quarantine ZIP fixture in runner scratch; enabled Gatekeeper assessments and Finder app open verified. First open, Finder relocation to the user Applications folder, and copied external MCP verified. Not a browser-generated quarantine or physical-device test.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Install locked test harness dependencies
+        if: ${{ !inputs.finder_only }}
+        working-directory: candidate/apps/editor
+        run: npm ci
+      - name: Exercise actual editor and bundled tools on the original ZIP
+        if: ${{ !inputs.finder_only }}
+        id: editor
+        timeout-minutes: 13
+        run: |
+          cp control/tools/verify/verify_portable_unix.cjs candidate/tools/verify/
+          cp control/tools/verify/verify_unix_runtime.py candidate/tools/verify/
+          export CUTVOKE_VERIFY_MAC_TEAM="$EXPECTED_TEAM"
+          export CUTVOKE_VERIFY_PYTHON="$(command -v python)"
+          log="$RUNNER_TEMP/cutvoke-signed-editor.log"
+          # Keep private package metadata and raw local logs out of the public run.
+          if ! node candidate/tools/verify/verify_portable_unix.cjs >"$log" 2>&1; then
+            python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          path = Path("candidate/.artifacts/acceptance") / os.environ["EXPECTED_TARGET"] / "verification.json"
+          if path.is_file():
+              checks = json.loads(path.read_text()).get("checks", {})
+              for key in ("extractedZipIntegrity", "developerIDStapleAndDistributionPolicy",
+                          "visibleGUIAndHealthyFrozenBackend", "guiMediaImportAndSharedStdioMCP",
+                          "actualPreviewPlayback", "guiExportAndFullVideoAudioDecode",
+                          "normalLaunchWithoutQaOrDebugFlags"):
+                  print(f"{key}: {checks.get(key) is True}")
+          else:
+              print("The signed editor harness did not write a verification report.")
+          PY
+            exit 1
+          fi
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          evidence = json.loads((Path("candidate/.artifacts/acceptance") / os.environ["EXPECTED_TARGET"] /
+                                 "verification.json").read_text())
+          required = ("developerIDStapleAndDistributionPolicy", "extractedZipIntegrity",
+                      "guiMediaImportAndSharedStdioMCP", "actualPreviewPlayback",
+                      "guiExportAndFullVideoAudioDecode", "normalLaunchWithoutQaOrDebugFlags")
+          assert evidence["passed"] and all(evidence["checks"].get(key) is True for key in required)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("Signed archive loaded in a native hosted VM: import, playback, export/decode, "
+                            "MCP and normal executable startup verified. This is not a Finder double-click "
+                            "or a physical-device acceptance.\n")
+          PY

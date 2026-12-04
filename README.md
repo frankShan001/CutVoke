@@ -17,7 +17,7 @@
 
 [**English**](README.md) | [**简体中文**](README.zh-CN.md)
 
-[Download Desktop App](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) · [What's New in v0.3.6](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) · [Watch Showcases](examples/showcases/) · [Connect AI Agents](docs/user/LOCAL_DELIVERY_MCP.md) · [Contribute Effects](CONTRIBUTING.md) · [Save your own effect preset](effects/README.md#create-while-editing-no-development-setup) · [Docs](https://frankshan001.github.io/CutVoke/) · [FAQ](#faq)
+[Download Desktop App](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) · [What's New in v0.3.6](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) · [Editing Toolkit](#the-editing-toolkit) · [Watch Showcases](examples/showcases/) · [Connect AI Agents](docs/user/LOCAL_DELIVERY_MCP.md) · [Contribute Effects](CONTRIBUTING.md) · [Save your own effect preset](effects/README.md#create-while-editing-no-development-setup) · [Docs](https://frankshan001.github.io/CutVoke/) · [FAQ](#faq)
 
 </div>
 
@@ -34,7 +34,7 @@
 
 1. [Download CutVoke v0.3.6](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) and launch it once.
 2. Open `profile/mcp-config.json` in the CutVoke data folder (Windows portable: `CutVoke Data` next to the exe · macOS: `~/Library/Application Support/CutVoke/` · Linux: `${XDG_DATA_HOME:-~/.local/share}/CutVoke/`). It already contains the bundled engine command, so no Python install is needed.
-3. Add the `cutvoke` entry to your agent: [Claude Code](docs/integrations/claude-code.md) · [Codex](docs/integrations/codex.md) · [Cursor](docs/integrations/cursor.md). Then ask: *"Cut the silences, add captions, make a 9:16 version, and show me a few frames before you export."*
+3. Add the `cutvoke` entry to your agent: [Claude Code](docs/integrations/claude-code.md) · [Codex](docs/integrations/codex.md) · [Cursor](docs/integrations/cursor.md). Then ask: *"Find long pauses, show me suggested cuts, then add captions and make a 9:16 version. Show me a few frames before export."*
 
 ⭐ **If CutVoke is useful to you, a star helps other creators find it.**
 
@@ -145,7 +145,7 @@ While an agent holds an editing lease, the editor shows its owner and remaining 
 
 Once CutVoke is connected to Claude Desktop, Cursor, or any MCP client, you can hand off tedious tasks while keeping full creative control in the UI:
 
-> *"Inspect my current CutVoke timeline, remove silent pauses longer than 0.6s, add a smooth dissolve transition between scene changes, and generate English subtitles using local ASR."*
+> *"Inspect my current CutVoke timeline, flag quiet pauses longer than 0.6 s for review, add a dissolve between scenes, and generate draft English subtitles if local ASR is configured."*
 
 > *"Use the `cutvoke-editor` documentary workflow to assemble the footage in `./raw_clips` into a 60-second highlight reel synced to `bgm.mp3`, review the rendered keyframes for any awkward cuts, and let me fine-tune the title animations in the UI."*
 
@@ -153,13 +153,24 @@ For a single-caption correction, `project_lookup(requireUnique=true)` rejects mu
 
 ## Key Features
 
-### 1. Visual Multi-Track Editor Built for Creators
-- **Full Multi-Track & Pre-Comp Timeline**: Arrange video, audio, adjustment layers, pre-compositions, overlay stickers, motion titles, and subtitle tracks with non-destructive trimming ([Basic Editing](docs/user/BASIC_EDITING.md), [Advanced Timeline](docs/user/ADVANCED_TIMELINE.md)).
-- **Cinematic VFX, Track Mattes & Moving Masks**: Layer atmospheric overlays, Bezier keyframe animations, Alpha/Luma track mattes, and dynamic moving masks ([Cinematic VFX](docs/cinematic-vfx.md), [Moving Masks](docs/moving-masks.md), [Compositing Workflow](docs/user/COMPOSITING_WORKFLOW.md)).
-- **Local ASR, Transcript Editing & Audio Workbench**: Generate accurate subtitles offline, cut video directly by deleting spoken words/sentences, mix multi-track audio, and duck background music ([Local ASR](docs/user/LOCAL_ASR.md), [Audio Workbench](docs/user/AUDIO_WORKBENCH.md)).
-- **Local 3D Engine & Person Segmentation**: Enhance edits with local person segmentation models (`cutvoke-person-model`) and OpenGL-accelerated 3D planes, meshes, materials, and lighting ([Local 3D & Models](docs/user/LOCAL_3D_AND_MODELS.md)).
+### The Editing Toolkit
 
-### 2. Four Flexible Ways to Use CutVoke
+Hands-on editing does not require AI. The same CutVoke timeline can also use optional local models, connect an external agent, or edit shots rendered in a separate application.
+
+![CutVoke editing toolkit: native timeline, compositing and audio features, with local-model, external-agent and external-renderer dependencies marked separately](docs/images/readme/en/editing-toolkit.svg)
+
+| Capability | What you can do | Dependency |
+| :--- | :--- | :--- |
+| Timeline, preview & delivery | Multitrack trimming, splitting, retiming, ripple deletion, pre-comps, undo/redo, video export, and editable project packages | **Native, no AI** · [Basic editing](docs/user/BASIC_EDITING.md) · [Advanced timeline](docs/user/ADVANCED_TIMELINE.md) |
+| Visuals, motion & captions | Keyframes, transitions, filters, stickers, animated titles, masks and alpha/luma mattes; manual captions and SRT; lightweight editable 3D and simple OBJ meshes | **Native, no AI** · [Compositing](docs/user/COMPOSITING_WORKFLOW.md) · [Lightweight 3D](docs/user/LOCAL_3D_AND_MODELS.md) |
+| Audio tools & quiet-region detection | Voice-over recording, mixing and buses, envelopes, ducking, level and beat analysis. FFmpeg finds quiet candidates by level; it does not delete footage | **Native / local signal analysis, no AI** · [Audio workbench](docs/user/AUDIO_WORKBENCH.md) · [Quiet-region recipe](docs/user/prompts-talking-head.md#2-shorten-long-pauses-keep-breathing-room) |
+| Transcription, separation & matting | Generate draft captions and timestamps; separate vocals/backing or four stems; matte people or selected objects. If word timing is already available, manual auditioning and text-based cuts do not need the model again | **Optional local models** · [Speech recognition](docs/user/LOCAL_ASR.md) · [Separation](docs/user/AUDIO_WORKBENCH.md) · [Matting](docs/user/LOCAL_3D_AND_MODELS.md) |
+| Content-aware speech editing | Decide which breaths, filler words and repeated lines to trim and which pauses to keep. Review candidates first; use CutVoke to apply reversible timeline edits | **Human judgment; external agent for AI assistance** · [Talking-head workflow](docs/user/prompts-talking-head.md) |
+| External 3D & code video | Render complex shots in Blender, Unreal, or another tool; edit, composite and deliver in CutVoke. The media bridge verifies conforming renders and supports targeted clip replacement; it does not open a full 3D project | **External renderer, not an AI dependency** · [Media bridge](docs/user/generated-media.md) |
+
+**Example: cleaning up speech gaps.** Detecting a low audio level needs no AI. Deciding whether a breath, filler word or intentional pause should remain takes a human or a suitable external agent reviewing the audio and transcript. Speech recognition provides words and timing; CutVoke performs the reviewed edit. There is no built-in one-click semantic rough cut.
+
+### Four Ways to Use CutVoke
 - **Visual Desktop / Web Editor**: Open the app and edit directly with mouse and keyboard shortcuts—no coding required.
 - **AI Agent Collaboration (MCP)**: Let AI agents propose creative edits, inspect rendered frame evidence, and patch specific timeline ranges via MCP ([Local Delivery MCP](docs/user/LOCAL_DELIVERY_MCP.md)).
 - **Pre-Built Agent Skills (`skills/cutvoke-editor/`)**: Includes specialized editing guides for **Music Videos** ([`music-video.md`](skills/cutvoke-editor/references/workflows/music-video.md)), **Documentaries & Vlogs** ([`documentary.md`](skills/cutvoke-editor/references/workflows/documentary.md)), **Narrative Films** ([`narrative.md`](skills/cutvoke-editor/references/workflows/narrative.md)), **Explainers & Tutorials** ([`explainer.md`](skills/cutvoke-editor/references/workflows/explainer.md)), and **Product Showcases** ([`showcase.md`](skills/cutvoke-editor/references/workflows/showcase.md)).
@@ -248,6 +259,16 @@ Open `http://127.0.0.1:8787` in your browser. Windows users can alternatively ru
 | `cutvoke-person-model` | Download and configure local person segmentation models |
 | `cutvoke-resource-pack` | Verify, package, and sign reusable resource & effect packs |
 
+## Tools
+
+For the [portable desktop app](#option-1-download-the-portable-desktop-app-recommended-for-creators), open CutVoke once and copy the `cutvoke` entry from the generated `profile/mcp-config.json` into your MCP client. The app includes the engine; Python virtual environments are only for the source setup above.
+
+- `editor_help` — Get the editing workflow and look up the exact schema of a command before using it.
+- `project_list` — Find an existing project by name to work on the same timeline as the desktop editor.
+- `preview_frames` — Inspect actual PNG frames from media or the project before applying edits or exporting.
+
+Start with these tools to check the project and review frames without changing the timeline. See the [agent editing guide](docs/user/external-agent-editing.md) for a complete editing workflow.
+
 ## Community Effects & Open-Source Contributions
 
 One of CutVoke's core design goals is building an **open, reusable ecosystem of video effects, transitions, motion titles, and creative assets**. Instead of locking effects inside compiled binary plugins, CutVoke defines effects as inspectable, parameterized recipes inside [`effects/`](effects/) and [`resources/`](resources/).
@@ -262,14 +283,19 @@ With a connected AI editor, ask it to save a supported look or motion treatment 
 - **Cinematic VFX & Overlays (`docs/cinematic-vfx.md`)**: Color grading looks, retro CRT/VHS shaders, procedural noise, or lighting recipes.
 - **Motion Titles & Resource Packs (`docs/title-motion.md`, `resources/source/`)**: Kinetic typography templates, sticker atlases, and texture overlays.
 
-### One-Step Prompt to Contribute an Effect with Your AI Agent
+### Use an AI coding assistant to build your first community transition
 
-Fork and clone this repository, open it in Claude Code, Cursor, or Codex, and paste this prompt—your AI agent will read the repo rules, build the effect, run all checks, and prepare your PR:
+Fork and clone the repository, then paste this prompt into Claude Code, Cursor, or Codex. The runnable [Soft Reveal example](effects/transitions/cutvoke.transition.community.soft-reveal/README.md) shows what a manifest can do with an existing render mapping.
 
 ```text
-Read CONTRIBUTING.md and inspect `effects/transitions/` and `src/cutvoke/catalogs/builtin_presets.json`.
-Help me build and submit a new reusable CutVoke effect: [describe your effect idea here, e.g., a VHS glitch transition].
-Follow the repository conventions to create the effect package, register the preset, run `audit_effect_presets.py` and `pytest` until all checks pass, and prepare a Pull Request.
+Read CONTRIBUTING.md and effects/README.md. Use the Soft Reveal example in effects/transitions/ as a reference.
+
+Build a community transition using an existing render mapping: [describe your transition].
+Use a unique contributor-scoped ID. Add the manifest, README, license, and a preview made with synthetic media under effects/transitions/<ID>/. Leave the built-in preset catalogue unchanged.
+Run python tools/verify/validate_effect_contributions.py and python -m pytest -q tests/integration/test_effect_contributions.py.
+Run python skills/cutvoke-editor/scripts/demo.py --output .artifacts/first-community-transition --effects-dir effects/transitions --effect-id <ID> in a fresh output directory, replacing <ID> with the new effect ID. Check the transition in the rendered preview and full export.
+Show me the result, its limits, and a draft PR description. Do not use private media or submit the PR automatically.
+If no existing mapping fits, explain what a core renderer change and its tests would require.
 ```
 
 Prefer manual setup? Read [`CONTRIBUTING.md`](CONTRIBUTING.md) for full details.

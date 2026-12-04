@@ -55,12 +55,12 @@ from cutvoke.domain.protocol import Command, Actor, ErrorCode, ExitCode
 from cutvoke.domain.rational import Rational
 from cutvoke.rendering.effects import find_transition
 from cutvoke.rendering.render import RenderService, _TRANSITION_HANDLE_STATIC_FX
-from cutvoke.rendering.preview_prepare import PreviewPreparation
+from cutvoke.rendering.preview_prepare import PreviewPreparation, preview_effect_definitions
 from cutvoke.rendering.editor_preview import browser_titles
 from cutvoke.storage.preview_cache import PreviewDiskCache, PreviewRenderScheduler
 from cutvoke.storage.store import RevisionConflict
 from cutvoke.storage.projectpack import (
-    pack_project, unpack_project, inspect_package, ProjectPackError,
+    pack_project, unpack_project, inspect_package, scan_unknown_effects, ProjectPackError,
     SUPPORTED_PACKAGE_FORMAT,
 )
 from cutvoke.interfaces.security import (ORIGIN_MESSAGES, GovernanceError, Limits, ResourceLimiter,
@@ -243,7 +243,12 @@ class HttpApi:
                 self.service.get_project(project_id)
                 return self
             if project_id not in self._directory_apis:
-                self._directory_apis[project_id] = HttpApi(EditService(store=store), self.render,
+                # Modules are installed per profile. Keep the old directory
+                # library as a read-only fallback for this project alone.
+                project_service = EditService(
+                    store=store, effect_modules_dir=self.service.effect_modules.root,
+                    effect_modules_fallback_dir=store.root / "effect-modules")
+                self._directory_apis[project_id] = HttpApi(project_service, self.render,
                     logger=self.logger, limits=self.limiter.limits, session=self.session,
                     media_dir=str(store.root / "media"), _directory_owner=self)
             return self._directory_apis[project_id]
@@ -265,8 +270,7 @@ class HttpApi:
             "rendererVersion": PREVIEW_RENDER_CACHE_VERSION,
             "project": snapshot,
         }
-        from cutvoke.rendering.preview_prepare import preview_identity
-        digest_source["sourceIdentity"] = preview_identity(project, PREVIEW_RENDER_CACHE_VERSION)
+        digest_source["sourceIdentity"] = self._preview_preparation.identity(project)
         digest = hashlib.sha256(
             json.dumps(digest_source, sort_keys=True, ensure_ascii=False).encode("utf-8")
         ).hexdigest()[:32]
@@ -665,8 +669,10 @@ class HttpApi:
             # clip, and sequenceRef points outside the active timeline. Keep
             # their authoritative dependency identity until graph-local slicing
             # can prove which references are unused in this window.
-            from cutvoke.rendering.preview_prepare import preview_identity
-            snapshot['linkedDependencies'] = preview_identity(project, PREVIEW_RENDER_CACHE_VERSION)
+            snapshot['linkedDependencies'] = self._preview_preparation.identity(project)
+        definitions = preview_effect_definitions([snapshot["sequence"]], getattr(self.render, "effects", None))
+        if definitions:
+            snapshot["effectDefinitions"] = definitions
         paths = {clip.asset_ref.source_path for track in digest_sequence.tracks
                  for clip in track.clips if clip.asset_ref.source_path}
         source_stats = []
@@ -732,8 +738,7 @@ class HttpApi:
         # such as project name/favorites/revision is not a visual dependency.
         # The active-job identity belongs to the whole visual timeline, before
         # slicing a plain clip. Different windows are seeks, not newer edits.
-        from cutvoke.rendering.preview_prepare import preview_identity
-        visual_identity = preview_identity(project, PREVIEW_RENDER_CACHE_VERSION)
+        visual_identity = self._preview_preparation.identity(project)
         # A late obsolete request must not cancel the newer active render.
         self._require_current_preview(project, visual_identity)
         with self._preview_jobs_lock:
@@ -801,12 +806,11 @@ class HttpApi:
             # A draining MCP worker owns immutable submitted work only. Browser
             # seeks in ordinary services still cancel obsolete revisions.
             return
-        from cutvoke.rendering.preview_prepare import preview_identity
         from cutvoke.rendering.render import RenderCancelled
         current = self.service.get_project(str(project.project_id))
         if getattr(project, "_browser_titles", False):
             current = browser_titles(current)
-        if preview_identity(current, PREVIEW_RENDER_CACHE_VERSION) != visual_identity:
+        if self._preview_preparation.identity(current) != visual_identity:
             raise RenderCancelled("preview superseded by a newer edit")
 
     def _interactive_request_cancel(self, project_id: str, body: dict) -> threading.Event:
@@ -834,7 +838,6 @@ class HttpApi:
                             *, visual_identity: Optional[str] = None) -> Optional[str]:
         """Frame-aligned disk cache, with dependencies bounded to its interval."""
         import math
-        from cutvoke.rendering.preview_prepare import preview_identity
         if not math.isfinite(at) or at < 0:
             raise EditError(ErrorCode.INVALID_ARGUMENT, "预览时间必须是非负有限数")
         if size is not None and not all(0 < value <= 3840 for value in size):
@@ -846,8 +849,8 @@ class HttpApi:
         stop = start + Rational.of(PREVIEW_WINDOW_SECONDS)
         sliced = self._slice_preview_window_project(project, start, stop)
         dependencies = sliced[0] if sliced else project
-        identity = preview_identity(dependencies, PREVIEW_RENDER_CACHE_VERSION)
-        visual_identity = visual_identity or preview_identity(project, PREVIEW_RENDER_CACHE_VERSION)
+        identity = self._preview_preparation.identity(dependencies)
+        visual_identity = visual_identity or self._preview_preparation.identity(project)
         digest = hashlib.sha256(json.dumps([identity, frame, size]).encode()).hexdigest()[:32]
         name = f"frame_{digest}.png"
         metadata = {"frame": frame, "size": size}
@@ -1700,8 +1703,7 @@ class HttpApi:
             project.sequence.fps = Rational.of(1)
             cancel = self._interactive_request_cancel(project.project_id, body)
             project.sequence.captions = []
-            from cutvoke.rendering.preview_prepare import preview_identity
-            name = "proxy_" + preview_identity(project, PREVIEW_RENDER_CACHE_VERSION) + ".mp4"
+            name = "proxy_" + self._preview_preparation.identity(project) + ".mp4"
             cached = self.preview_cache.get(name, {}, lambda p: Path(p).stat().st_size > 0)
             if not cached:
                 with self._audio_scheduler.slot(cancel, priority=-20):
@@ -1762,9 +1764,8 @@ class HttpApi:
             cancel = self._interactive_request_cancel(project.project_id, body)
             from cutvoke.rendering.preview_quality import dimensions
             size = dimensions(preview.sequence, maximum)
-            from cutvoke.rendering.preview_prepare import preview_identity
             fps = float(preview.sequence.fps.to_fraction())
-            identity = preview_identity(preview, PREVIEW_RENDER_CACHE_VERSION)
+            identity = self._preview_preparation.identity(preview)
             digest = hashlib.sha256(json.dumps([identity, int(at * fps), size, bool(clip_id)]).encode()).hexdigest()[:32]
             name = f"frame_{digest}.png"
             metadata = {"size": size, "alpha": bool(clip_id)}
@@ -2804,10 +2805,9 @@ class HttpApi:
                 _os.close(fd)
                 try:
                     proj = self.service.get_project(pid)
-                    from cutvoke.rendering.preview_prepare import preview_identity
                     if body.get("editorTitles") == "1":
                         proj = browser_titles(proj)
-                    visual_identity = preview_identity(proj, PREVIEW_RENDER_CACHE_VERSION)
+                    visual_identity = self._preview_preparation.identity(proj)
                     compare_clip_id = body.get("compareClipId")
                     if compare_clip_id is not None:
                         if not isinstance(compare_clip_id, str) or not compare_clip_id:
@@ -2943,6 +2943,20 @@ class HttpApi:
                     "details": {"verifiedCopyPath": str(target_dir),
                                 "importStatus": "unconfirmed"},
                 }}
+            # The recipient's registry is installation-local. Preserve the
+            # imported project and surface missing dependencies without loading
+            # effects from the package or changing strict export behavior.
+            unknown = scan_unknown_effects(imported, set(self.service._effects.ids()))
+            warning_details = []
+            if unknown:
+                warning_details.append({
+                    "code": "MISSING_INSTALLED_EFFECTS",
+                    "warningIndex": len(warnings),
+                    "effectIds": unknown,
+                })
+                warnings = [*warnings,
+                    "工程引用了未安装的效果（已保留，安装对应效果后重启 CutVoke）："
+                    + ", ".join(unknown)]
             # 统计该工程引用的去重素材数。
             asset_ids: set[str] = set()
             for track in imported.sequence.tracks:
@@ -2953,6 +2967,7 @@ class HttpApi:
                 "name": imported.name,
                 "importedAssets": len(asset_ids),
                 "warnings": warnings,
+                "warningDetails": warning_details,
             }
 
         # 只读检查（J10）：GET /api/v1/packages/inspect?path=<pkg>

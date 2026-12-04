@@ -135,8 +135,13 @@ def scan_relinks(assets, files):
         name = asset.get("relativePath") or asset["name"]
         exact = [entry for entry in entries if entry["size"] == asset["size"] and
                  (entry["relativePath"] == name or entry["relativePath"].endswith("/" + name))]
-        candidates = exact or [entry for entry in entries if entry["size"] == asset["size"] and
-                              PurePosixPath(entry["relativePath"]).name == PurePosixPath(name).name]
+        exact_ids = {entry["fileId"] for entry in exact}
+        basename = PurePosixPath(name).name
+        # A remembered path is only a ranking hint, not proof of identity.
+        # Keep same-size, same-name alternatives visible for manual selection.
+        candidates = exact + [entry for entry in entries if entry["size"] == asset["size"] and
+                              entry["fileId"] not in exact_ids and
+                              PurePosixPath(entry["relativePath"]).name == basename]
         # A manifest only finds candidates. The upload later MUST match the
         # ledger's original SHA-256 before any project reference is restored.
         fingerprint = asset.get("sha256") or (

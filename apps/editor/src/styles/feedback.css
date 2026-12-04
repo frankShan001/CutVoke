@@ -1,5 +1,26 @@
 /* 状态反馈：底部状态栏 + 右上错误浮窗。 */
 
+.package-import-notice {
+  flex: none;
+  display: flex;
+  align-items: start;
+  gap: 12px;
+  padding: 6px 14px;
+  background: var(--bg-2);
+  color: var(--warn);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.package-import-notice > ul {
+  flex: 1;
+  min-width: 0;
+  max-height: 18vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
 /* ---- 状态栏 ---- */
 .statusbar {
   height: var(--statusbar-h);

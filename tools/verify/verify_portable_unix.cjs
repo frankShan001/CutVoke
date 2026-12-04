@@ -2,6 +2,7 @@ const { verifyNativeCaptionFonts } = require("./verify_native_caption_fonts.cjs"
 const { scheduleStackCapture } = require("../../apps/desktop/qa-diagnostics.cjs");
 const { verifyNativePreview } = require("./verify_native_preview.cjs");
 const { verifyNativeTransition } = require("./verify_native_transition.cjs");
+const { verifyNativeSpeedCurve } = require("./verify_native_speed_curve.cjs");
 const { verifyUnixFrozenRecovery } = require("./verify_unix_frozen_recovery.cjs");
 // Extract and run the exact Unix download, with a sandboxed visible renderer.
 // Shares the established Windows GUI/MCP/import/preview/export acceptance flow.
@@ -110,6 +111,17 @@ async function main() {
       path.join(resources, "engine"),
     ], env));
   }
+  const signingTeam = process.env.CUTVOKE_VERIFY_MAC_TEAM;
+  run(process.env.CUTVOKE_VERIFY_PYTHON, [path.join(root, "tools/verify/verify_unix_runtime.py"), folder, path.join(root, "dist/portable/native-runtime.json")],
+    signingTeam ? { ...env, CUTVOKE_VERIFY_MAC_TEAM: signingTeam } : env);
+  report.nativeRuntime = JSON.parse(fs.readFileSync(path.join(root, "dist/portable/native-runtime.json")));
+  assert.ok(report.nativeRuntime.passed);
+  report.cutvokePublisherSignature = Boolean(process.platform === "darwin" && signingTeam);
+  if (report.cutvokePublisherSignature) {
+    assert.equal(download.signingTeamId, signingTeam);
+    assert.equal(download.signature, "Developer ID Application; notarized and stapled");
+    report.checks.developerIDStapleAndDistributionPolicy = true;
+  }
   const doctor = JSON.parse(run(engine, ["doctor", "--json"], env));
   assert.equal(doctor.ok, true, JSON.stringify(doctor));
   assert.equal(doctor.optionalDependencies.asr, false);
@@ -123,10 +135,6 @@ async function main() {
   }
   report.doctor = doctor;
   fs.writeFileSync(path.join(out, "ffmpeg-version.txt"), run(ffmpeg, ["-version"], env));
-  run(process.env.CUTVOKE_VERIFY_PYTHON, [path.join(root, "tools/verify/verify_unix_runtime.py"), folder, path.join(root, "dist/portable/native-runtime.json")]);
-  report.nativeRuntime = JSON.parse(fs.readFileSync(path.join(root, "dist/portable/native-runtime.json")));
-  assert.ok(report.nativeRuntime.passed);
-  report.cutvokePublisherSignature = false;
   report.checks.noSystemPythonNodeOrFFmpegRequired = true;
   const media = path.join(out, "中文 素材.mp4");
   run(ffmpeg, ["-v", "error", "-nostdin", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-y", media], env);
@@ -346,6 +354,7 @@ async function main() {
     }
     report.checks.guiExportAndFullVideoAudioDecode = true;
     report.transitionClock = await verifyNativeTransition({ origin, engine, ffmpeg, out, env, dataPath: runtime.dataPath });
+    report.speedCurve = await verifyNativeSpeedCurve({ origin, ffmpeg, ffprobe, out, env });
     if (target === "linux-x64") {
       report.checks.linuxFrozenRecoveryFailsClosed = await verifyUnixFrozenRecovery({
         origin, engine, ffmpeg, ffprobe, env, dataPath: runtime.dataPath,

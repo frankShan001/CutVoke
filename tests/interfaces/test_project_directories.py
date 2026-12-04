@@ -11,6 +11,7 @@ import time
 import pytest
 from PIL import Image
 
+from cutvoke.editing.effect_modules import EffectModuleLibrary
 from cutvoke.editing.service import EditService
 from cutvoke.interfaces.httpapi import HttpApi, build_handler
 from cutvoke.interfaces.agent_tools import AgentTools
@@ -38,6 +39,62 @@ def request(port, method, path, value=None):
     result = json.loads(payload) if "application/json" in response.getheader("Content-Type", "") else payload
     connection.close()
     return response.status, result
+
+
+def test_profile_recipe_applies_to_folder_projects_and_keeps_legacy_recipe_local(folder_api, tmp_path):
+    api, port, store = folder_api
+
+    def post(route, payload):
+        status, result = request(port, "POST", "/api/v1/" + route, payload)
+        assert status in (200, 201), result
+        return result
+
+    def project(pid):
+        status, result = request(port, "GET", f"/api/v1/projects/{pid}")
+        assert status == 200, result
+        return result
+
+    def title(pid):
+        return project(pid)["sequence"]["tracks"][0]["clips"][0]
+
+    def edit(pid, op, payload, command_id, *, dry_run=False):
+        return post(f"projects/{pid}/commands", {"type": op, "payload": payload,
+                    "commandId": command_id, "expectedRevision": project(pid)["revision"], "dryRun": dry_run})
+
+    shared = {"motion": [{"param": "opacity", "at": 0, "value": .2},
+                         {"param": "opacity", "at": .5, "value": 1}]}
+    other = EffectModuleLibrary(tmp_path / "independent-author")
+    authored = other.save(shared)
+    archive = tmp_path / "settings.zip"
+    other.export(authored["moduleId"], str(archive))
+    installed = post("agent/effect_module_import", {"path": str(archive)})["moduleId"]
+    assert installed == authored["moduleId"]
+    assert post("agent/effect_module_list", {"moduleId": installed})["moduleId"] == installed
+    for pid in ("one", "two"):
+        post("projects", {"projectId": pid, "directory": str(tmp_path / pid), "width": 160, "height": 90})
+        edit(pid, "clip.insert", {"clipId": "title", "trackId": "t", "createTrackKind": "text",
+             "timelineStart": {"num": 0, "den": 1}, "timelineEnd": {"num": 2, "den": 1},
+             "text": {"content": "Original " + pid}}, "title")
+        before = project(pid)
+        apply = {"clipId": "title", "moduleId": installed}
+        assert edit(pid, "effectModule.apply", apply, "preview", dry_run=True)["valid"]
+        assert project(pid) == before
+        edit(pid, "effectModule.apply", apply, "apply")
+        styled = title(pid)
+        assert styled["effects"][0]["params"]["content"] == "Original " + pid
+        assert [key["value"] for key in styled["keyframes"]["opacity"]] == [.2, 1]
+        edit(pid, "history.undo", {}, "undo")
+        assert project(pid)["sequence"] == before["sequence"]
+        assert not (store.directory(pid) / "effect-modules").exists()
+
+    # An older project-local module stays readable only in that project.
+    prior = EffectModuleLibrary(store.directory("one") / "effect-modules")
+    old_id = prior.save({"motion": [{"param": "opacity", "at": 0, "value": .6}]})["moduleId"]
+    assert api.project_api("one").service.effect_modules.load(old_id)
+    for library in (api.service.effect_modules, api.project_api("two").service.effect_modules):
+        with pytest.raises(ValueError, match="unavailable"):
+            library.load(old_id)
+    assert not (api.service.effect_modules.root / (old_id + ".json")).exists()
 
 
 def test_scoped_upload_list_stream_and_cache_are_isolated(folder_api, tmp_path):

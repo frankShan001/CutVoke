@@ -73,3 +73,86 @@ for (const kind of ["directory", "package"] as const) {
     await page.screenshot({ path: test.info().outputPath(`${kind}-converted.png`) });
   });
 }
+
+
+for (const legacy of [false, true]) {
+  test(`package with a missing effect reports its ID (${legacy ? "converted copy" : "current"})`, async ({ page, request }) => {
+    test.setTimeout(90_000);
+    const root = mkdtempSync(join(tmpdir(), "cutvoke-browser-package-effect-"));
+    const effectId = "cutvoke.transition.test-recipient-effect";
+    const script = [
+      "import runpy,sys", "from pathlib import Path",
+      "helper=runpy.run_path('tests/storage/test_project_package_conversion.py')",
+      "old,new=helper['old_package'](Path(sys.argv[1]),media=True,external_effect=sys.argv[2])",
+      legacy ? "print(old)" : "print(new)",
+    ].join("\n");
+    const path = execFileSync("python", ["-c", script, root, effectId],
+      { cwd: resolve("../.."), encoding: "utf8" }).trim();
+    const before = fingerprint(path);
+    await page.goto("/");
+    await page.getByRole("textbox", { name: "资源包路径", exact: true }).fill(path);
+    await page.getByRole("button", { name: "解包打开", exact: true }).click();
+    const notice = page.locator(legacy ? ".package-import-notice" : ".home__pack-warnings");
+    if (legacy) {
+      const dialog = page.getByRole("dialog", { name: "旧工程需要转换" });
+      await dialog.getByRole("button", { name: "转换副本并打开", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "时间线", exact: true })).toBeVisible();
+      // Preview fallback status must not hide the package warning.
+      await expect(page.locator(".statusbar__msg--warn")).toContainText("连续预览失败，已切换到单帧预览");
+    }
+    await expect(notice).toContainText("效果引用已保留");
+    await expect(notice.locator("bdi")).toHaveText(effectId);
+    const projects = async () => (await (await request.get("/api/v1/projects")).json()).projects;
+    const projectsBefore = await projects();
+    const other = await page.context().newPage();
+    await other.goto("/");
+    const language = other.getByTestId("language-select");
+    await language.selectOption("ja");
+    await expect(notice).toContainText("エフェクトへの参照は保持されています");
+    await language.selectOption("ar");
+    await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+    await expect(notice).toContainText("تم الاحتفاظ بمراجعها");
+    await expect(notice.locator("bdi")).toHaveText(effectId);
+    await expect(notice.locator("bdi")).toHaveAttribute("dir", "ltr");
+    expect(await projects()).toEqual(projectsBefore);
+    await language.selectOption("zh-CN");
+    await expect(notice).toContainText("效果引用已保留");
+    await other.close();
+    if (legacy) {
+      await page.getByRole("button", { name: "返回工程列表", exact: true }).click();
+      await page.getByRole("textbox", { name: "新工程名称", exact: true }).fill(`No package warnings ${root.slice(-6)}`);
+      await page.getByRole("button", { name: "创建工程", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "时间线", exact: true })).toBeVisible();
+      await expect(notice).toHaveCount(0);
+    }
+    expect(fingerprint(path)).toEqual(before);
+  });
+}
+
+test("untyped and unsupported package warnings stay verbatim in a non-Chinese UI", async ({ page }) => {
+  const { path } = fixture("package");
+  const oldMessage = "工程引用了未安装的效果（已保留，安装对应效果后重启 CutVoke）：cutvoke.transition.legacy";
+  const otherMessage = "Missing media: /takes/001 فيلم.mp4";
+  await page.route("**/api/v1/packages/open", route => route.fulfill({ json: {
+    projectId: "legacy-engine-fixture",
+    name: "Legacy engine fixture",
+    importedAssets: 0,
+    warnings: [oldMessage, otherMessage],
+    warningDetails: [
+      { code: "FUTURE_WARNING", warningIndex: 1, effectIds: ["must-not-replace"] },
+      { code: "MISSING_INSTALLED_EFFECTS", warningIndex: 2, effectIds: ["must-not-replace"] },
+    ],
+  } }));
+  await page.goto("/");
+  await page.getByRole("textbox", { name: "资源包路径", exact: true }).fill(path);
+  const open = page.getByRole("button", { name: "解包打开", exact: true });
+  // Enter at the package-open boundary so the fixture is inspected as current.
+  await page.route("**/api/v1/packages/format/inspect", route => route.fulfill({ json: { status: "current" } }));
+  await open.click();
+  const warnings = page.locator(".home__pack-warnings");
+  await expect(warnings.locator(".cv-hint")).toHaveText([oldMessage, otherMessage]);
+  await page.getByTestId("language-select").selectOption("ja");
+  await expect(page.locator("html")).toHaveAttribute("lang", "ja");
+  await expect(warnings.locator(".cv-hint")).toHaveText([oldMessage, otherMessage]);
+  await expect(warnings.locator("bdi")).toHaveCount(0);
+});

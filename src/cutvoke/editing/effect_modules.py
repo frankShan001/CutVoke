@@ -124,8 +124,9 @@ def _safe_value(value, schema, key=""):
 
 
 class EffectModuleLibrary:
-    def __init__(self, root):
+    def __init__(self, root, *, fallback_root=None):
         self.root = Path(root).expanduser().resolve()
+        self.fallback_root = Path(fallback_root).expanduser().resolve() if fallback_root else None
         # Deliberately exclude discovered/user-supplied effect manifests.
         self.builtins = EffectRegistry()
 
@@ -228,11 +229,12 @@ class EffectModuleLibrary:
             raise ValueError("Unsupported effect module format")
         return self.document(document["recipe"])
 
-    def _path(self, module_id):
+    def _path(self, module_id, *, root=None):
         if not isinstance(module_id, str) or not re.fullmatch(r"cutvoke\.module\.[0-9a-f]{64}", module_id):
             raise ValueError("Invalid effect module ID")
-        path = self.root / (module_id + ".json")
-        if path.is_symlink() or path.resolve().parent != self.root:
+        library = self.root if root is None else root
+        path = library / (module_id + ".json")
+        if path.is_symlink() or path.resolve().parent != library:
             raise ValueError("Effect module files must stay inside the local library")
         return path
 
@@ -268,14 +270,23 @@ class EffectModuleLibrary:
     def load(self, module_id):
         path = self._path(module_id)
         try:
-            with path.open("rb") as stream:
-                raw = stream.read(MAX_BYTES + 1)
+            try:
+                raw = self._read(path)
+            except FileNotFoundError:
+                if self.fallback_root is None:
+                    raise
+                raw = self._read(self._path(module_id, root=self.fallback_root))
         except OSError as error:
             raise ValueError("Local effect module is unavailable") from error
         document = self.validate_document(_decode(raw))
         if self.identity(document) != module_id:
             raise ValueError("Effect module content ID mismatch; refusing changed local content")
         return document
+
+    @staticmethod
+    def _read(path):
+        with path.open("rb") as stream:
+            return stream.read(MAX_BYTES + 1)
 
     def list(self, offset=0, limit=20):
         paths = sorted(self.root.glob("cutvoke.module.*.json")) if self.root.exists() else []

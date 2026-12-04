@@ -102,6 +102,64 @@ test('a voice advancing too far during another seek fails closed rather than ski
   h.elements[1].seeking=false;h.elements[1].dispatchEvent(new Event('seeked'));await flush();
   assert.equal(h.commit(),0);assert.equal(h.failures(),1);assert.ok(h.elements.every(e=>e.paused&&e.muted));
 });
+function delayedWarmResume(h, repeated = false) {
+  const calls = [0, 0], stalled = deferred();
+  h.elements.forEach((element, i) => {
+    element.play = async () => {
+      const n = ++calls[i];
+      assert.equal(element.muted, true, 'never audible during preparation');
+      element.paused = false;
+      if (n === 2 && i === 1) {
+        await stalled.promise;
+        h.elements[0].currentTime = 3.075;
+        element.currentTime = 3.072;
+      }
+      if (n === 3 && repeated) element.currentTime = 3.08;
+    };
+  });
+  return { calls, stalled };
+}
+
+test('one late warm play promise retries from the same muted boundary and commits once', async () => {
+  const h = harness(true), { calls, stalled } = delayedWarmResume(h);
+  h.start.start(h.request); await h.unlock();
+  assert.deepEqual(calls, [2, 2]); assert.equal(h.commit(), 0);
+  stalled.resolve(); await flush();
+  assert.deepEqual(calls, [3, 3]);
+  assert.equal(h.commit(), 1); assert.equal(h.failures(), 0);
+  assert.ok(h.elements.every(e => !e.paused && !e.muted && e.currentTime === 3));
+  assert.equal(h.timers.size, 0);
+  assert.ok(h.start.diagnostics().events.some(e => e.reason === 'resume-drift-retry'));
+});
+
+test('persistent warm resume drift fails closed after one muted retry', async () => {
+  const h = harness(true), { calls, stalled } = delayedWarmResume(h, true);
+  h.start.start(h.request); await h.unlock();
+  stalled.resolve(); await flush();
+  assert.deepEqual(calls, [3, 3]);
+  assert.equal(h.commit(), 0); assert.equal(h.failures(), 1);
+  assert.ok(h.elements.every(e => e.paused && e.muted));
+  assert.equal(h.start.start(h.request), 'failed');
+  assert.equal(h.timers.size, 0);
+});
+
+test('cancellation during the muted retry cannot reveal audio or commit', async () => {
+  const h = harness(), { calls, stalled } = delayedWarmResume(h);
+  const pause = h.elements[0].pause.bind(h.elements[0]);
+  h.elements[0].pause = () => {
+    pause();
+    if (calls[0] === 2) h.elements[0].seeking = true;
+  };
+  h.start.start(h.request); await h.unlock();
+  stalled.resolve(); await flush();
+  assert.deepEqual(calls, [2, 2]); assert.equal(h.start.pending(h.elements[0]), true);
+  h.start.cancel(); h.elements[0].seeking = false;
+  h.elements[0].dispatchEvent(new Event('seeked')); await flush();
+  assert.equal(h.commit(), 0); assert.equal(h.failures(), 0);
+  assert.ok(h.elements.every(e => e.paused && e.muted));
+  assert.equal(h.timers.size, 0);
+});
+
 test('context interruption after startup rolls the mix back without a second commit',async()=>{
   const h=harness();h.start.start(h.request);await h.unlock();h.plays.forEach(p=>p.resolve());await flush();assert.equal(h.commit(),1);
   h.context.state='suspended';assert.equal(h.start.start(h.request),'failed');assert.equal(h.commit(),1);assert.equal(h.failures(),1);assert.ok(h.elements.every(e=>e.paused&&e.muted));
@@ -382,7 +440,7 @@ test('diagnostics classify final seek and resume drift separately', async () => 
   seek.elements[1].seeking = false; seek.elements[1].dispatchEvent(new Event('seeked')); await flush();
   assert.equal(lastDiagnostic(seek).reason, 'seek-drift'); assert.equal(lastDiagnostic(seek).phase, 'final-seek');
   const resume = harness(true);
-  resume.elements.forEach(e => { let calls = 0; e.play = async () => { e.paused = false; if (++calls === 2) e.currentTime += .1; }; });
+  resume.elements.forEach(e => { let calls = 0; e.play = async () => { e.paused = false; if (++calls >= 2) e.currentTime += .1; }; });
   resume.start.start(resume.request); await resume.unlock(); await flush();
   assert.equal(lastDiagnostic(resume).reason, 'resume-drift'); assert.equal(lastDiagnostic(resume).phase, 'resume-play');
   for (const h of [seek, resume]) { assert.equal(h.failures(), 1); assert.equal(h.commit(), 0); }
