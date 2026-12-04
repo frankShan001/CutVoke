@@ -125,8 +125,8 @@ def wait_for(test, failure, seconds=70):
     raise VerificationError(failure)
 
 
-def archive_app(archive):
-    relative = Path(archive.stem) / APP
+def archive_app(archive, bundle_only=False):
+    relative = Path(APP) if bundle_only else Path(archive.stem) / APP
     member = (relative / ENGINE).as_posix()
     with ZipFile(archive) as zipped:
         engines = [info for info in zipped.infolist() if info.filename == member]
@@ -135,15 +135,16 @@ def archive_app(archive):
     return archive.parent / relative
 
 
-def expand_with_archive_utility(archive):
-    with phase("production ZIP inventory"):
-        app = archive_app(archive)
+def expand_with_archive_utility(archive, bundle_only=False):
+    with phase("app-only ZIP inventory" if bundle_only else "production ZIP inventory"):
+        app = archive_app(archive, bundle_only=bundle_only)
     # Explicitly target the system GUI unzip application. Finder opens and
     # moves the app, and no application is started by the smoke control.
-    with phase("production ZIP open"):
+    label = "app-only" if bundle_only else "production"
+    with phase(f"{label} ZIP open"):
         open_archive(archive)
     try:
-        with phase("production expansion status"):
+        with phase(f"{label} expansion status"):
             wait_for(lambda: (app / ENGINE).is_file() and os.access(app / ENGINE, os.X_OK),
                      "Archive Utility did not produce the executable at the contracted path", seconds=105)
     except VerificationError:
@@ -151,10 +152,11 @@ def expand_with_archive_utility(archive):
         # while inspecting it replace the original phase error.
         try:
             folder = archive.parent
-            print("Archive Utility fixture status: "
-                  f"zip_present={archive.is_file()}, root_present={app.parent.is_dir()}, "
+            root = app if bundle_only else app.parent
+            print(f"Archive Utility {label} fixture status: "
+                  f"zip_present={archive.is_file()}, root_present={root.is_dir()}, "
                   f"app_present={app.is_dir()}, engine_present={(app / ENGINE).is_file()}, "
-                  f"unexpected_siblings={sum(p not in (archive, app.parent) for p in folder.iterdir())}",
+                  f"unexpected_siblings={sum(p not in (archive, root) for p in folder.iterdir())}",
                   flush=True)
         except OSError as error:
             print(f"Cannot inspect expansion fixture: {type(error).__name__} (errno {error.errno})", flush=True)
@@ -205,7 +207,45 @@ def verify_mcp(config, expected_engine, expected_home):
     need({"runtime", "media_import"} <= tools, "expected native MCP tools missing")
 
 
-def verify(archive, runner_temp, install_dir, profile_base, expected_digest, team):
+def fingerprint(app):
+    """Compare signed bundle identity without printing file paths or hashes."""
+    paths = ("Contents/Info.plist", "Contents/_CodeSignature/CodeResources",
+             "Contents/MacOS/CutVoke", ENGINE.as_posix())
+    values = []
+    for name in paths:
+        with (app / name).open("rb") as stream:
+            values.append(hashlib.file_digest(stream, "sha256").digest())
+    return tuple(values)
+
+
+def verify_app(app, team):
+    mac_run("/usr/bin/codesign", "--verify", "--deep", "--strict", str(app), timeout=120)
+    certificate = subprocess.run(["/usr/bin/codesign", "-dv", "--verbose=4", str(app)],
+                                 env=BASE, capture_output=True, text=True, check=True, timeout=30)
+    fields = certificate.stderr.splitlines()
+    need(f"TeamIdentifier={team}" in fields and
+         any(line.startswith("Authority=Developer ID Application: ") for line in fields),
+         "unpacked app lacks the expected Developer ID signature")
+    mac_run("/usr/bin/xcrun", "stapler", "validate", str(app), timeout=90)
+    mac_run("/usr/bin/syspolicy_check", "distribution", str(app), timeout=90)
+
+
+def create_app_probe(archive, runner_temp, destination, team):
+    # The original installed app is not changed. Use ditto only to recover the
+    # source bundle for the private comparator, never as Finder acceptance.
+    contracted = archive_app(archive).relative_to(archive.parent)
+    with isolated_fixture(runner_temp) as recovery:
+        mac_run("/usr/bin/ditto", "-x", "-k", str(archive), str(recovery), timeout=160)
+        app = recovery / contracted
+        verify_app(app, team)
+        original = fingerprint(app)
+        mac_run("/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent",
+                str(app), str(destination), timeout=160)
+    need(destination.is_file(), "private app-only comparator is missing")
+    return original
+
+
+def verify(archive, runner_temp, install_dir, profile_base, expected_digest, team, bundle_only=False):
     config = profile_base / "profile/mcp-config.json"
     installed = install_dir / APP
     need(not profile_base.exists() and not installed.exists() and not app_processes(),
@@ -216,24 +256,36 @@ def verify(archive, runner_temp, install_dir, profile_base, expected_digest, tea
     with isolated_fixture(runner_temp) as control_folder:
         expand_control(control_folder, stamp)
     with isolated_fixture(runner_temp) as folder:
-        preserved = folder / archive.name
-        with phase("production ZIP fixture prepare"):
-            shutil.copyfile(archive, preserved)
-            with preserved.open("rb") as stream:
+        with phase("original ZIP identity"):
+            with archive.open("rb") as stream:
                 need(hashlib.file_digest(stream, "sha256").hexdigest() == expected_digest,
-                     "Finder fixture differs from the verified archive")
+                     "fixture source differs from the verified archive")
+        if bundle_only:
+            preserved = folder / "CutVoke-app-only-probe.zip"
+            with phase("prepare private app-only comparator"):
+                original = create_app_probe(archive, runner_temp, preserved, team)
+            print("Prepared private app-only ZIP from verified signed and stapled bundle; not a release asset", flush=True)
+        else:
+            preserved = folder / archive.name
+            with phase("production ZIP fixture prepare"):
+                shutil.copyfile(archive, preserved)
+                with preserved.open("rb") as stream:
+                    need(hashlib.file_digest(stream, "sha256").hexdigest() == expected_digest,
+                         "Finder fixture copy differs from the verified archive")
+        with phase("set synthetic ZIP quarantine"):
             mark_zip_quarantine(preserved, stamp)
         print("verified archive and prepared explicitly synthetic download quarantine", flush=True)
-        unpacked = expand_with_archive_utility(preserved)
+        unpacked = expand_with_archive_utility(preserved, bundle_only=bundle_only)
         # No fallback xattr on the app and no removal or bypass of quarantine.
         with phase("inherited app quarantine"):
             wait_for(lambda: QUARANTINE in mac_run("/usr/bin/xattr", str(unpacked)).splitlines(),
                      "Archive Utility did not naturally propagate quarantine onto the app", seconds=20)
-        mac_run("/usr/bin/codesign", "--verify", "--deep", "--strict", str(unpacked))
-        certificate = subprocess.run(["/usr/bin/codesign", "-dv", "--verbose=4", str(unpacked)],
-                                     env=BASE, capture_output=True, text=True, check=True, timeout=30)
-        need(f"TeamIdentifier={team}" in certificate.stderr.splitlines(), "unpacked app has the wrong signing team")
-        print("Archive Utility expanded the ZIP, quarantine propagated, signing team matches", flush=True)
+        with phase("validate Archive Utility output"):
+            verify_app(unpacked, team)
+            if bundle_only:
+                need(fingerprint(unpacked) == original, "app-only comparator bundle identity differs after extraction")
+        print("Archive Utility expanded the ZIP, quarantine propagated, signature, staple and system policy validated",
+              flush=True)
         apple(FINDER_OPEN, unpacked)
         wait_for(lambda: config.is_file() and config.stat().st_size > 0,
                  "Finder first open did not reach the editor; inspect native prompt or startup")
@@ -277,7 +329,9 @@ def main():
     assessment = mac_run("/usr/sbin/spctl", "--status")
     need(assessment == "assessments enabled", "Gatekeeper assessments are not confirmed enabled on this host")
     print("Gatekeeper assessments enabled on this host; no policy settings changed", flush=True)
-    verify(root / name, runner_temp, applications, profile, data["sha256"], data["signingTeamId"])
+    need(len(sys.argv) == 2 or sys.argv[2:] == ["--app-only-probe"], "unexpected acceptance mode")
+    verify(root / name, runner_temp, applications, profile, data["sha256"], data["signingTeamId"],
+           bundle_only=len(sys.argv) == 3)
 
 
 if __name__ == "__main__":
