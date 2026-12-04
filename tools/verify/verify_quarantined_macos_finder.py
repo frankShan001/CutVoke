@@ -1,0 +1,194 @@
+"""Hosted native Finder/Archive Utility and relocated MCP acceptance."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+QUARANTINE = "com.apple.quarantine"
+APP = "CutVoke.app"
+ENGINE = Path("Contents/Resources/engine/cutvoke-engine")
+EXECUTABLE_SUFFIX = "/CutVoke.app/Contents/MacOS/CutVoke"
+BASE = {
+    "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+    "HOME": str(Path.home()),
+    "USER": os.environ.get("USER", ""),
+    "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
+    "LANG": "en_US.UTF-8",
+}
+
+FINDER_OPEN = """
+on run argv
+  tell application "Finder" to open (POSIX file (item 1 of argv) as alias)
+end run
+"""
+
+FINDER_MOVE = """
+on run argv
+  set sourceFile to (POSIX file (item 1 of argv) as alias)
+  set destinationFolder to (POSIX file (item 2 of argv) as alias)
+  tell application "Finder" to move sourceFile to destinationFolder
+end run
+"""
+
+
+class VerificationError(RuntimeError):
+    pass
+
+
+def need(condition, detail):
+    if not condition:
+        raise VerificationError(detail)
+
+
+def mac_run(*args, timeout=30):
+    res = subprocess.run(args, env=BASE, capture_output=True, text=True, timeout=timeout)
+    if res.returncode:
+        # Apple event codes distinguish TCC denial and other macOS failures.
+        codes = re.findall(r"\((-?\d+)\)", res.stderr)
+        label = " ".join(Path(str(x)).name for x in args[:2] if str(x).startswith("/"))
+        raise VerificationError(f"{label} returned {res.returncode}; macOS codes: {','.join(codes) or 'none'}")
+    return res.stdout.strip()
+
+
+def apple(text, *args):
+    return mac_run("/usr/bin/osascript", "-e", text, *map(str, args))
+
+
+def wait_for(test, failure, seconds=70):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        if test():
+            return
+        time.sleep(0.25)
+    raise VerificationError(failure)
+
+
+def app_processes():
+    lines = mac_run("/bin/ps", "-ww", "-axo", "pid=,comm=").splitlines()
+    return [line for line in lines if line.rstrip().endswith(EXECUTABLE_SUFFIX)]
+
+
+def config_at(path):
+    config = json.loads(path.read_text(encoding="utf-8"))["mcpServers"]["cutvoke"]
+    command = Path(config["command"])
+    need(command.is_absolute(), "generated MCP engine path is not absolute")
+    need(command.is_file(), "generated MCP engine executable does not exist")
+    return config
+
+
+def verify_mcp(config, expected_engine, expected_home):
+    need(Path(config["command"]).resolve(strict=True) == expected_engine.resolve(strict=True),
+         "copied config points outside the installed app")
+    args = config["args"]
+    need(isinstance(args, list) and len(args) == 3 and args[:2] == ["mcp", "--data"],
+         "unexpected command arguments in copied config")
+    need(Path(args[2]).resolve().is_relative_to(expected_home), "copied MCP data path leaves the QA profile")
+    config_env = config["env"]
+    need(set(config_env) == {"CUTVOKE_HOME", "CUTVOKE_FONT_CACHE", "CUTVOKE_GPU_ACCELERATION"},
+         "unexpected variables in the copied config")
+    need(Path(config_env["CUTVOKE_HOME"]).resolve() == expected_home, "wrong profile in copied config")
+    messages = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2024-11-05", "capabilities": {},
+            "clientInfo": {"name": "cutvoke-finder-acceptance", "version": "1"}}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+    ]
+    process = subprocess.run([config["command"], *args], text=True, env={**BASE, **config_env},
+                             input="".join(json.dumps(m) + "\n" for m in messages),
+                             capture_output=True, timeout=45)
+    need(process.returncode == 0, f"installed MCP exited {process.returncode}")
+    replies = {m.get("id"): m for m in map(json.loads, process.stdout.splitlines()) if "id" in m}
+    need(set(replies) == {1, 2} and all("result" in m and "error" not in m for m in replies.values()),
+         "MCP initialize or tools/list did not reply successfully")
+    need(replies[1]["result"].get("protocolVersion") == "2024-11-05", "wrong MCP protocol")
+    tools = {tool["name"] for tool in replies[2]["result"]["tools"]}
+    need({"runtime", "media_import"} <= tools, "expected native MCP tools missing")
+
+
+def verify(archive, downloads, install_dir, profile_base, expected_digest, team):
+    config = profile_base / "profile/mcp-config.json"
+    installed = install_dir / APP
+    need(not profile_base.exists() and not installed.exists() and not app_processes(),
+         "runner has a prior CutVoke install or profile")
+    with TemporaryDirectory(prefix="CutVoke Finder QA ", dir=downloads) as raw:
+        folder = Path(raw)
+        preserved = folder / archive.name
+        shutil.copyfile(archive, preserved)
+        with preserved.open("rb") as stream:
+            need(hashlib.file_digest(stream, "sha256").hexdigest() == expected_digest,
+                 "Finder fixture differs from the verified archive")
+        # The authenticated CLI download does not provide browser quarantine.
+        # Add the explicit fixture to the ZIP, not the app; test propagation.
+        stamp = f"0081;{int(time.time()):x};CutVoke QA;"
+        mac_run("/usr/bin/xattr", "-w", QUARANTINE, stamp, str(preserved))
+        need(mac_run("/usr/bin/xattr", "-p", QUARANTINE, str(preserved)) == stamp, "ZIP quarantine fixture missing")
+        print("verified archive and prepared explicitly synthetic download quarantine", flush=True)
+        apple(FINDER_OPEN, preserved)
+        unpacked = folder / archive.stem / APP
+        wait_for(lambda: (unpacked / ENGINE).is_file() and os.access(unpacked / ENGINE, os.X_OK),
+                 "Finder did not expand the ZIP in place")
+        # No fallback xattr on the app and no removal or bypass of quarantine.
+        wait_for(lambda: QUARANTINE in mac_run("/usr/bin/xattr", str(unpacked)).splitlines(),
+                 "Archive Utility did not naturally propagate quarantine onto the app", seconds=20)
+        mac_run("/usr/bin/codesign", "--verify", "--deep", "--strict", str(unpacked))
+        certificate = subprocess.run(["/usr/bin/codesign", "-dv", "--verbose=4", str(unpacked)],
+                                     env=BASE, capture_output=True, text=True, check=True, timeout=30)
+        need(f"TeamIdentifier={team}" in certificate.stderr.splitlines(), "unpacked app has the wrong signing team")
+        print("Finder expanded the ZIP, quarantine propagated, signing team matches", flush=True)
+        apple(FINDER_OPEN, unpacked)
+        wait_for(lambda: config.is_file() and config.stat().st_size > 0,
+                 "Finder first open did not reach the editor; inspect native prompt or startup")
+        first = config_at(config)
+        need(Path(first["command"]).as_posix().endswith("/" + APP + "/" + ENGINE.as_posix()),
+             "first launch did not find the bundled engine")
+        print("Finder first open reached the ready editor and wrote an MCP config", flush=True)
+        apple('tell application id "com.cutvoke.editor" to quit')
+        wait_for(lambda: not app_processes(), "first launch did not quit", seconds=30)
+        apple(FINDER_MOVE, unpacked, install_dir)
+        need(installed.is_dir() and not unpacked.exists(), "Finder move to Applications did not finish")
+        previous_mtime = config.stat().st_mtime_ns
+        apple(FINDER_OPEN, installed)
+        wait_for(lambda: config.is_file() and config.stat().st_mtime_ns != previous_mtime and config.stat().st_size > 0,
+                 "installed Finder launch did not refresh the MCP config")
+        copied = config_at(config)
+        need(first["command"] != copied["command"], "MCP command did not change after the move")
+        apple('tell application id "com.cutvoke.editor" to quit')
+        wait_for(lambda: not app_processes(), "installed app did not quit", seconds=30)
+        verify_mcp(copied, installed / ENGINE, profile_base)
+        print("Finder relocated and reopened the app; external MCP initialize and tools/list passed with the app closed",
+              flush=True)
+
+
+def main():
+    need(sys.platform == "darwin" and os.environ.get("GITHUB_ACTIONS") == "true", "hosted Mac QA only")
+    need(not any(key in os.environ for key in ("GH_TOKEN", "GITHUB_TOKEN", "MACOS_P12_BASE64",
+                                               "MACOS_NOTARY_APPLE_ID", "MACOS_NOTARY_APP_PASSWORD")),
+         "the Finder probe must run without service credentials")
+    root = Path(sys.argv[1]).resolve()
+    data = json.loads((root / "download-info.json").read_text(encoding="utf-8"))
+    name = data["filename"]
+    need(re.fullmatch(r"CutVoke-\d+\.\d+\.\d+-macos-(arm64|x64)\.zip", name), "unexpected archive filename")
+    downloads = Path.home() / "Downloads"
+    applications = Path.home() / "Applications"
+    for directory in (downloads, applications):
+        directory.mkdir(exist_ok=True)
+        need(directory.resolve() == directory, "unexpected symlink for hosted QA directory")
+    profile = Path.home() / "Library/Application Support/CutVoke"
+    verify(root / name, downloads, applications, profile, data["sha256"], data["signingTeamId"])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (VerificationError, OSError, KeyError, ValueError, subprocess.SubprocessError) as error:
+        # Do not print config file contents, app stderr, subprocess input or secrets.
+        message = str(error) if isinstance(error, VerificationError) else type(error).__name__
+        print(f"Finder acceptance did not pass: {message}", file=sys.stderr)
+        sys.exit(1)
