@@ -97,10 +97,28 @@ test('Chinese word selection locates exact timing and ordinary caption editing n
   expect((await read(request, id)).sequence.tracks).toEqual(before.sequence.tracks);
 });
 
-for (const delayedFrames of [false, true]) {
-test(`transcript audition stops actual video and native audio at the selected word boundary${delayedFrames ? ' with delayed animation frames' : ''}`, async ({ page, request }, testInfo) => {
+for (const scenario of ['normal', 'delayed-frames', 'checkpoint-after-close'] as const) {
+const delayedFrames = scenario === 'delayed-frames';
+const checkpointAfterClose = scenario === 'checkpoint-after-close';
+test(checkpointAfterClose ? 'word audition checkpoint survives browser page closure'
+  : `transcript audition stops actual video and native audio at the selected word boundary${delayedFrames ? ' with delayed animation frames' : ''}`, async ({ page, request }, testInfo) => {
+  const checkpointPrefix = 'cutvoke-test-word-audition-checkpoint-v1:';
+  let checkpoints = 0;
+  const retainCheckpoint = (message: { text(): string }) => {
+    const value = message.text();
+    if (checkpoints >= 2 || value.length > 65536 || !value.startsWith(checkpointPrefix)) return;
+    void testInfo.attach(`audition-word-checkpoint-${++checkpoints}`, {
+      body: value.slice(checkpointPrefix.length), contentType: 'application/json',
+    }).catch(() => { /* Preserve the original assertion or timeout. */ });
+  };
+  // Save evidence before the deadline, rather than depending on a responsive
+  // browser after Playwright has already cancelled the test.
+  page.on('console', retainCheckpoint);
   try {
   await page.addInitScript(() => {
+    (window as any).__cutvokeNativeStartupDiagnostics = true;
+    (window as any).__cutvokeAudioClockResetEvidence = true;
+    (window as any).__cutvokePreviewStopEvidence = true;
     const captured: HTMLAudioElement[] = []; (window as any).__transcriptAudio = captured;
     // Bounded numeric/event-only evidence: never record source URLs or project paths.
     const began = performance.now();
@@ -119,6 +137,14 @@ test(`transcript audition stops actual video and native audio at the selected wo
       }
     };
     (window as any).__auditionEvidence = () => ({ events, dropped, critical, criticalDropped });
+    window.addEventListener('cutvoke:audio-clock-reset', event => {
+      const { reason, anchor, playhead, reportedTime, playing, nativeReady, scrubbing } = (event as CustomEvent).detail;
+      record('audio-clock-reset', { reason, anchor, playhead, reportedTime, playing, nativeReady, scrubbing });
+    });
+    window.addEventListener('cutvoke:preview-stop', event => {
+      const { reason, observedTime, decisionEnd, playhead, playing } = (event as CustomEvent).detail;
+      record('preview-stop', { reason, observedTime, decisionEnd, playhead, playing });
+    });
     const Original = window.Audio;
     (window as any).__nativePauseTimes = [];
     (window as any).__nativePlayTimes = [];
@@ -137,12 +163,83 @@ test(`transcript audition stops actual video and native audio at the selected wo
       captured.push(audio); return audio;
     } });
     (window as any).__transport = [];
+    let previousAuditionClock: { time: number; playing: boolean } | undefined;
+    let fallingEdges = 0;
+    let stoppedCheckpoint = false;
+    let checkpointArmed = false;
+    const emitCheckpoint = (reason: 'falling-edge' | 'no-falling-edge-yet') => {
+      try {
+        const clock = previousAuditionClock;
+        const startup = (window as any).__cutvokeNativeStartupEvidence?.();
+        console.debug('cutvoke-test-word-audition-checkpoint-v1:' + JSON.stringify({
+          reason, clock: clock ? { time: clock.time, playing: clock.playing } : null,
+          dropped, criticalDropped, critical: critical.slice(-32), startup: startup?.events?.slice(-12),
+          uiPlaying: document.querySelector('.player__play')?.getAttribute('aria-label') === '暂停',
+          voices: captured.slice(0, 8).map(voice => ({
+            time: voice.currentTime, paused: voice.paused, muted: voice.muted,
+            seeking: voice.seeking, readyState: voice.readyState,
+          })),
+        }));
+      } catch { /* A diagnostic must not affect the test or media. */ }
+    };
+    (window as any).__armWordAuditionCheckpoint = () => {
+      checkpointArmed = true;
+      window.setTimeout(() => {
+        if (checkpointArmed && !stoppedCheckpoint) emitCheckpoint('no-falling-edge-yet');
+      }, 3000);
+    };
     window.addEventListener('cutvoke:transport-clock', event => {
       const detail = (event as CustomEvent).detail;
       (window as any).__transport.push(detail);
       record('transport', { time: detail.time, playing: detail.playing });
+      const previous = previousAuditionClock;
+      previousAuditionClock = detail;
+      // Observe the same transition as the natural failure *before* the next
+      // audio RAF may pause/seek voices. Avoid extra reads on ordinary frames.
+      if (fallingEdges >= 6 || previous?.playing !== true || previous.time < 3 ||
+          previous.time >= 3.5 || detail.playing !== false || detail.time < 3 || detail.time > 3.5) return;
+      fallingEdges++;
+      try {
+        const video = document.querySelector<HTMLVideoElement>('.player video');
+        const startup = (window as any).__cutvokeNativeStartupEvidence?.();
+        record('audition-clock-falling-edge', {
+          previousTime: previous.time, time: detail.time,
+          uiPlaying: document.querySelector('.player__play')?.getAttribute('aria-label') === '暂停',
+          hidden: document.hidden,
+          video: video ? { time: video.currentTime, paused: video.paused,
+            seeking: video.seeking, readyState: video.readyState } : null,
+          voices: captured.slice(0, 8).map(voice => ({ time: voice.currentTime, paused: voice.paused,
+            muted: voice.muted, seeking: voice.seeking, readyState: voice.readyState })),
+          startup: startup?.events?.slice(-4),
+        });
+        if (checkpointArmed && !stoppedCheckpoint) {
+          stoppedCheckpoint = true;
+          emitCheckpoint('falling-edge');
+        }
+      } catch { /* Extra evidence must not affect playback or assertions. */ }
     });
   });
+  if (checkpointAfterClose) {
+    // Exercise the same installed listener, console bridge and test attachment
+    // without requiring a rare native-media failure to occur on demand.
+    await page.goto('data:text/html,<title>Audition checkpoint fixture</title>');
+    await page.evaluate(() => {
+      (window as any).__armWordAuditionCheckpoint();
+      for (const [time, playing] of [[3.1, true], [3.3, false]] as const) {
+        window.dispatchEvent(new CustomEvent('cutvoke:transport-clock', { detail: { time, playing } }));
+      }
+    });
+    const retained = () => testInfo.attachments.find(item => item.name === 'audition-word-checkpoint-1')?.body;
+    await expect.poll(() => Boolean(retained())).toBe(true);
+    await page.close();
+    await expect(page.evaluate(() => document.visibilityState)).rejects.toThrow(/closed/i);
+    const body = JSON.parse(retained()!.toString('utf8'));
+    expect(body).toMatchObject({
+      reason: 'falling-edge', clock: { time: 3.3, playing: false }, voices: [],
+      critical: [expect.objectContaining({ kind: 'audition-clock-falling-edge', previousTime: 3.1, time: 3.3 })],
+    });
+    return;
+  }
   const id = await fixture(request); const panel = await open(page, id);
   await expect(page.getByTestId('live-audio-meter')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   if (delayedFrames) await page.evaluate(() => {
@@ -158,6 +255,7 @@ test(`transcript audition stops actual video and native audio at the selected wo
     window.cancelAnimationFrame = id => { cancel(id); const timer = delayed.get(id); if (timer !== undefined) clearTimeout(timer); delayed.delete(id); };
   });
   await panel.locator('select').selectOption('words'); await panel.getByRole('button', { name: '你好', exact: true }).click();
+  await page.evaluate(() => (window as any).__armWordAuditionCheckpoint());
   await panel.getByRole('button', { name: '试听 3.00–3.50 秒', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__transcriptAudio.some((audio: HTMLAudioElement) => !audio.paused && audio.currentTime >= 3)), { intervals: [10, 20, 30] }).toBe(true);
   await expect(page.locator('.player__play')).toHaveAttribute('aria-label', '播放');
@@ -191,20 +289,27 @@ test(`transcript audition stops actual video and native audio at the selected wo
   } catch (error) {
     // Diagnostics must not replace the original failure, even if the page crashed.
     try {
-      const evidence = await page.evaluate(() => ({
-        ...((window as any).__auditionEvidence?.() ?? {}),
-        voices: ((window as any).__transcriptAudio ?? []).slice(0, 16).map((audio: HTMLAudioElement, voice: number) => ({
-          voice, time: audio.currentTime, paused: audio.paused, muted: audio.muted,
-          seeking: audio.seeking, readyState: audio.readyState, errorCode: audio.error?.code ?? null,
-        })),
-        nativeStarts: ((window as any).__nativePlayTimes ?? []).slice(-80),
-        nativePauses: ((window as any).__nativePauseTimes ?? []).slice(-80),
-      }));
+      const evidence = await page.evaluate(() => {
+        let nativeStartup;
+        try { nativeStartup = (window as any).__cutvokeNativeStartupEvidence?.(); } catch { /* Best effort. */ }
+        return {
+          ...((window as any).__auditionEvidence?.() ?? {}),
+          nativeStartup,
+          voices: ((window as any).__transcriptAudio ?? []).slice(0, 16).map((audio: HTMLAudioElement, voice: number) => ({
+            voice, time: audio.currentTime, paused: audio.paused, muted: audio.muted,
+            seeking: audio.seeking, readyState: audio.readyState, errorCode: audio.error?.code ?? null,
+          })),
+          nativeStarts: ((window as any).__nativePlayTimes ?? []).slice(-80),
+          nativePauses: ((window as any).__nativePauseTimes ?? []).slice(-80),
+        };
+      });
       await testInfo.attach('audition-media-timeline', {
         body: JSON.stringify({ delayedFrames, ...evidence }, null, 2), contentType: 'application/json',
       });
     } catch { /* Preserve the original assertion/page failure. */ }
     throw error;
+  } finally {
+    page.off('console', retainCheckpoint);
   }
 });
 
