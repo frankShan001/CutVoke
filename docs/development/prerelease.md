@@ -1,6 +1,6 @@
 # Candidate packaging / 预发布准备
 
-Native package workflows build and accept inspectable artifacts. The current desktop preview download is [v0.3.6](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6); its [SHA256SUMS](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/SHA256SUMS) and [BUILD-INFO.json](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/BUILD-INFO.json) are the matching checksum and acceptance records. This release uses the frozen `v0.3.6` candidate, not current main: after exact-commit CI and four-platform artifact acceptance, it was published through GitHub's release page and all public attachment bytes were independently verified. Later project-format migration and thumbnail-seeking changes are excluded; export-window reuse is disabled in all four packages. See the release notes for the remaining limitations.
+Native package workflows build and accept inspectable artifacts. See the [installation guide](../user/installation.md) for current desktop downloads and matching checksums/build metadata: [v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) on Windows/Linux and [v0.3.6 Preview](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) on macOS. Both public downloads use frozen candidates, not current main. The older four-platform v0.3.6 acceptance and publication evidence remains accessible in its release notes.
 
 The [verified release workflow](../../.github/workflows/release.yml), added for v0.3.2, is a separate main-only path: it publishes a fresh prerelease only after the tagged main commit passes CI and all four native acceptances. It verifies embedded provenance, uploaded hashes and public download bytes; existing releases/assets are never replaced. The frozen v0.3.6 branch did not run this main-only publisher. Tagging is an explicitly authorized maintainer action.
 
@@ -62,7 +62,7 @@ FFmpeg source, extracts the shipped ZIP and actually starts `CutVoke.exe` on
 Windows. It validates GUI/health, offline resource integrity, stdio MCP,
 import/preview/export/full decode, persistence, cleanup and read-only data
 protection. It does not run an installer or modify global PATH/registry.
-The current unsigned Windows archive is a v0.3.6 prerelease asset; use its matching release metadata above. The linked originating verification JSON retains its historical 0.3.1 baseline. Human device,
+The current unsigned Windows archive is a v0.3.7 Preview 1 asset; use its matching release metadata above. The linked originating verification JSON retains its historical 0.3.1 baseline. Human device,
 native picker, GPU/audio and SmartScreen checks remain separate.
 
 ## Legacy Windows installer boundary
@@ -81,4 +81,4 @@ Return the exact filenames and hashes, originating SHA/CI, tested platforms, out
 
 先生成候选源码包/wheel、校验清单与版本说明草案，在干净环境安装并从源码包重建。候选包不是正式发行；`dirty:true` 的产物只供本地审查，公开前需从获准的干净提交重新构建。
 
-Windows 便携 ZIP 的当前下载为上方 v0.3.6 预发布；准确哈希、源提交和验收运行以同版本的 SHA256SUMS、BUILD-INFO.json 为准。基础使用无需安装或配置 Python/Node/系统 FFmpeg。该候选带完整许可与对应 FFmpeg 源码，未签名；0.3.1 原包与历史候选记录继续保留，不能用于校验 0.3.6。传统安装包和用户设备的人工体验仍需各自验收；正式 Release 需在核对具体成品后另行确认。
+Windows 便携 ZIP 的当前下载为上方 v0.3.7 Preview 1；准确哈希、源提交和验收运行以同版本的 SHA256SUMS、BUILD-INFO.json 为准。基础使用无需安装或配置 Python/Node/系统 FFmpeg。该候选带完整许可与对应 FFmpeg 源码，未签名；0.3.1 原包与历史候选记录继续保留，不能用于校验新版。传统安装包和用户设备的人工体验仍需各自验收；正式 Release 需在核对具体成品后另行确认。

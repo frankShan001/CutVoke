@@ -27,7 +27,9 @@ SITE = "https://frankshan001.github.io/CutVoke"
 PREFIX = "/CutVoke"
 OG_IMAGE = f"{SITE}/images/social-card.png"
 REPO = "https://github.com/frankShan001/CutVoke"
-RELEASE = f"{REPO}/releases/tag/v0.3.6"
+RELEASES = f"{REPO}/releases"
+DESKTOP_PREVIEW = "v0.3.7-preview.1"
+MAC_PREVIEW = "v0.3.6"
 SOCIAL = ROOT / "docs/images/social-card.png"
 EDITOR = ROOT / "docs/images/readme/en/editor-overview.png"
 
@@ -292,34 +294,36 @@ def data_folder_table() -> str:
 
 
 def home_body() -> str:
-    releases = f"{REPO}/releases/download/v0.3.6"
+    desktop = f"{RELEASES}/download/{DESKTOP_PREVIEW}"
+    mac = f"{RELEASES}/download/{MAC_PREVIEW}"
     template = """
 <p class="lead">CutVoke is a local-first desktop video editor with a built-in stdio MCP server. Claude Code, Codex, Cursor, Claude Desktop, or any MCP client can edit the project. You finish the same non-destructive, multi-track timeline by hand.</p>
 <p>The source is MIT-licensed. Desktop packages also include third-party components under their own licenses, including GPLv3 FFmpeg, so the aggregate is not all MIT. Local editing needs no CutVoke account. An agent you connect may be a separate cloud service, with its own account, cost and data policy.</p>
 <img class="shot" src="@@/images/editor-overview.png" width="1600" height="1160" alt="CutVoke editor showing the Trail Notes demo: preview, video, audio, text and caption tracks.">
 <p class="caption">Editor overview from the repository docs. The Trail Notes picture is a project created by the repository demo script, not a claim about your footage.</p>
 
-<h2>Download the v0.3.6 preview</h2>
+<h2 id="download">Download the desktop preview for your platform</h2>
 <p>No Python or Node.js setup is required for the desktop packages. FFmpeg and ffprobe are included. Optional speech and person models are not.</p>
 <div class="table-wrap">
 <table>
-<thead><tr><th scope="col">Platform</th><th scope="col">v0.3.6 package</th></tr></thead>
+<thead><tr><th scope="col">Platform</th><th scope="col">Package</th></tr></thead>
 <tbody>
-<tr><td>Windows x64, portable</td><td><a href="__WIN__">CutVoke-0.3.6-windows-x64-portable.zip</a></td></tr>
+<tr><td>Windows x64, portable</td><td><a href="__WIN__">CutVoke-0.3.7-windows-x64-portable.zip</a></td></tr>
 <tr><td>macOS, Apple Silicon</td><td><a href="__MAC_ARM__">CutVoke-0.3.6-macos-arm64.zip</a></td></tr>
 <tr><td>macOS, Intel</td><td><a href="__MAC_X64__">CutVoke-0.3.6-macos-x64.zip</a></td></tr>
-<tr><td>Linux x64</td><td><a href="__LINUX__">CutVoke-0.3.6-linux-x64.tar.gz</a></td></tr>
+<tr><td>Linux x64</td><td><a href="__LINUX__">CutVoke-0.3.7-linux-x64.tar.gz</a></td></tr>
 </tbody>
 </table>
 </div>
-<p><a href="__SHA__">SHA-256 checksums</a> · <a href="__BUILD__">Build and acceptance record</a> · <a href="__TAG__">v0.3.6 release</a> · <a href="__ALL__">All releases</a></p>
+<p><a href="__DESKTOP_TAG__">Windows and Linux: v0.3.7 Preview 1</a> · <a href="__DESKTOP_SHA__">SHA-256</a> · <a href="__DESKTOP_BUILD__">Build record</a></p>
+<p><a href="__MAC_TAG__">macOS: v0.3.6 Preview</a> · <a href="__MAC_SHA__">SHA-256</a> · <a href="__MAC_BUILD__">Build record</a> · <a href="__ALL__">All releases</a></p>
 <div class="limit">
-<p><strong>v0.3.6 is a frozen preview, not current main.</strong> Later project-format migration and thumbnail-seeking changes are not in that download. macOS packages are ad-hoc signed, not Developer ID signed or notarized. Export-window reuse is disabled in all four packages. Some playback issues remain under investigation. Read the <a href="__TAG__">release limitations</a> and the <a href="__INSTALL__">installation guide</a> before you rely on a package.</p>
+<p>These are frozen previews, not current main. The downloadable v0.3.6 macOS packages are ad-hoc signed, not Developer ID signed or notarized. v0.3.7 Preview 1 does not include a macOS download. Back up projects before upgrading and check the matching release notes and <a href="__INSTALL__">installation guide</a>.</p>
 </div>
 
 <h2>Connect your agent in three steps</h2>
 <ol class="steps">
-<li><a href="__TAG__">Download CutVoke v0.3.6</a> and launch it once.</li>
+<li><a href="#download">Download CutVoke for your platform</a> and launch it once.</li>
 <li>Open <code>profile/mcp-config.json</code> in the CutVoke data folder. Windows portable: <code>CutVoke Data</code> next to the exe. macOS: <code>~/Library/Application Support/CutVoke/</code>. Linux: <code>${XDG_DATA_HOME:-~/.local/share}/CutVoke/</code>. The file already contains the bundled engine command, so no Python install is needed.</li>
 <li>Add the <code>cutvoke</code> entry to your agent: <a href="@@/claude-code-video-editing/">Claude Code</a>, <a href="@@/codex-cursor-video-editing/">Codex or Cursor</a>. Then ask: "Cut the silences, add captions, make a 9:16 version, and show me a few frames before you export."</li>
 </ol>
@@ -343,14 +347,17 @@ def home_body() -> str:
     faq = faq_html().replace("@@", PREFIX)
     text = template.replace("@@FAQ@@", faq)
     text = (
-        text.replace("__WIN__", f"{releases}/CutVoke-0.3.6-windows-x64-portable.zip")
-        .replace("__MAC_ARM__", f"{releases}/CutVoke-0.3.6-macos-arm64.zip")
-        .replace("__MAC_X64__", f"{releases}/CutVoke-0.3.6-macos-x64.zip")
-        .replace("__LINUX__", f"{releases}/CutVoke-0.3.6-linux-x64.tar.gz")
-        .replace("__SHA__", f"{releases}/SHA256SUMS")
-        .replace("__BUILD__", f"{releases}/BUILD-INFO.json")
-        .replace("__TAG__", RELEASE)
-        .replace("__ALL__", f"{REPO}/releases")
+        text.replace("__WIN__", f"{desktop}/CutVoke-0.3.7-windows-x64-portable.zip")
+        .replace("__MAC_ARM__", f"{mac}/CutVoke-0.3.6-macos-arm64.zip")
+        .replace("__MAC_X64__", f"{mac}/CutVoke-0.3.6-macos-x64.zip")
+        .replace("__LINUX__", f"{desktop}/CutVoke-0.3.7-linux-x64.tar.gz")
+        .replace("__DESKTOP_SHA__", f"{desktop}/SHA256SUMS")
+        .replace("__DESKTOP_BUILD__", f"{desktop}/BUILD-INFO.json")
+        .replace("__DESKTOP_TAG__", f"{RELEASES}/tag/{DESKTOP_PREVIEW}")
+        .replace("__MAC_SHA__", f"{mac}/SHA256SUMS")
+        .replace("__MAC_BUILD__", f"{mac}/BUILD-INFO.json")
+        .replace("__MAC_TAG__", f"{RELEASES}/tag/{MAC_PREVIEW}")
+        .replace("__ALL__", RELEASES)
         .replace("__INSTALL__", blob("docs/user/installation.md"))
         .replace("__BASIC__", blob("docs/user/BASIC_EDITING.md"))
         .replace("__ADV__", blob("docs/user/ADVANCED_TIMELINE.md"))
@@ -369,7 +376,7 @@ def home_body() -> str:
 def claude_body() -> str:
     template = """
 <p class="lead">Claude Code can make a rough cut, captions and a vertical version on a CutVoke timeline. The desktop editor stays open on that same project, so you can change any clip by hand.</p>
-<div class="note"><p>v0.3.6 is a preview. Automatic captions use optional faster-whisper and are <a href="@@/auto-subtitles-local/">not bundled in the desktop packages</a>. Copy paths from your own <code>profile/mcp-config.json</code>. The samples below are the placeholders from the Claude Code guide.</p></div>
+<div class="note"><p>The desktop packages are previews. Automatic captions use optional faster-whisper and are <a href="@@/auto-subtitles-local/">not bundled in the desktop packages</a>. Copy paths from your own <code>profile/mcp-config.json</code>. The samples below are the placeholders from the Claude Code guide.</p></div>
 
 <h2>1. Get the MCP command</h2>
 <ol class="steps">
@@ -425,7 +432,7 @@ __FOLDERS__
 def codex_body() -> str:
     template = """
 <p class="lead">Codex and Cursor both talk to CutVoke's local stdio MCP server. Either client can build a rough cut, captions, a reframed version or an export. The edit stays in the CutVoke project, so you can keep working on it in the editor.</p>
-<div class="note"><p>Launch the desktop app once, then copy <code>command</code>, <code>args</code> and <code>env</code> from your own <code>profile/mcp-config.json</code>. v0.3.6 is a preview. Caption prompts need <a href="@@/auto-subtitles-local/">optional faster-whisper</a>, which is not in the desktop packages.</p></div>
+<div class="note"><p>Launch the desktop app once, then copy <code>command</code>, <code>args</code> and <code>env</code> from your own <code>profile/mcp-config.json</code>. The desktop packages are previews. Caption prompts need <a href="@@/auto-subtitles-local/">optional faster-whisper</a>, which is not in the desktop packages.</p></div>
 
 <h2>Shared setup</h2>
 __FOLDERS__
@@ -548,7 +555,7 @@ def capcut_body() -> str:
 </thead>
 <tbody>
 <tr>
-<td class="does">Ships as a local desktop editor for Windows x64, macOS (Apple Silicon and Intel) and Linux x64. v0.3.6 is a preview you can <a href="@@/">download from GitHub Releases</a>.</td>
+<td class="does">Ships as a local desktop editor for Windows x64, macOS (Apple Silicon and Intel) and Linux x64. See the <a href="@@/#download">preview download for your platform</a>.</td>
 <td class="doesnt">Does not claim production stability. macOS packages are ad-hoc signed, not notarized. Windows and Linux packages are unsigned. Export-window reuse is disabled in the v0.3.6 packages, and some playback issues are still under investigation.</td>
 </tr>
 <tr>
@@ -659,13 +666,12 @@ def json_ld() -> str:
         "name": "CutVoke",
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Windows, macOS, Linux",
-        "softwareVersion": "0.3.6",
         "url": f"{SITE}/",
-        "downloadUrl": RELEASE,
+        "downloadUrl": RELEASES,
         "image": OG_IMAGE,
         "description": (
             "Local-first desktop video editor with a built-in stdio MCP server. "
-            "v0.3.6 is a preview. Source is MIT; desktop packages also bundle GPLv3 FFmpeg."
+            "The desktop packages are previews. Source is MIT; desktop packages also bundle GPLv3 FFmpeg."
         ),
         "license": "https://opensource.org/licenses/MIT",
         "isAccessibleForFree": True,
@@ -735,7 +741,7 @@ __BODY__
 <footer>
 <div class="wrap">
 <p>CutVoke source is MIT. Desktop packages also include third-party components under their own licenses, including GPLv3 FFmpeg, so the aggregate is not all MIT.</p>
-<p>Desktop downloads linked from this site are the <a href="__RELEASE__">v0.3.6 preview</a>, not current <code>main</code>. Unlabelled behavior follows the repository documentation on <code>main</code>.</p>
+<p>Desktop downloads linked from this site are <a href="__RELEASE__">published previews for each platform</a>, not current <code>main</code>. Unlabelled behavior follows the repository documentation on <code>main</code>.</p>
 <p>This site is static. It has no analytics and loads no third-party fonts or scripts. <a href="__REPO__">Source repository</a> · <a href="__INSTALL__">Installation</a></p>
 </div>
 </footer>
@@ -759,7 +765,7 @@ def render(page: dict[str, str]) -> str:
         .replace("__HOME__", f"{PREFIX}/")
         .replace("__NAV__", nav_html(slug))
         .replace("__BODY__", page["body"])
-        .replace("__RELEASE__", RELEASE)
+        .replace("__RELEASE__", RELEASES)
         .replace("__REPO__", REPO)
         .replace("__INSTALL__", blob("docs/user/installation.md"))
     )
