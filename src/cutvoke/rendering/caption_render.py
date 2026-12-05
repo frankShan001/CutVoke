@@ -365,7 +365,7 @@ def _ass_escape(text: str) -> str:
 
 def _caption_word_intervals(cap: Caption, text: str) -> list[tuple[Rational, Rational, Optional[tuple[int, int]]]]:
     """Return gap/highlight intervals after mapping timed tokens to exact text spans."""
-    if not cap.words or not cap.wordHighlightColor or "\n" in text:
+    if not cap.words or not cap.wordHighlightColor:
         return []
     spans: list[tuple[Rational, Rational, tuple[int, int]]] = []
     cursor = 0
@@ -558,11 +558,12 @@ def build_ass(captions: List[Caption], width: int, height: int,
         # 文字几何（H01 画布编辑）：x/y 是归一化画布锚点。
         px = round(cap.x * width)
         py = round(cap.y * height)
-        raw_lines = cap.text.replace("\r\n", "\n").split("\n")
+        cue_text = cap.text.replace("\r\n", "\n")
+        raw_lines = cue_text.split("\n")
         # ASS has no vertical line-spacing style property. For a customized
         # multiline title, emit one timed line per row with explicit baselines.
         separate = len(raw_lines) > 1 and cap.lineSpacing != 1.0
-        displayed = raw_lines if separate else [cap.text]
+        displayed = raw_lines if separate else [cue_text]
         if cap.background and cap.panelWidth > 0 and cap.panelHeight > 0:
             bar_width = round(cap.panelWidth * width)
             bar_height = round(cap.panelHeight * height)
@@ -594,6 +595,20 @@ def build_ass(captions: List[Caption], width: int, height: int,
         typewriter_steps = (min(character_count, max(2, typewriter_ms // 33))
                             if typewriter_active else 0)
 
+        # Match timed words once against the complete cue, not once per row.
+        # Keep text offsets (which include line breaks) separate from the reveal
+        # clock (which only counts displayed characters).
+        cue_intervals = _caption_word_intervals(cap, cue_text)
+        text_offsets = [0]
+        reveal_offsets = [0]
+        if separate:
+            for row in raw_lines[:-1]:
+                text_offsets.append(text_offsets[-1] + len(row) + 1)
+                reveal_offsets.append(reveal_offsets[-1] + len(row))
+        glyph_ends = ([index + 1 for index, char in enumerate(cue_text)
+                       if char != "\n"]
+                      if cue_intervals and typewriter_active and not separate else [])
+
         def append_rows(rows: list[str], event_start: str, event_end: str,
                         offset_ms: int, *, final: bool,
                         typewriter_reveal: bool = False) -> None:
@@ -614,10 +629,17 @@ def build_ass(captions: List[Caption], width: int, height: int,
                 # sweep: each ASR word keeps its measured interval, and gaps keep
                 # the whole cue in its base color. Typewriter reveal boundaries
                 # are split into those same events so both effects compose.
-                word_intervals = (
-                    _caption_word_intervals(cap, raw_text)
-                    if final else []
-                )
+                row_offset = text_offsets[index]
+                word_intervals = []
+                if final:
+                    for interval_start, interval_end, span in cue_intervals:
+                        row_span = None
+                        if span is not None:
+                            left = max(0, span[0] - row_offset)
+                            right = min(len(raw_text), span[1] - row_offset)
+                            if left < right:
+                                row_span = (left, right)
+                        word_intervals.append((interval_start, interval_end, row_span))
                 if word_intervals and typewriter_reveal:
                     reveal_boundaries = [
                         cap.start + Rational.of(
@@ -645,11 +667,16 @@ def build_ass(captions: List[Caption], width: int, height: int,
                             step_index = max(0, min(
                                 typewriter_steps - 1,
                                 int(elapsed_ms * typewriter_steps / typewriter_ms)))
-                            visible_chars = min(
-                                len(raw_text),
-                                (character_count * (step_index + 1)
-                                 + typewriter_steps - 1) // typewriter_steps,
-                            )
+                            visible = (character_count * (step_index + 1)
+                                       + typewriter_steps - 1) // typewriter_steps
+                            if separate:
+                                visible_chars = min(
+                                    len(raw_text), max(0, visible - reveal_offsets[index]))
+                            else:
+                                visible_chars = (len(raw_text) if visible >= character_count
+                                                 else glyph_ends[visible - 1])
+                            if not visible_chars:
+                                continue
                             visible_text = raw_text[:visible_chars]
                             if span is None:
                                 rendered_text = _ass_escape(visible_text)
@@ -714,7 +741,7 @@ def build_ass(captions: List[Caption], width: int, height: int,
                 events.append(
                     f"Dialogue: {layer},{event_start},{event_end},{style},,0,0,0,,{text}")
 
-        if typewriter_active and _caption_word_intervals(cap, cap.text):
+        if typewriter_active and cue_intervals:
             # Subtitle word timings remain authoritative. Split those intervals
             # at the typewriter's reveal steps so color emphasis and character
             # entry remain visible together in both preview and export.
