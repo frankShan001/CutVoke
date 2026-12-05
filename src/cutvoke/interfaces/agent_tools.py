@@ -501,9 +501,16 @@ class AgentTools:
         # Unlike the Web base video, Agent pictures must include editable subtitles.
         identity = self.api._preview_preparation.identity(project)
         subtitles = [s.to_dict().get("captions", []) for s in project.sequences]
+        # Older baked thumbnails never drew timed highlights across hard breaks.
+        # Refresh those frames without evicting unrelated previews.
+        multiline_words = any(
+            cap.words and cap.wordHighlightColor and "\n" in cap.text
+            for seq in project.sequences for cap in seq.captions
+        )
+        frame_version = "agent-frame-multiline-words-v2" if multiline_words else "agent-frame-v1"
         frames, images = [], []
         for at in a["times"]:
-            key = hashlib.sha256(json.dumps(["agent-frame-v1", identity, subtitles, at, width, height],
+            key = hashlib.sha256(json.dumps([frame_version, identity, subtitles, at, width, height],
                                             sort_keys=True).encode()).hexdigest()
             name = f"frame_{key}.png"
             cache = self.api.preview_cache
