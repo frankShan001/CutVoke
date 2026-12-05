@@ -80,6 +80,8 @@ class MultilineCaptionWordHighlightTests(unittest.TestCase):
         self.assertNotIn(_RED, ass)
 
     def test_persisted_cue_highlights_both_rows_in_preview_and_export(self):
+        import hashlib
+        import json
         import shutil
         import subprocess
         import tempfile
@@ -89,6 +91,7 @@ class MultilineCaptionWordHighlightTests(unittest.TestCase):
 
         from cutvoke.domain.protocol import Actor, Command
         from cutvoke.editing.service import EditService
+        from cutvoke.interfaces.mcp_server import MCPServer
         from cutvoke.rendering.render import RenderService
         from cutvoke.storage.store import ProjectStore
 
@@ -164,3 +167,34 @@ class MultilineCaptionWordHighlightTests(unittest.TestCase):
                             self.assertGreater(middle[0], 100)
                             self.assertGreater(late[0], 100)
                             self.assertGreater(late[1], early[1] + 15)
+
+                        # Seed a valid, stale baked frame under the previous key.
+                        # A user must see the corrected highlight without clearing
+                        # their cache or changing the project revision.
+                        server = MCPServer(EditService(reopened), renderer)
+                        try:
+                            api = server._agent_tools().api
+                            identity = api._preview_preparation.identity(project)
+                            subtitles = [
+                                seq.to_dict().get("captions", []) for seq in project.sequences
+                            ]
+                            legacy_key = hashlib.sha256(json.dumps([
+                                "agent-frame-v1", identity, subtitles, 1.8, width, height,
+                            ], sort_keys=True).encode()).hexdigest()
+                            legacy = root / f"{project_id}-legacy.png"
+                            Image.new("RGB", (width, height), (20, 30, 60)).save(legacy)
+                            api.preview_cache.publish(f"frame_{legacy_key}.png", str(legacy))
+
+                            args = {"projectId": project_id, "times": [1.8], "width": width}
+                            result = server.call_tool("preview_frames", args)
+                            self.assertTrue(result["ok"], result)
+                            frame = result["frames"][0]
+                            with Image.open(frame["path"]) as rendered:
+                                channels = iter(rendered.convert("RGB").tobytes())
+                                red = sum(r > 100 and r > g * 1.35 and r > b * 1.35
+                                          for r, g, b in zip(channels, channels, channels))
+                            self.assertGreater(red, 100)
+                            warm = server.call_tool("preview_frames", args)
+                            self.assertEqual(warm["frames"][0]["sha256"], frame["sha256"])
+                        finally:
+                            server.close()
