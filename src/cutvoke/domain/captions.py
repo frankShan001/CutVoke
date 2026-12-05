@@ -96,19 +96,24 @@ def parse_srt(srt_text: str) -> List[Caption]:
     return captions
 
 
+def _subtitle_payload(text: str) -> str:
+    """Keep text lines without emitting an embedded SRT/WebVTT block boundary."""
+    return "\n".join(line for line in text.splitlines() if line.strip())
+
+
 def export_srt(captions: List[Caption]) -> str:
     """将 Caption 列表导出为标准 SRT 文本。
 
     - 按 start 升序排列（并列时按 id 稳定排序），重新编号 1..N
     - 时间经 rational_to_srt_time 精确写到毫秒
-    - 多行文本以 \n 原样保留
+    - 保留非空文本行；省略会中断字幕块的空白行
     """
     ordered = sorted(captions, key=lambda c: (c.start, c.id))
     blocks = []
     for i, cap in enumerate(ordered, start=1):
         start_ts = rational_to_srt_time(cap.start)
         end_ts = rational_to_srt_time(cap.end)
-        blocks.append(f"{i}\n{start_ts} --> {end_ts}\n{cap.text}")
+        blocks.append(f"{i}\n{start_ts} --> {end_ts}\n{_subtitle_payload(cap.text)}")
     return "\n\n".join(blocks) + "\n"
 
 
@@ -126,8 +131,7 @@ def export_picture_srt(captions: List[Caption], origin: Fraction,
         end_ms = min(last_ms, round(end * 1000))
         if start_ms >= end_ms:
             continue
-        # An empty payload line would end a SubRip block prematurely.
-        text = "\n".join(line for line in cue.text.splitlines() if line.strip())
+        text = _subtitle_payload(cue.text)
         if not text:
             continue
         projected.append(Caption(cue.id, text, Rational.of(start_ms, 1000),
@@ -239,7 +243,7 @@ def to_vtt(captions: List[Caption]) -> str:
     - 头部 WEBVTT
     - 按 start 升序排列（并列按 id 稳定排序），每条 cue 带顺序标识行
     - 时间戳经 _rational_to_vtt_time 精确写到毫秒（点分隔）
-    - 多行文本以 \n 原样保留
+    - 保留非空文本行；省略会中断字幕块的空白行
     """
     ordered = sorted(captions, key=lambda c: (c.start, c.id))
     parts = ["WEBVTT"]
@@ -247,5 +251,5 @@ def to_vtt(captions: List[Caption]) -> str:
         start_ts = _rational_to_vtt_time(cap.start)
         end_ts = _rational_to_vtt_time(cap.end)
         # cue 之间以空行分隔（WebVTT 块边界），cue 内多行文本保持单 \n
-        parts.append(f"{i}\n{start_ts} --> {end_ts}\n{cap.text}")
+        parts.append(f"{i}\n{start_ts} --> {end_ts}\n{_subtitle_payload(cap.text)}")
     return "\n\n".join(parts) + "\n"
