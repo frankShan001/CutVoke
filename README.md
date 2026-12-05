@@ -8,7 +8,7 @@
 
 *An open-source, local-first AI video editor with a built-in MCP server: Claude Code, Codex, Cursor or any MCP client can cut, caption and add effects, and you finish the edit by hand on the same non-destructive, multi-track timeline. Desktop app for Windows, macOS and Linux.*
 
-[![Release](https://img.shields.io/github/v/release/frankShan001/CutVoke?include_prereleases&label=Release&color=blue)](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6)
+[![Release](https://img.shields.io/github/v/release/frankShan001/CutVoke?include_prereleases&label=Release&color=blue)](https://github.com/frankShan001/CutVoke/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![MCP Ready](https://img.shields.io/badge/MCP-Agent--Native-8A2BE2)](docs/user/LOCAL_DELIVERY_MCP.md)
@@ -17,7 +17,7 @@
 
 [**English**](README.md) | [**简体中文**](README.zh-CN.md)
 
-[Download Desktop App](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) · [What's New in v0.3.6](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) · [Editing Toolkit](#the-editing-toolkit) · [Watch Showcases](examples/showcases/) · [Connect AI Agents](docs/user/LOCAL_DELIVERY_MCP.md) · [Contribute Effects](CONTRIBUTING.md) · [Save your own effect preset](effects/README.md#create-while-editing-no-development-setup) · [Docs](https://frankshan001.github.io/CutVoke/) · [FAQ](#faq)
+[Download Desktop App](https://github.com/frankShan001/CutVoke/releases) · [What's New in v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) · [Editing Toolkit](#the-editing-toolkit) · [Watch Showcases](examples/showcases/) · [Connect AI Agents](docs/user/LOCAL_DELIVERY_MCP.md) · [Contribute Effects](CONTRIBUTING.md) · [Save your own effect preset](effects/README.md#create-while-editing-no-development-setup) · [Docs](https://frankshan001.github.io/CutVoke/) · [FAQ](#faq)
 
 </div>
 
@@ -32,13 +32,17 @@
 
 **Connect your agent in 30 seconds**
 
-1. [Download CutVoke v0.3.6](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) and launch it once.
+1. [Download CutVoke for your platform](docs/user/installation.md) and launch it once.
 2. Open `profile/mcp-config.json` in the CutVoke data folder (Windows portable: `CutVoke Data` next to the exe · macOS: `~/Library/Application Support/CutVoke/` · Linux: `${XDG_DATA_HOME:-~/.local/share}/CutVoke/`). It already contains the bundled engine command, so no Python install is needed.
 3. Add the `cutvoke` entry to your agent: [Claude Code](docs/integrations/claude-code.md) · [Codex](docs/integrations/codex.md) · [Cursor](docs/integrations/cursor.md). Then ask: *"Find long pauses, show me suggested cuts, then add captions and make a 9:16 version. Show me a few frames before export."*
 
 ⭐ **If CutVoke is useful to you, a star helps other creators find it.**
 
-## What's New in v0.3.6 Preview
+## Current desktop previews
+
+[Windows x64 and Linux x64: v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1), with audio detachment and variable-speed export fixes and selected-range SRT. [macOS Apple Silicon and Intel: v0.3.6 Preview](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6); these publicly downloadable Mac packages are ad-hoc signed and not notarized. Newer Mac packages are not yet published.
+
+## What's New in v0.3.6 Preview (Historical)
 
 - **More Reliable Media Handling**: Transparent VP8/VP9 WebM compositing, corrupt thumbnail/waveform cache rebuilding, short-audio export tails, and export-path editing fixes.
 - **Safer Human + Agent Collaboration**: Explicit editing takeover, lease revision review, local audio inspection, and editable generated-source handoffs.
@@ -182,16 +186,16 @@ For code-video handoffs, editable packages carry verified source ZIPs for refere
 
 ### Option 1: Download the Portable Desktop App (Recommended for Creators)
 
-No Python or Node.js setup required. Download the v0.3.6 preview package for your platform from [**GitHub Releases (v0.3.6)**](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6), extract the archive, and launch CutVoke:
+No Python or Node.js setup is required. Use v0.3.7 Preview 1 on Windows/Linux or v0.3.6 Preview on macOS (ad-hoc signed, not notarized). Extract the archive for your architecture, then launch CutVoke:
 
-| Platform | Architecture | Package Download (v0.3.6) |
+| Platform | Architecture | Package Download |
 | :--- | :--- | :--- |
-| **Windows** | x64 (Portable) | [`CutVoke-0.3.6-windows-x64-portable.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-windows-x64-portable.zip) |
+| **Windows** | x64 (Portable) | [`CutVoke-0.3.7-windows-x64-portable.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/CutVoke-0.3.7-windows-x64-portable.zip) |
 | **macOS** | Apple Silicon (arm64) | [`CutVoke-0.3.6-macos-arm64.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-macos-arm64.zip) |
 | **macOS** | Intel (x64) | [`CutVoke-0.3.6-macos-x64.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-macos-x64.zip) |
-| **Linux** | x64 | [`CutVoke-0.3.6-linux-x64.tar.gz`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-linux-x64.tar.gz) |
+| **Linux** | x64 | [`CutVoke-0.3.7-linux-x64.tar.gz`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/CutVoke-0.3.7-linux-x64.tar.gz) |
 
-[SHA-256 checksums](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/SHA256SUMS) · [Build and acceptance record](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/BUILD-INFO.json) · [All releases / previous versions](https://github.com/frankShan001/CutVoke/releases)
+Windows/Linux v0.3.7 Preview 1: [SHA-256](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/SHA256SUMS) · [build record](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/BUILD-INFO.json). macOS v0.3.6 Preview: [SHA-256](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/SHA256SUMS) · [build record](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/BUILD-INFO.json). [All releases](https://github.com/frankShan001/CutVoke/releases).
 
 > **Note**: Desktop packages include FFmpeg and ffprobe; no system FFmpeg setup is needed. Only source installs (Option 3) require [`ffmpeg` and `ffprobe`](https://ffmpeg.org/download.html) on PATH. See [Pre-release Notes](docs/development/prerelease.md) for platform launch details.
 
@@ -221,7 +225,7 @@ Use the values from your own file rather than this sketch. Per-client steps: [Cl
 
 ### Option 3: Run from Source (For Developers & Power Users)
 
-The default clone follows development `main`. To run the released preview source instead, run `git checkout v0.3.6` after cloning and before installing dependencies. Do not assume projects converted by newer source builds remain readable in v0.3.6.
+The default clone follows development `main`. For source matching a published package, check out `v0.3.7-preview.1` for Windows/Linux or `v0.3.6` for macOS before installing dependencies. Do not assume projects converted by newer builds remain readable by older versions.
 
 **Prerequisites**: Python `3.10+`, Node.js `20+` (CI uses Node.js `24`), and `ffmpeg` / `ffprobe` installed in system `PATH`. See [installation and tested environments](docs/user/installation.md) for required codecs and platform details.
 

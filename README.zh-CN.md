@@ -8,7 +8,7 @@
 
 *一款本地优先（Local-First）的开源视频剪辑软件。人类创作者与 AI Agent 共享同一条非破坏性时间线——既能用可视化界面精细打磨每一帧，也能接入外部 AI Agent，通过 MCP 辅助粗剪、字幕与特效，并支持社区共建可复用的特效生态。*
 
-[![Release](https://img.shields.io/github/v/release/frankShan001/CutVoke?include_prereleases&label=Release&color=blue)](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6)
+[![Release](https://img.shields.io/github/v/release/frankShan001/CutVoke?include_prereleases&label=Release&color=blue)](https://github.com/frankShan001/CutVoke/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![MCP Ready](https://img.shields.io/badge/MCP-Agent--Native-8A2BE2)](docs/user/LOCAL_DELIVERY_MCP.md)
@@ -17,7 +17,7 @@
 
 [**English**](README.md) | [**简体中文**](README.zh-CN.md)
 
-[下载桌面版](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) · [v0.3.6 最新动态](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) · [剪辑武器库](#剪辑武器库) · [观看剪辑案例](examples/showcases/) · [接入 AI Agent](docs/user/agent-skill.zh-CN.md) · [贡献社区特效](CONTRIBUTING.zh-CN.md) · [保存自己的特效预设](docs/user/effect-contributing.zh-CN.md#边剪辑边创作无需开发环境) · [文档](https://frankshan001.github.io/CutVoke/) · [常见问题](#常见问题)
+[下载桌面版](https://github.com/frankShan001/CutVoke/releases) · [v0.3.7 Preview 1 更新](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) · [剪辑武器库](#剪辑武器库) · [观看剪辑案例](examples/showcases/) · [接入 AI Agent](docs/user/agent-skill.zh-CN.md) · [贡献社区特效](CONTRIBUTING.zh-CN.md) · [保存自己的特效预设](docs/user/effect-contributing.zh-CN.md#边剪辑边创作无需开发环境) · [文档](https://frankshan001.github.io/CutVoke/) · [常见问题](#常见问题)
 
 </div>
 
@@ -32,13 +32,17 @@
 
 **30 秒接入你的 Agent**
 
-1. [下载 CutVoke v0.3.6](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) 并启动一次。
+1. [按平台下载 CutVoke](docs/user/installation.md) 并启动一次。
 2. 打开数据目录下的 `profile/mcp-config.json`（Windows 便携版：exe 旁的 `CutVoke Data`；macOS：`~/Library/Application Support/CutVoke/`；Linux：`${XDG_DATA_HOME:-~/.local/share}/CutVoke/`）。里面已经写好了内置引擎的命令，不需要另装 Python。
 3. 把其中的 `cutvoke` 配置加到你的 Agent：[Claude Code](docs/integrations/claude-code.md) · [Codex](docs/integrations/codex.md) · [Cursor](docs/integrations/cursor.md)。然后直接说："先标出长停顿，给我看建议剪切区间；确认后加字幕、出一个 9:16 竖版，导出前先看几帧。"
 
 ⭐ **觉得有用的话，点个 Star 能让更多创作者找到它。**
 
-## v0.3.6 预览版更新速览
+## 当前桌面预览版
+
+[Windows x64 与 Linux x64：v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1)，包含音频分离、变速导出修复和选区 SRT。[macOS Apple Silicon 与 Intel：v0.3.6 Preview](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6)；可下载的 Mac 包仅有临时签名，未公证，新版 Mac 包暂未发布。
+
+## v0.3.6 预览版更新速览（历史）
 
 - **更可靠的素材处理**：修复透明 VP8/VP9 WebM 合成、损坏缩略图/波形缓存重建、短音频导出尾部及导出路径编辑问题。
 - **更安全的人机协作**：显式人工接管、租约修改记录审阅、本地音频检查，以及可编辑的生成源码交接。
@@ -182,16 +186,16 @@ Agent 持有编辑租约时，编辑器显示持有者和剩余时间。点击**
 
 ### 方式一：下载桌面免安装版（推荐普通创作者）
 
-无需配置复杂的开发环境，直接前往 [**GitHub Releases (v0.3.6)**](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) 下载对应系统的预览版免安装包，解压后即可运行：
+无需配置开发环境。Windows/Linux 使用 v0.3.7 Preview 1；Mac 使用 v0.3.6 Preview（临时签名，未公证）。下载对应架构的包，完整解压后运行：
 
-| 操作系统 | 芯片架构 | 下载链接 (v0.3.6) |
+| 操作系统 | 芯片架构 | 下载链接 |
 | :--- | :--- | :--- |
-| **Windows** | 64位 免安装便携版 (x64) | [`CutVoke-0.3.6-windows-x64-portable.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-windows-x64-portable.zip) |
+| **Windows** | 64位 免安装便携版 (x64) | [`CutVoke-0.3.7-windows-x64-portable.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/CutVoke-0.3.7-windows-x64-portable.zip) |
 | **macOS** | Apple Silicon (arm64) | [`CutVoke-0.3.6-macos-arm64.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-macos-arm64.zip) |
 | **macOS** | Intel 芯片 (x64) | [`CutVoke-0.3.6-macos-x64.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-macos-x64.zip) |
-| **Linux** | 64位 (x64) | [`CutVoke-0.3.6-linux-x64.tar.gz`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-linux-x64.tar.gz) |
+| **Linux** | 64位 (x64) | [`CutVoke-0.3.7-linux-x64.tar.gz`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/CutVoke-0.3.7-linux-x64.tar.gz) |
 
-[SHA-256 校验清单](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/SHA256SUMS) · [构建与验收记录](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/BUILD-INFO.json) · [所有版本 / 旧版下载](https://github.com/frankShan001/CutVoke/releases)
+Windows/Linux v0.3.7 Preview 1：[SHA-256](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/SHA256SUMS) · [构建记录](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/BUILD-INFO.json)。macOS v0.3.6 Preview：[SHA-256](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/SHA256SUMS) · [构建记录](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/BUILD-INFO.json)。[所有版本](https://github.com/frankShan001/CutVoke/releases)。
 
 > **提示**：桌面版已内置 FFmpeg 和 ffprobe，无需另行配置系统 FFmpeg。仅源码安装（方式三）需要将 [`ffmpeg` 与 `ffprobe`](https://ffmpeg.org/download.html) 配置到 `PATH`。各系统首次启动说明可参考 [预发布说明](docs/development/prerelease.md)。
 
@@ -221,7 +225,7 @@ Agent 持有编辑租约时，编辑器显示持有者和剩余时间。点击**
 
 ### 方式三：从源码启动（面向开发者与进阶玩家）
 
-默认克隆开发中的 `main`。若要运行已发布预览版的源码，请在克隆后、安装依赖前运行 `git checkout v0.3.6`。不要假定由更新源码转换的工程仍可被 v0.3.6 读取。
+默认克隆开发中的 `main`。如需运行与下载包一致的源码，请在安装依赖前切换到相应标签：Windows/Linux 用 `git checkout v0.3.7-preview.1`；macOS 用 `git checkout v0.3.6`。不要假定经新版转换的工程仍能被旧版读取。
 
 **前置环境**：Python `3.10+`、Node.js `20+`（CI 使用 Node.js `24`），且系统 `PATH` 中已配置好 `ffmpeg` 与 `ffprobe`。所需编解码器及各平台说明见 [安装与已验证环境](docs/user/installation.md)。
 
