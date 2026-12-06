@@ -402,7 +402,7 @@ __FOLDERS__
 <ul>
 <li>"Create a CutVoke project from the clips in ~/Videos/trip, cut the silences, and add captions."</li>
 <li>"Make a 9:16 version of this project for Shorts and show me a few frames before you export."</li>
-<li>"Find the sentence where I say 'pricing' in the transcript, remove it, and export a new MP4 next to the original."</li>
+<li>"Find the sentence where I say 'pricing' in the transcript and show me the proposed cut. After I approve it, apply the cut and export a new MP4 in the project's exports folder without overwriting any files."</li>
 </ul>
 <p>The caption prompts need the optional local speech model, which downloads on first use.</p>
 
