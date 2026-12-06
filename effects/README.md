@@ -94,6 +94,8 @@ cutvoke serve --data .artifacts/community-demo/data
 
 Open `http://127.0.0.1:8787`, select **Trail Notes · editable demo**, and inspect the incoming **lake** or **dusk** clip's transition. The shell setting above must also be present for the editor service to discover the sample. `demo.py` generates its own media; it does not open a user's project library. It leaves an MP4, `.cvkpkg`, editable database, rendered frames and verification report. Use a new `--output` directory on each run to preserve earlier results.
 
+With `--effect-id`, the demo reads the selected transition’s default duration from the running engine. Use `--transition-seconds` to test another supported duration. The report lists the applied parameter and preview timestamps; also play the MP4 around the cuts, especially for fast transitions.
+
 For your own effect, adapt the test edit to its applicable media and parameters. Check minimum/default/maximum and invalid parameters, adjacent cuts or timing limits, an actual preview, and a complete final export. New algorithms require implementation coverage in addition to manifest checks. No production gallery/marketplace, automatic publication, general hot reload or dynamic-code execution is provided by this contribution path.
 
 ## Submit a GitHub PR

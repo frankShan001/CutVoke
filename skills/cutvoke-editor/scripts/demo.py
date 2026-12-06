@@ -287,12 +287,30 @@ def project_outputs(mcp, project, output):
             Path(directory.get("backupDirectory", str(output))) / "trail-notes.cvkpkg")
 
 
+def transition_duration(guide, *, use_authored_default, override):
+    if override is not None:
+        duration = override
+    elif use_authored_default:
+        duration = guide["help"]["effect"]["parameters"]["properties"].get("duration", {}).get("default")
+    else:
+        return 0.6  # Preserve the established Trail Notes baseline.
+    if type(duration) not in (int, float) or not math.isfinite(duration) or duration <= 0:
+        raise ValueError("The transition needs a positive, finite duration; provide --transition-seconds")
+    return duration  # The running engine validates manifest bounds when previewing the edit.
+
+
+def transition_preview_times(duration):
+    offset = min(duration / 2, 0.2)
+    return [1, 3.8, 4 + offset, 7.8, 8 + offset, 11]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True, help="NEW directory for isolated data, media, MP4 and evidence")
     parser.add_argument("--engine", type=Path, help="optional packaged cutvoke-engine executable; otherwise use this Python")
     parser.add_argument("--effects-dir", type=Path, help="one category directory containing effect folders")
-    parser.add_argument("--effect-id", default="cutvoke.transition.crossfade")
+    parser.add_argument("--effect-id", help="transition ID; defaults to the built-in Trail Notes crossfade")
+    parser.add_argument("--transition-seconds", type=float, help="override the selected transition’s authored duration in seconds")
     parser.add_argument("--import-mode", choices=("upload", "mcp"), default="mcp",
                         help="mcp: persistent import shared with the editor; upload: loopback Web upload API")
     args = parser.parse_args()
@@ -326,7 +344,9 @@ def main():
         # Query the running engine, rather than copying its API schemas into this skill.
         for name in ("edit.batch", "clip.insert", "clip.keyframe", "clip.audio", "caption.add", "export.enqueue"):
             mcp.call("editor_help", topic="command", command=name)
-        mcp.call("editor_help", topic="command", command="effect.setTransition", effectId=args.effect_id)
+        effect_id = args.effect_id or "cutvoke.transition.crossfade"
+        guide = mcp.call("editor_help", topic="command", command="effect.setTransition", effectId=effect_id)
+        duration = transition_duration(guide, use_authored_default=args.effect_id is not None, override=args.transition_seconds)
         created = mcp.call("create_project", projectId=project, name="Trail Notes · editable demo", width=WIDTH, height=HEIGHT, fps=30)
         revision = created["revision"]
         video, package = project_outputs(mcp, project, output)
@@ -350,7 +370,7 @@ def main():
             edits.append({"type": "clip.insert", "payload": {"trackId": "visual", **({"createTrackKind": "video"} if i == 0 else {}), "clipId": clip,
                 "assetId": asset["assetId"], "timelineStart": rat(i * 4), "timelineEnd": rat((i + 1) * 4)}})
             if i:
-                edits.append({"type": "effect.setTransition", "payload": {"clipId": clip, "effectId": args.effect_id, "params": {"duration": 0.6}}})
+                edits.append({"type": "effect.setTransition", "payload": {"clipId": clip, "effectId": effect_id, "params": {"duration": duration}}})
             for t, scale in ((0, 1.0), (4, 1.045)):
                 edits.append({"type": "clip.keyframe", "payload": {"clipId": clip, "action": "add", "param": "scale", "time": rat(t), "value": scale}})
         edits.extend([
@@ -376,7 +396,8 @@ def main():
         revision = result["revision"]
         mcp.call("edit_lock", projectId=project, action="release", leaseId=lease)
         lease = None
-        mcp.call("preview_frames", projectId=project, expectedRevision=revision, times=[1, 3.8, 4.2, 7.8, 8.2, 11], width=1280, output_frames=frames)
+        preview_times = transition_preview_times(duration)
+        mcp.call("preview_frames", projectId=project, expectedRevision=revision, times=preview_times, width=1280, output_frames=frames)
         preflight = mcp.call("command_preview", projectId=project, type="project.preflight", payload={}, expectedRevision=revision)
         report = preflight["changedEntities"][0]["report"]
         if not report["readyToRender"]:
@@ -408,7 +429,8 @@ def main():
             raise RuntimeError("Expected endpoint audio fades")
         evidence = {"projectId": project, "revision": revision, "duration": DURATION, "size": [WIDTH, HEIGHT],
                     "videoPath": str(video.relative_to(output)), "packagePath": str(package.relative_to(output)),
-                    "fps": "30/1", "codecs": ["h264", "aac"], "toolCount": len(tools), "effectId": args.effect_id,
+                    "fps": "30/1", "codecs": ["h264", "aac"], "toolCount": len(tools), "effectId": effect_id,
+                    "transitionSeconds": duration, "previewTimesSeconds": preview_times,
                     "preflightReady": report["readyToRender"], "idempotentReplay": True, "fullDecode": True,
                     "importMode": args.import_mode, "browserAssetsAvailable": browser_available,
                     "sha256": hashlib.sha256(video.read_bytes()).hexdigest(), "audio": audio,
