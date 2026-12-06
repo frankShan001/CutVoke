@@ -48,7 +48,7 @@ Keep the CutVoke editor open on the same project to watch the timeline change. E
 
 - *"Create a CutVoke project from the clips in ~/Videos/trip, cut the silences, and add captions."*
 - *"Make a 9:16 version of this project for Shorts and show me a few frames before you export."*
-- *"Find the sentence where I say 'pricing' in the transcript, remove it, and export a new MP4 next to the original."*
+- *"Find the sentence where I say 'pricing' in the transcript and show me the proposed cut. After I approve it, apply the cut and export a new MP4 in the project's exports folder without overwriting any files."*
 
 Automatic captions use an optional local speech model that downloads on first use ([Local ASR](../user/LOCAL_ASR.md)).
 
