@@ -297,7 +297,7 @@ Fork 并克隆仓库后，可以把下面的提示词发给 Claude Code、Cursor
 用现有渲染算法做一个社区转场：[描述你想要的转场]。
 用带贡献者标识的唯一 ID，在 effects/transitions/<ID>/ 中添加清单、说明、许可证，以及用合成素材制作的预览。不要修改内置预设库。
 运行 python tools/verify/validate_effect_contributions.py 和 python -m pytest -q tests/integration/test_effect_contributions.py。
-运行 python skills/cutvoke-editor/scripts/demo.py --output .artifacts/first-community-transition --effects-dir effects/transitions --effect-id <ID>，把 <ID> 换成新转场的 ID，并使用尚未用过的输出目录。检查渲染预览和完整导出中的转场。
+运行 python skills/cutvoke-editor/scripts/demo.py --output .artifacts/first-community-transition --effects-dir effects/transitions --effect-id <ID>，把 <ID> 换成新转场的 ID，并使用尚未用过的输出目录。演示会读取所选转场的默认时长。用 --transition-seconds 0.25 测试该转场支持的指定时长，例如快速甩动的默认 0.25 秒。检查渲染预览和完整导出中的转场。
 给我看运行结果、已知限制和 PR 说明草稿。不要使用私人素材，也不要自动提交 PR。
 如果现有算法无法实现，请先说明需要修改哪些核心渲染代码，以及如何测试。
 ```

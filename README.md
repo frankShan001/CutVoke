@@ -297,7 +297,7 @@ Read CONTRIBUTING.md and effects/README.md. Use the Soft Reveal example in effec
 Build a community transition using an existing render mapping: [describe your transition].
 Use a unique contributor-scoped ID. Add the manifest, README, license, and a preview made with synthetic media under effects/transitions/<ID>/. Leave the built-in preset catalogue unchanged.
 Run python tools/verify/validate_effect_contributions.py and python -m pytest -q tests/integration/test_effect_contributions.py.
-Run python skills/cutvoke-editor/scripts/demo.py --output .artifacts/first-community-transition --effects-dir effects/transitions --effect-id <ID> in a fresh output directory, replacing <ID> with the new effect ID. Check the transition in the rendered preview and full export.
+Run python skills/cutvoke-editor/scripts/demo.py --output .artifacts/first-community-transition --effects-dir effects/transitions --effect-id <ID> in a fresh output directory, replacing <ID> with the new effect ID. The demo reads the selected effect’s default duration. Use --transition-seconds 0.25 to test a specific supported value, such as Quick Whip’s default. Check the transition in the rendered preview and full export.
 Show me the result, its limits, and a draft PR description. Do not use private media or submit the PR automatically.
 If no existing mapping fits, explain what a core renderer change and its tests would require.
 ```

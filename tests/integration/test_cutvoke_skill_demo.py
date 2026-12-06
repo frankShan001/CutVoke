@@ -14,6 +14,21 @@ spec.loader.exec_module(demo)
 
 
 class DemoBoundaries(unittest.TestCase):
+    def test_selected_transition_uses_manifest_duration_but_baseline_is_unchanged(self):
+        guide = {"help": {"effect": {"parameters": {"properties": {"duration": {"default": 0.25}}}}}}
+        self.assertEqual(demo.transition_duration(guide, use_authored_default=False, override=None), 0.6)
+        self.assertEqual(demo.transition_duration(guide, use_authored_default=True, override=None), 0.25)
+        self.assertEqual(demo.transition_duration(guide, use_authored_default=True, override=0.12), 0.12)
+        self.assertEqual(demo.transition_preview_times(0.6), [1, 3.8, 4.2, 7.8, 8.2, 11])
+        self.assertEqual(demo.transition_preview_times(0.25), [1, 3.8, 4.125, 7.8, 8.125, 11])
+
+    def test_missing_or_nonfinite_duration_is_not_sent_to_engine(self):
+        guide = {"help": {"effect": {"parameters": {"properties": {"duration": {}}}}}}
+        for override in (None, float("nan"), float("inf"), 0, -0.1):
+            with self.subTest(override=override):
+                with self.assertRaisesRegex(ValueError, "positive, finite duration"):
+                    demo.transition_duration(guide, use_authored_default=True, override=override)
+
     def test_imports_belong_to_created_project_in_both_modes(self):
         class StopBeforeEdit(RuntimeError):
             pass
