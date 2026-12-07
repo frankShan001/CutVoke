@@ -2,7 +2,7 @@ name: Verified release
 
 on:
   push:
-    tags: ['v*']
+    tags: ['v0.3.4', 'v0.3.5', 'v0.3.6']
   workflow_dispatch:
 
 permissions:
