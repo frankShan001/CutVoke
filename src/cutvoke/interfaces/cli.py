@@ -106,6 +106,10 @@ def cmd_serve(args) -> int:
             loaded += 1
         except Exception:
             pass
+    # Reconcile the previous engine's queued work before the editor can
+    # read the ledger. Polling must not start a renderer or mutate jobs.
+    from cutvoke.storage.export_queue import recover_interrupted_exports
+    recover_interrupted_exports(store)
     # 会话令牌：显式 --token 或本机已存在令牌文件时启用（安全默认）
     session = None
     if getattr(args, "token", False) or SessionToken.is_enabled():
