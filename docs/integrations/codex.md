@@ -46,7 +46,7 @@ Keep the CutVoke editor open on the same project to watch the timeline change. E
 
 - *"Use $cutvoke-editor to make a 30-second 16:9 montage from ~/Videos/trip, with readable captions and restrained transitions."*
 - *"Cut the silences in this interview, then show me frames at the three biggest cuts."*
-- *"Make a 9:16 version for Reels and export it to the project folder."*
+- *"Keep the original sequence and make a separate 9:16 version for Reels. Show me frames from the beginning, middle, and end. After I approve, export a new MP4 to the project's `exports/` folder without overwriting any file, and tell me the exact output path."*
 
 Automatic captions use an optional local speech model that downloads on first use ([Local ASR](../user/LOCAL_ASR.md)).
 
