@@ -315,18 +315,47 @@ test(checkpointAfterClose ? 'word audition checkpoint survives browser page clos
 
 }
 
-test('one late native resume restarts a word audition before any audible playback', async ({ page, request }) => {
+test('one late native resume restarts a word audition before any audible playback', async ({ page, request }, testInfo) => {
   await page.addInitScript(() => {
     const qa = window as any;
     qa.__cutvokeNativeStartupDiagnostics = true;
     const voices: HTMLAudioElement[] = [];
-    const samples: Array<{time: number; cursor: number[]; rms: number}> = [];
+    const samples: Array<{time: number; observedAtMs: number; cursor: number[]; rms: number}> = [];
+    const nativeEvents: Array<{kind: 'playing' | 'mute' | 'unmute'; voice: number; observedAtMs: number;
+      cursor: number; paused: boolean; muted: boolean}> = [];
+    const muteDescriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'muted');
+    let observedMuteWrites = 0;
+    const observe = (kind: 'playing' | 'mute' | 'unmute', voice: number, audio: HTMLAudioElement) => {
+      if (nativeEvents.length < 32) nativeEvents.push({ kind, voice, observedAtMs: performance.now(),
+        cursor: audio.currentTime, paused: audio.paused, muted: audio.muted });
+    };
     const initialMuted: boolean[] = [];
     const native = window.Audio;
-    qa.__warmResumeObservation = { voices, samples, initialMuted, injected: 0 };
+    qa.__warmResumeObservation = { voices, samples, initialMuted, nativeEvents,
+      observedMuteWrites: () => observedMuteWrites, injected: 0 };
     window.Audio = new Proxy(native, { construct(target, args) {
       const audio = Reflect.construct(target, args) as HTMLAudioElement;
       const order = voices.push(audio) - 1;
+      audio.addEventListener('playing', () => observe('playing', order, audio));
+      // Read the cursor at the native setter, not at a later volumechange or
+      // transport event. Keep the actual browser getter/setter in charge.
+      const getMuted = muteDescriptor?.get, setMuted = muteDescriptor?.set;
+      if (getMuted && setMuted) {
+        try {
+          Object.defineProperty(audio, 'muted', {
+            configurable: true,
+            enumerable: muteDescriptor?.enumerable ?? true,
+            get() { return getMuted.call(this); },
+            set(value: boolean) {
+              const before = getMuted.call(this);
+              setMuted.call(this, value);
+              const after = getMuted.call(this);
+              if (before !== after) observe(after ? 'mute' : 'unmute', order, this);
+            },
+          });
+          observedMuteWrites++;
+        } catch { /* Leave native playback alone if the observation cannot be installed. */ }
+      }
       const play = audio.play.bind(audio);
       let calls = 0;
       audio.play = async () => {
@@ -344,7 +373,7 @@ test('one late native resume restarts a word audition before any audible playbac
       const { time, playing } = (event as CustomEvent).detail;
       if (playing && voices.length === 2 && voices.every(audio => !audio.muted && !audio.paused)) {
         const rms = Number((document.querySelector('[data-testid="live-audio-meter"]') as HTMLElement | null)?.dataset.rms ?? 0);
-        if (samples.length < 120) samples.push({time, cursor: voices.map(audio => audio.currentTime), rms});
+        if (samples.length < 120) samples.push({time, observedAtMs: performance.now(), cursor: voices.map(audio => audio.currentTime), rms});
       }
     });
   });
@@ -359,9 +388,13 @@ test('one late native resume restarts a word audition before any audible playbac
   const outcome = await page.evaluate(() => {
     const qa = window as any, source = qa.__warmResumeObservation;
     return { injected: source.injected, events: qa.__cutvokeNativeStartupEvidence().events,
-      muted: source.initialMuted, samples: source.samples, paused: source.voices.every((v: HTMLAudioElement) => v.paused),
+      muted: source.initialMuted, samples: source.samples, nativeEvents: source.nativeEvents,
+      observedMuteWrites: source.observedMuteWrites(), paused: source.voices.every((v: HTMLAudioElement) => v.paused),
       cursors: source.voices.map((v: HTMLAudioElement) => v.currentTime) };
   });
+  try {
+    await testInfo.attach('warm-audition-observation', { body: JSON.stringify(outcome), contentType: 'application/json' });
+  } catch { /* A diagnostic attachment must not change the test result. */ }
   expect(outcome.injected).toBe(1);
   expect(outcome.muted).toEqual([true, true, true, true, true, true]);
   expect(outcome.events.filter((e: any) => e.reason === 'resume-drift-retry')).toHaveLength(1);
