@@ -451,7 +451,7 @@ __FOLDERS__
 <ul>
 <li>"Use $cutvoke-editor to make a 30-second 16:9 montage from ~/Videos/trip, with readable captions and restrained transitions."</li>
 <li>"Cut the silences in this interview, then show me frames at the three biggest cuts."</li>
-<li>"Make a 9:16 version for Reels and export it to the project folder."</li>
+<li>"Keep the original sequence and make a separate 9:16 version for Reels. Show me frames from the beginning, middle, and end. After I approve, export a new MP4 to the project's <code>exports/</code> folder without overwriting any file, and tell me the exact output path."</li>
 </ul>
 <h3>Codex troubleshooting</h3>
 <ul>
@@ -474,7 +474,7 @@ __FOLDERS__
 <h3>Cursor prompts</h3>
 <ul>
 <li>"Create a CutVoke project from ./footage, cut the silences, add captions, and show me frames before exporting."</li>
-<li>"Make a 9:16 version of the current project and export it into this repo's <code>out/</code> folder."</li>
+<li>"Keep the original sequence and make a separate 9:16 version for Reels. Show me frames from the beginning, middle, and end. After I approve, export a new MP4 to the project's <code>exports/</code> folder without overwriting any file, and tell me the exact output path."</li>
 <li>"Tighten the intro to under 5 seconds and keep the rest of the timeline unchanged."</li>
 </ul>
 <h3>Cursor troubleshooting</h3>

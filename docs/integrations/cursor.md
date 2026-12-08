@@ -43,7 +43,7 @@ Point the agent at [`skills/cutvoke-editor/SKILL.md`](../../skills/cutvoke-edito
 Keep the CutVoke editor open on the same project to watch the timeline change. Example prompts:
 
 - *"Create a CutVoke project from ./footage, cut the silences, add captions, and show me frames before exporting."*
-- *"Make a 9:16 version of the current project and export it into this repo's `out/` folder."*
+- *"Keep the original sequence and make a separate 9:16 version for Reels. Show me frames from the beginning, middle, and end. After I approve, export a new MP4 to the project's `exports/` folder without overwriting any file, and tell me the exact output path."*
 - *"Tighten the intro to under 5 seconds and keep the rest of the timeline unchanged."*
 
 Automatic captions use an optional local speech model that downloads on first use ([Local ASR](../user/LOCAL_ASR.md)).
