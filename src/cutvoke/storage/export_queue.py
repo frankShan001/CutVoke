@@ -82,6 +82,43 @@ def _process_stamp(pid: int) -> str:
         return "unknown"
 
 
+def recover_interrupted_exports(store) -> None:
+    """Reconcile dead asynchronous owners without starting a rendering worker."""
+    if store is None:
+        return
+    try:
+        rows = store.list_export_jobs(None, limit=1000)
+    except Exception:
+        return
+    stamps: dict[int, str] = {}
+    for row in rows:
+        status = row.get("status")
+        if status not in (STATUS_QUEUED, STATUS_RUNNING):
+            continue
+        request_hash = str(row.get("requestHash") or "")
+        if not request_hash.startswith(_QUEUE_HASH_PREFIX):
+            continue
+        # A synchronous renderer or a row without a verifiable owner may
+        # still belong to a live process. Do not infer liveness from age.
+        owner = request_hash.split(":")
+        if (len(owner) != 4 or not owner[1].isascii() or not owner[1].isdecimal()
+                or not owner[2].isascii() or not owner[2].isdecimal() or len(owner[1]) > 10):
+            continue
+        pid = int(owner[1])
+        if not 0 < pid <= 0xFFFFFFFF:
+            continue
+        if pid not in stamps:
+            stamps[pid] = _process_stamp(pid)
+        if stamps[pid] in ("unknown", owner[2]):
+            continue
+        try:
+            store.finish_export_job(row["jobId"], status=STATUS_INTERRUPTED,
+                error={"code": "INTERRUPTED", "message": "server restarted before this job finished"},
+                expected_status=status)
+        except Exception:
+            pass
+
+
 class _LedgerCancelEvent(threading.Event):
     """Renderer watchdog observes cancellation from any connected interface."""
     def __init__(self, store, job_id):
@@ -145,7 +182,7 @@ class ExportQueue:
         if autostart:
             self.start()
         # 启动时把上一次进程遗留的 queued/running 标成 interrupted（不假装还在跑）
-        self._mark_interrupted_from_last_run()
+        recover_interrupted_exports(self._store)
 
     # ------------------------------------------------------------------
     # 生命周期
@@ -166,38 +203,6 @@ class ExportQueue:
         w = self._worker
         if w is not None:
             w.join(timeout=timeout)
-
-    def _mark_interrupted_from_last_run(self) -> None:
-        if self._store is None:
-            return
-        try:
-            rows = self._store.list_export_jobs(None, limit=1000)
-        except Exception:
-            return
-        for row in rows:
-            if row.get("status") not in (STATUS_QUEUED, STATUS_RUNNING):
-                continue
-            # 只处理**本队列**产生的任务：同步导出路径（POST .../export）也会把
-            # 账本写成 running，若不加区分，队列一启动就会把此刻正在同步渲染的
-            # 任务误标成 interrupted。队列任务的 request_hash 固定为 "queue:<id>"。
-            if not str(row.get("requestHash") or "").startswith(_QUEUE_HASH_PREFIX):
-                continue
-            owner = str(row["requestHash"]).split(":")
-            # Old task rows did not identify their owner. Keep them observable;
-            # lack of ownership evidence must not cancel another live renderer.
-            if len(owner) != 4 or not owner[1].isdigit():
-                continue
-            stamp = _process_stamp(int(owner[1]))
-            if stamp in ("unknown", owner[2]):
-                continue
-            try:
-                self._store.finish_export_job(
-                    row["jobId"], status=STATUS_INTERRUPTED,
-                    error={"code": "INTERRUPTED",
-                           "message": "server restarted before this job "
-                                      "finished"})
-            except Exception:
-                pass
 
     # ------------------------------------------------------------------
     # 提交 / 取消 / 查询
