@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 from cutvoke.domain.protocol import Actor, Command
 from cutvoke.editing.service import EditError, EditService
+from cutvoke.storage.project_directory import ProjectLibraryStore
 from cutvoke.storage.store import ProjectStore
 
 
@@ -14,10 +15,11 @@ def write(service, token='', cid='change'):
         edit_lease_id=token, actor=Actor('agent' if token else 'human', 'test')))
 
 
-@pytest.fixture(params=[False, True])
+@pytest.fixture(params=["memory", "sqlite", "directory"])
 def pair(request, tmp_path):
-    if request.param:
-        stores = [ProjectStore(str(tmp_path / 'p.db')) for _ in range(2)]
+    if request.param != 'memory':
+        store_type = ProjectLibraryStore if request.param == 'directory' else ProjectStore
+        stores = [store_type(str(tmp_path / 'p.db')) for _ in range(2)]
         a, b = [EditService(store=s) for s in stores]
     else:
         stores = []

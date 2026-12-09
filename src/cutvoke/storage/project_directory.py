@@ -567,7 +567,7 @@ def _project_method(name, *, keyword=False):
 
 
 for _name in ("db_revision", "get_idempotent", "history_depth", "redo_depth", "get_edit_lease",
-              "peek_history", "pop_history", "load", "exists", "load_for_sync", "rename_project",
+              "review_edit_lease", "peek_history", "pop_history", "load", "exists", "load_for_sync", "rename_project",
               "append_event", "events_since", "production_snapshot"):
     setattr(ProjectLibraryStore, _name, _project_method(_name))
 for _name in ("takeover_edit_lease", "acquire_edit_lease", "renew_edit_lease", "release_edit_lease", "release_edit_lease_status", "create_export_job", "claim_export_job"):
