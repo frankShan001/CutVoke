@@ -532,6 +532,20 @@ class ProjectLibraryStore(ProjectStore):
                 items.extend(child.list_export_jobs(limit=limit))
         return sorted(items, key=lambda j: j.get("createdAt", 0), reverse=True)[:limit]
 
+    def list_export_recovery_candidates(self, limit: int = 1000) -> list[dict]:
+        items = [j for j in super().list_export_recovery_candidates(limit)
+                 if self.directory(j["projectId"]) is None]
+        # Bound each ledger independently so busy projects cannot hide another
+        # project's pending owners. This is not a paginated history view.
+        for pid in self.list_all():
+            try:
+                child = self._target(pid)
+            except (OSError, ValueError):
+                continue
+            if child:
+                items.extend(child.list_export_recovery_candidates(limit))
+        return items
+
     def close(self):
         for child in self._directories.values():
             child.close()

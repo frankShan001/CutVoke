@@ -70,3 +70,47 @@ def test_recovery_does_not_overwrite_a_concurrent_terminal_result(tmp_path, monk
     finally:
         service.close()
         store.close()
+
+
+def test_serve_ignores_unrelated_terminal_history_when_recovering(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    db = tmp_path / "projects.sqlite"
+    store = open_project_store(db)
+    service = EditService(store=store)
+
+    def seed(project, job, identity, status):
+        store.create_export_job(job_id=job, project_id=project.project_id,
+            revision=project.revision, request_hash=identity,
+            out_path=str(tmp_path / f"{job}.mp4"), quality="high", status=status)
+
+    try:
+        target = service.create_project("fixture")
+        seed(target, "dead-running", "queue:31:101:dead-running", "running")
+        seed(target, "dead-queued", "queue:31:101:dead-queued", "queued")
+        seed(target, "live", "queue:33:301:live", "running")
+        seed(target, "sync", "synchronous-hash", "running")
+        for project_id in ("history-one", "history-two"):
+            other = service.create_project(project_id)
+            for i in range(500):
+                job = f"{project_id}-{i}"
+                seed(other, job, f"queue:31:101:{job}", "succeeded")
+    finally:
+        service.close()
+        store.close()
+
+    monkeypatch.setattr(export_queue, "_process_stamp", {31: "dead", 33: "301"}.__getitem__)
+
+    def first_reads(api, **_options):
+        assert api.service._export_queue is None
+        expected = {"dead-running": "interrupted", "dead-queued": "interrupted",
+                    "live": "running", "sync": "running"}
+        listed = api.handle("GET", "/api/v1/projects/fixture/exports", {})[1]["jobs"]
+        assert {row["jobId"]: row["status"] for row in listed} == expected
+        assert {job: api.handle("GET", f"/api/v1/jobs/{job}", {})[1]["status"]
+                for job in expected} == expected
+        assert api.handle("GET", "/api/v1/jobs/history-two-499", {})[1]["status"] == "succeeded"
+        assert api.service._export_queue is None
+
+    monkeypatch.setattr(httpapi, "serve", first_reads)
+    args = cli.build_parser().parse_args(["serve", "--data", str(db)])
+    assert cli.cmd_serve(args) == 0

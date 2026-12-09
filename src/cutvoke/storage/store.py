@@ -878,6 +878,16 @@ class ProjectStore:
         return [self._export_row_to_dict(r) for r in cur]
 
     @_synchronized
+    def list_export_recovery_candidates(self, limit: int = 1000) -> list[dict]:
+        """Select active queue owners before limiting; omit unrelated payloads."""
+        rows = self._conn.execute(
+            "SELECT job_id, project_id, status, request_hash FROM export_jobs "
+            "WHERE status IN ('queued', 'running') AND substr(request_hash, 1, 6) = 'queue:' "
+            "ORDER BY updated_at DESC LIMIT ?", (limit,))
+        return [{"jobId": r[0], "projectId": r[1], "status": r[2],
+                 "requestHash": r[3]} for r in rows]
+
+    @_synchronized
     def create_export_job(self, *, job_id: str, project_id: str, revision: str,
                           request_hash: str, out_path: str, quality: str,
                           status: str = "queued",

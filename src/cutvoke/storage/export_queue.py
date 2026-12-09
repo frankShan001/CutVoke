@@ -87,7 +87,7 @@ def recover_interrupted_exports(store) -> None:
     if store is None:
         return
     try:
-        rows = store.list_export_jobs(None, limit=1000)
+        rows = store.list_export_recovery_candidates()
     except Exception:
         return
     stamps: dict[int, str] = {}
