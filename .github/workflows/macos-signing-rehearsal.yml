@@ -1,0 +1,51 @@
+name: macOS signing rehearsal
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/macos-signing-rehearsal.yml
+      - tools/build/macos_signing_rehearsal/**
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  rehearse:
+    name: Inside-out ad hoc rehearsal (${{ matrix.target }})
+    if: github.repository == 'frankShan001/CutVoke' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'build/macos-signing-rehearsal'
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: macos-arm64, runner: macos-15 }
+          - { target: macos-x64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    env:
+      CHECKED_INPUT_RUN: '46611494271'
+      CHECKED_INPUT_COMMIT: 'd8a35a360f174d4179d2b3ffbd36074ff64d654a'
+      CHECKED_INPUT_VERSION: '0.3.5'
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact main package and prepare in isolation (no signing secrets)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          source_data="$RUNNER_TEMP/source"
+          mkdir -m 700 "$source_data"
+          base="/repos/$GITHUB_REPOSITORY/actions"
+          gh api "$base/runs/$CHECKED_INPUT_RUN" > "$source_data/run.json"
+          gh api "$base/runs/$CHECKED_INPUT_RUN/artifacts?per_page=100" > "$source_data/artifacts.json"
+          args=("$source_data/run.json" "$source_data/artifacts.json" "$CHECKED_INPUT_RUN" "$CHECKED_INPUT_COMMIT" "$TARGET" "$CHECKED_INPUT_VERSION")
+          tool="tools/build/macos_signing_rehearsal/prepare_macos_signing.py"
+          id="$(python3 "$tool" "${args[@]}")"
+          gh api "$base/artifacts/$id/zip" > "$source_data/input.zip"
+          python3 "$tool" "${args[@]}" --wrapper "$source_data/input.zip" --out "$RUNNER_TEMP/sign-stage" --extract
+      - name: Rehearse signing order and strict verification; ad hoc only
+        run: python3 tools/build/macos_signing_rehearsal/rehearsal.py "$RUNNER_TEMP/sign-stage"
