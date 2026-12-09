@@ -246,7 +246,7 @@ class RealRecovery(unittest.TestCase):
     def test_snapshot_edit_invalidates_then_warm_matches_independent_cold(self):
         """Legacy full-snapshot fallback still invalidates all windows after an edit."""
         with tempfile.TemporaryDirectory() as tmp, patch('os.cpu_count', return_value=1), \
-                patch('cutvoke.rendering.window_cache.compiled_tool_identity', return_value=None):
+                patch('cutvoke.rendering.compiled_window_identity.admit_window', return_value=None):
             root = Path(tmp)
             project = self.project(root)
             changed = copy.deepcopy(project)
@@ -300,6 +300,43 @@ class RealRecovery(unittest.TestCase):
                         self.assertEqual(decode(baseline), reference)
             self.assertFalse(list(root.glob('cutvoke-export-windows-*')))
             self.assertFalse(list(cold_dir.glob('cutvoke-export-windows-*')))
+
+    def test_snapshot_cache_rejects_same_version_tool_replacement(self):
+        # Exercise the full-snapshot key without requiring an executable
+        # fixture or relying on platform-specific shell behavior.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            paths = {command: root / command for command in ('ffmpeg', 'ffprobe')}
+            for tool in paths.values():
+                tool.write_bytes(b'old-binary')
+            previous = root / 'previous-window'
+            previous.write_bytes(b'old-window')
+            with patch('cutvoke.rendering.window_cache.shutil.which',
+                       side_effect=lambda command: str(paths[command])), \
+                    patch('cutvoke.rendering.window_cache.subprocess.run') as version:
+                version.return_value.stdout = b'same version'
+                def session():
+                    return recovery_session(root / 'cache', ({}, []), 'ffmpeg',
+                                            [], ffprobe='ffprobe')
+
+                old = session()
+                old_key = old.key(0, 8)
+                self.assertTrue(old.cache.publish(old_key, previous))
+                warm = session()
+                self.assertTrue(warm.cache.restore(warm.key(0, 8), root / 'warm'))
+
+                for tool in paths.values():
+                    with self.subTest(tool=tool.name):
+                        before = session()
+                        before_key = before.key(0, 8)
+                        self.assertTrue(before.cache.publish(before_key, previous))
+                        replacement = root / 'replacement'
+                        replacement.write_bytes(b'new-binary')
+                        replacement.replace(tool)
+                        after = session()
+                        self.assertFalse(before.unchanged())
+                        self.assertNotEqual(before_key, after.key(0, 8))
+                        self.assertFalse(after.cache.restore(after.key(0, 8), root / 'stale'))
 
     def test_identity_fallback_cancellation_and_changes(self):
         with tempfile.TemporaryDirectory() as tmp:

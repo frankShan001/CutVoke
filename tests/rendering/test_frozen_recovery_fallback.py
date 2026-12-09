@@ -20,20 +20,24 @@ class FrozenRecoveryEligibility(unittest.TestCase):
         self.assertTrue(renderer_source.is_file())
         snapshot = ({'projectId': 'frozen-source-looking'}, [str(renderer_source)])
         version = subprocess.CompletedProcess(['ffmpeg', '-version'], 0, stdout=b'ffmpeg fixture\n')
+        tool_stamp = window_cache.stamp(renderer_source.stat())
 
         for frozen in (True, False):
             with self.subTest(frozen=frozen), patch.object(sys, 'frozen', frozen, create=True), \
-                    patch.object(window_cache, 'digest_file', return_value=('digest', (1,))) as digest, \
+                    patch.object(window_cache.shutil, 'which', return_value=str(renderer_source)) as which, \
+                    patch.object(window_cache, 'digest_file', return_value=('digest', tool_stamp)) as digest, \
                     patch.object(window_cache.subprocess, 'run', return_value=version) as run, \
                     patch.object(window_cache, 'WindowCache') as cache:
                 result = window_cache.recovery_session('unused-cache', snapshot, 'ffmpeg', {})
                 if frozen:
                     self.assertIsNone(result)
+                    which.assert_not_called()
                     digest.assert_not_called()
                     run.assert_not_called()
                     cache.assert_not_called()
                 else:
                     self.assertIsInstance(result, window_cache.RecoverySession)
+                    which.assert_called_once_with('ffmpeg')
                     digest.assert_any_call(renderer_source, None)
                     run.assert_called_once()
                     cache.assert_called_once_with('unused-cache')

@@ -121,28 +121,26 @@ class AdmissionTests(unittest.TestCase):
             with patch.object(renderer,'_video_input_arguments',side_effect=RenderCancelled('cancel')):
                 with self.assertRaises(RenderCancelled):admit(('/source.mkv',))
 
-    def test_tool_failure_preserves_original_snapshot_and_symlink_fence(self):
+    def test_requested_tool_failure_disables_recovery_and_symlink_fence(self):
         import os
         import tempfile
         from pathlib import Path
         from types import SimpleNamespace
         from unittest.mock import patch
-        from cutvoke.rendering.window_cache import compiled_tool_identity, recovery_session
+        from cutvoke.rendering.window_cache import render_tool_identity, recovery_session
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp)
-            with patch('cutvoke.rendering.window_cache.compiled_tool_identity',return_value=None):
-                fallback=recovery_session(root,({},[]),'ffmpeg',[],ffprobe='missing')
-            self.assertIsNotNone(fallback)
-            self.assertFalse(fallback.compiled_enabled)
+            self.assertIsNone(recovery_session(root,({},[]),'ffmpeg',[],ffprobe='missing'))
             legacy=recovery_session(root,({},[]),'ffmpeg',[])
-            self.assertEqual(fallback.key(0,2),legacy.key(0,2))
+            self.assertIsNotNone(legacy)
+            self.assertFalse(legacy.compiled_enabled)
             a,b,link=root/'a',root/'b',root/'tool'
             a.write_bytes(b'first');b.write_bytes(b'second')
             try:link.symlink_to(a)
             except OSError:self.skipTest('symlinks unavailable')
             with patch('cutvoke.rendering.window_cache.shutil.which',return_value=str(link)), \
                     patch('cutvoke.rendering.window_cache.subprocess.run',return_value=SimpleNamespace(stdout=b'version')):
-                tools,sources=compiled_tool_identity('ffmpeg','ffprobe')
+                tools,sources=render_tool_identity(('ffmpeg','ffprobe'))
             self.assertEqual(sources[0][0],str(link))
             session=RecoverySession(None,[],[],compiled_namespace='tools',tool_sources=sources)
             self.assertTrue(session.unchanged())
@@ -152,7 +150,7 @@ class AdmissionTests(unittest.TestCase):
             with patch('cutvoke.rendering.window_cache.shutil.which',return_value=str(b)):
                 self.assertFalse(command_session.unchanged())
             with patch('cutvoke.rendering.window_cache.shutil.which',return_value=None):
-                self.assertIsNone(compiled_tool_identity('missing','missing'))
+                self.assertIsNone(render_tool_identity(('missing','missing')))
 
     def test_tool_capture_errors_and_mid_capture_changes_disable_compiled_identity(self):
         import subprocess
@@ -160,7 +158,7 @@ class AdmissionTests(unittest.TestCase):
         from pathlib import Path
         from types import SimpleNamespace
         from unittest.mock import patch
-        from cutvoke.rendering.window_cache import compiled_tool_identity
+        from cutvoke.rendering.window_cache import render_tool_identity
         with tempfile.TemporaryDirectory() as temp:
             tool=Path(temp)/'fake-tool';tool.write_bytes(b'original')
             with patch('cutvoke.rendering.window_cache.shutil.which',return_value=str(tool)):
@@ -168,11 +166,11 @@ class AdmissionTests(unittest.TestCase):
                               subprocess.CalledProcessError(1,'tool')):
                     with self.subTest(error=type(error).__name__), \
                          patch('cutvoke.rendering.window_cache.subprocess.run',side_effect=error):
-                        self.assertIsNone(compiled_tool_identity('ffmpeg','ffprobe'))
+                        self.assertIsNone(render_tool_identity(('ffmpeg','ffprobe')))
                 def mutate(*args,**kwargs):
                     tool.write_bytes(b'different bytes after hashing')
                     return SimpleNamespace(stdout=b'version')
                 with patch('cutvoke.rendering.window_cache.subprocess.run',side_effect=mutate):
-                    self.assertIsNone(compiled_tool_identity('ffmpeg','ffprobe'))
+                    self.assertIsNone(render_tool_identity(('ffmpeg','ffprobe')))
 
 if __name__ == '__main__': unittest.main()
