@@ -184,13 +184,11 @@ class RecoverySession:
                                         sort_keys=True).encode()).hexdigest()
 
 
-def compiled_tool_identity(ffmpeg, ffprobe, cancel=None):
-    """Optional stronger identity; unavailable tools disable only selective reuse."""
-    if not ffprobe:
-        return None
+def render_tool_identity(commands, cancel=None):
+    """Capture the resolved tools for both full-snapshot and selective reuse."""
     try:
         identities, sources = [], []
-        for command in (ffmpeg, ffprobe):
+        for command in commands:
             resolved = shutil.which(command)
             if not resolved:
                 return None
@@ -225,8 +223,12 @@ def recovery_session(directory, snapshot, ffmpeg, options, cancel=None, *, ffpro
             digest, identity = result
             hashes.append((path, digest))
             sources.append((path, identity))
-        version = subprocess.run([ffmpeg, '-version'], capture_output=True, check=True,
-                                 timeout=10).stdout.decode('utf-8', errors='replace')
+        commands = (ffmpeg,) if ffprobe is None else (ffmpeg, ffprobe)
+        captured = render_tool_identity(commands, cancel)
+        if captured is None:
+            return None
+        tools, tool_sources = captured
+        tool_commands = tuple(zip(commands, (item[0] for item in tools)))
         # Include domain timing/keyframes and every preprocessing dependency,
         # not just the renderer entry point. Missing sources fail closed.
         package = Path(__file__).resolve().parents[1]
@@ -241,12 +243,9 @@ def recovery_session(directory, snapshot, ffmpeg, options, cancel=None, *, ffpro
             implementation.append((path.relative_to(package).as_posix(), result[0]))
         if files != sorted(package.rglob('*.py')):
             return None
-        identity = [ABI, implementation, document, hashes, version, options]
-        compiled_namespace, tool_sources, tool_commands = None, (), ()
-        tool_identity = compiled_tool_identity(ffmpeg, ffprobe, cancel)
-        if tool_identity is not None:
-            tools, tool_sources = tool_identity
-            tool_commands = tuple(zip((ffmpeg, ffprobe), (item[0] for item in tools)))
+        identity = ['snapshot-tools-v2', ABI, implementation, document, hashes, tools, options]
+        compiled_namespace = None
+        if ffprobe is not None:
             compiled_namespace = hashlib.sha256(json.dumps(
                 ['compiled-window-tools-v1', ABI, implementation, tools, options], sort_keys=True).encode()).hexdigest()
         return RecoverySession(WindowCache(directory), identity, sources,
