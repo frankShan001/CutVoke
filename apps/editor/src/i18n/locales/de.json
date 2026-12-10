@@ -1,4 +1,7 @@
 {
+  "导出已中断": "Export unterbrochen",
+  "重试导出（不覆盖）": "Export ohne Überschreiben erneut versuchen",
+  "请先检查目标路径。若已存在文件，重试会选择新文件名。": "Prüfe zuerst den Zielpfad. Falls dort bereits eine Datei liegt, wird beim nächsten Versuch ein neuer Dateiname verwendet.",
   " MB · SHA-256 已登记": " MB · SHA-256 registriert",
   " {0}": " {0}",
   " · MagicTouch 点提示跟踪": " • MagicTouch-Punktverfolgung",

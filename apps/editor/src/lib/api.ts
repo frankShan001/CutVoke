@@ -315,6 +315,7 @@ export async function previewCommand(projectId: string, type: string, payload: R
 
 export interface ExportOptions {
   sequenceId?: string;
+  versioned?: boolean;
   videoBitrateKbps?: number;
   audioBitrateKbps?: number;
   transparent?: boolean;

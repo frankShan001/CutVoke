@@ -440,17 +440,18 @@ export async function doExport(
     // A range copied from a clip must be queued against the exact reviewed
     // revision. The command uses the same queue and rejects revision conflicts.
     let jobId: string;
+    const overwrite = options.versioned !== true;
     if (selectedRangeGuard) {
       if (!selectedRangeGuard.isCurrent()) return { ok: false };
       const result = await sendCommand(state.currentId, "export.enqueue",
-        { outPath, quality, overwrite: true, ...options, ...(range ? { range } : {}) },
+        { outPath, quality, overwrite, ...options, ...(range ? { range } : {}) },
         selectedRangeGuard.revision, newCommandId());
       const receipt = (result.changedEntities as Array<{ type: string; jobId?: string }>)
         .find(entity => entity.type === "export_enqueued");
       if (!receipt?.jobId) throw new ApiFailure({ status: 502, code: "INVALID_RESPONSE", message: tr(" 导出失败").trim() });
       jobId = receipt.jobId;
     } else {
-      jobId = (await apiEnqueueExport(state.currentId, outPath, quality, range, true, options)).jobId;
+      jobId = (await apiEnqueueExport(state.currentId, outPath, quality, range, overwrite, options)).jobId;
     }
     dispatch({ type: "STATUS_SET", severity: "ok", text: msg("导出任务已加入队列，正在等待成片…") });
     return { ok: true, inFlight: true, jobId };

@@ -35,6 +35,7 @@ async function harness(draft = null, deferJobs = false, selectedRange = null, { 
   const text = s => s;
   const node = tag => props => React.createElement(tag, props);
   const queued = [];
+  const exportOptions = [];
   const dependencies = {
     react: React, 'react/jsx-runtime': jsx,
     '../i18n': { useLocale() {}, tr: text, msg: text },
@@ -46,7 +47,13 @@ async function harness(draft = null, deferJobs = false, selectedRange = null, { 
       ApiFailure: class extends Error { constructor({message, code}) { super(message); this.code = code; } },
       listExportJobs: id => id === 'p' ? jobs : otherJobs,
       preflightProject: async () => ({ readyToRender: true, warnings: [], errors: [] }),
-      sendCommand: async (id, type) => { queued.push([id, type]); return { changedEntities: [{ type: 'export_enqueued', jobId: 'fixture' }] }; },
+      enqueueExportProject: async (_id, _path, _quality, _range, _overwrite, options) => {
+        exportOptions.push({ ...options, overwrite: _overwrite }); return { jobId: 'fixture' };
+      },
+      sendCommand: async (id, type, options) => {
+        queued.push([id, type]); exportOptions.push(options);
+        return { changedEntities: [{ type: 'export_enqueued', jobId: 'fixture' }] };
+      },
       newCommandId: () => 'fixture-command',
     },
     '../lib/assetStore': { useSessionAssets() {} }, '../lib/preflight': {},
@@ -90,7 +97,7 @@ async function harness(draft = null, deferJobs = false, selectedRange = null, { 
   const input = () => tree.root.findAllByType('input').find(n => n.props['aria-label'] === '输出文件路径');
   const find = label => tree.root.findAllByType('input').find(n => n.props['aria-label'] === label);
   const prefill = () => tree.root.findAllByType('button').find(n => n.props.children === '使用所选片段的时间范围');
-  const submit = () => tree.root.findAllByType('button').find(n => n.props['aria-label'] === '开始导出');
+  const submit = (label = '开始导出') => tree.root.findAllByType('button').find(n => n.props['aria-label'] === label);
   const button = label => tree.root.findAllByType('button').find(n => n.props.children === label);
   const revise = (next, id = state.currentId) => act(async () => {
     selectedRange = next;
@@ -98,7 +105,7 @@ async function harness(draft = null, deferJobs = false, selectedRange = null, { 
     tree.update(view());
   });
   const shareField = () => tree.root.findAllByType('textarea').find(n => n.props['aria-label'] === '复制分享文案');
-  return { input, find, prefill, submit, button, shareField, revise, queued, copied, memory, actionsSeen,
+  return { input, find, prefill, submit, button, shareField, revise, queued, exportOptions, copied, memory, actionsSeen,
     reopen: async () => {
       await act(async () => tree.unmount());
       await act(async () => { tree = create(view()); });
@@ -394,5 +401,24 @@ test('denied storage does not revive the dismissed share prompt after remount', 
     await h.reopen();
     assert.ok(done() > originalDone, 'the successful job was restored');
     assert.equal(Boolean(h.button('复制分享文案')), false, 'share prompt stays hidden after reopening');
+  } finally { await h.close(); }
+});
+
+for (const guarded of [false, true]) test(`interrupted export retries without overwriting (guarded=${guarded})`, async () => {
+  const range = guarded ? { projectId: 'p', revision: '7', clipId: 'a', start: .25, end: 2 } : null;
+  const h = await harness(null, true, range, { flush: async () => true });
+  try {
+    await h.restore(exportJob('interrupted'));
+    await h.resolve();
+    assert.equal(h.input().props.value, '/project/exports/history.mp4');
+    assert.equal(h.submit('开始导出'), undefined);
+    await act(async () => h.submit('复制输出路径').props.onClick());
+    assert.deepEqual(h.copied, ['/project/exports/history.mp4']);
+    if (guarded) await act(async () => h.prefill().props.onClick());
+    await act(async () => h.submit('重试导出（不覆盖）').props.onClick());
+    assert.equal(h.exportOptions.length, 1);
+    assert.equal(h.exportOptions[0].versioned, true);
+    assert.equal(h.queued.length, guarded ? 1 : 0);
+    assert.equal(h.exportOptions[0].overwrite, false);
   } finally { await h.close(); }
 });

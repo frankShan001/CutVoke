@@ -64,7 +64,7 @@ export function ExportVideoSection({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   const [shareHidden, setShareHidden] = useState(() => sharePromptDismissed());
   const [shareCopyFallback, setShareCopyFallback] = useState(false);
-  const [phase, setPhase] = useState<"idle" | "checking" | "blocked" | "running" | "done" | "error" | "cancelled">("idle");
+  const [phase, setPhase] = useState<"idle" | "checking" | "blocked" | "running" | "done" | "error" | "cancelled" | "interrupted">("idle");
   const [preflight, setPreflight] = useState<ProjectPreflightReport | null>(null);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [jobError, setJobError] = useState<ApiFailure | null>(null);
@@ -73,6 +73,9 @@ export function ExportVideoSection({ onClose }: { onClose: () => void }) {
   const [reconnecting, setReconnecting] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const startedRef = useRef(Date.now());
+  // Keep no-overwrite retries safe even if preflight or the replacement job fails.
+  const retryProject = useRef<string | null>(null);
+  const retryWithoutOverwrite = !!state.currentId && retryProject.current === state.currentId;
   // After an async save, read the last committed dialog scope, not the
   // render that started the export or the bridge's passive-effect snapshot.
   const committedState = useRef<typeof state | null>(null);
@@ -204,6 +207,7 @@ export function ExportVideoSection({ onClose }: { onClose: () => void }) {
       if (!job) { timer = setTimeout(poll, 1500); return; }
       setJob(job);
       if (job.status === "succeeded") {
+        if (retryProject.current === projectId) retryProject.current = null;
         setResult(job.result);
         setPhase("done");
         setBusy(false);
@@ -216,7 +220,15 @@ export function ExportVideoSection({ onClose }: { onClose: () => void }) {
         setJobError(null);
         return;
       }
-      if (["failed", "interrupted"].includes(job.status)) {
+      if (job.status === "interrupted") {
+        retryProject.current = projectId;
+        setResult(null);
+        setJobError(null);
+        setPhase("interrupted");
+        setBusy(false);
+        return;
+      }
+      if (job.status === "failed") {
         const err = new ApiFailure({
           status: 500,
           code: job.error?.code || "EXPORT_FAILED",
@@ -299,6 +311,7 @@ export function ExportVideoSection({ onClose }: { onClose: () => void }) {
       setPhase("running");
       const out = await doExport(dispatch, latest, outPath.trim(), quality, range, {
         transparent,
+        ...(retryWithoutOverwrite ? { versioned: true } : {}),
         ...(supportsSidecar && captionSidecar ? { captionSidecar: true } : {}),
         ...(!transparent && videoBitrate.trim() ? { videoBitrateKbps: Number(videoBitrate) } : {}),
         ...(!transparent && audioBitrate.trim() ? { audioBitrateKbps: Number(audioBitrate) } : {}),
@@ -493,9 +506,9 @@ export function ExportVideoSection({ onClose }: { onClose: () => void }) {
         <Button variant="secondary" onClick={onClose}>{phase === "running" ? tr("后台导出") : tr("取消")}</Button>
         {phase === "running" && jobId ? <Button variant="secondary" onClick={() => void handleCancel()} disabled={cancelling || reconnecting}>
           {cancelling ? tr("正在取消…") : tr("取消导出")}</Button> : null}
-        <Button variant="primary" onClick={handleExport} disabled={busy || restoring || staleRange} aria-label={tr("开始导出")}>
+        <Button variant="primary" onClick={handleExport} disabled={busy || restoring || staleRange} aria-label={retryWithoutOverwrite ? tr("重试导出（不覆盖）") : tr("开始导出")}>
           <Upload size={14} />
-          {phase === "checking" ? tr("检查素材中…") : busy ? tr("导出中…") : phase === "blocked" ? tr("重新检查并导出") : tr("开始导出")}
+          {phase === "checking" ? tr("检查素材中…") : busy ? tr("导出中…") : retryWithoutOverwrite ? tr("重试导出（不覆盖）") : phase === "blocked" ? tr("重新检查并导出") : tr("开始导出")}
         </Button>
       </div>
 
@@ -563,6 +576,22 @@ export function ExportVideoSection({ onClose }: { onClose: () => void }) {
       {reconnecting ? <p className="cv-hint" role="status">{tr("正在重新连接导出任务…")}</p> : null}
 
       {phase === "cancelled" ? <div className="export-dialog__result" role="status"><div className="export-dialog__result-head">{tr("导出已取消")}</div><p className="cv-hint">{tr("任务已停止，未发布成片。")}</p></div> : null}
+
+      {phase === "interrupted" && job ? (
+        <div className="export-dialog__result" role="status">
+          <div className="export-dialog__result-head">
+            <AlertTriangle size={14} />{tr("导出已中断")}
+          </div>
+          <p className="cv-hint">{tr("请先检查目标路径。若已存在文件，重试会选择新文件名。")}</p>
+          <div className="inspector__row">
+            <span className="inspector__key">{tr("输出文件路径")}</span>
+            <span className="inspector__val cv-mono">{job.outPath}</span>
+          </div>
+          <Button variant="secondary" size="sm" onClick={() => copyPath(job.outPath)} aria-label={tr("复制输出路径")}>
+            <Copy size={13} />{tr("复制输出路径")}
+          </Button>
+        </div>
+      ) : null}
 
       {phase === "error" && jobError ? (
         <div className="export-dialog__result export-dialog__result--error">
