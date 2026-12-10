@@ -171,7 +171,15 @@ export function ExportVideoSection({ onClose }: { onClose: () => void }) {
           }
           const created = Number(job.createdAt);
           startedRef.current = Number.isFinite(created) && created > 0 ? created * 1000 : Date.parse(String(job.createdAt)) || Date.now();
-          if (["queued", "running"].includes(job.status)) {
+          if (job.status === "interrupted") {
+            // Apply protection from this receipt before enabling submit. The
+            // subsequent history poll can be slow or temporarily unavailable.
+            retryProject.current = job.projectId || state.currentId;
+            setResult(null);
+            setJobError(null);
+            setPhase("interrupted");
+            setBusy(false);
+          } else if (["queued", "running"].includes(job.status)) {
             setSelectedRange(null);
             setBusy(true);
             setPhase("running");

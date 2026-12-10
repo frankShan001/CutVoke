@@ -21,10 +21,12 @@ function loadModule(relative, dependencies, globals = {}) {
   return exports;
 }
 
-async function harness(draft = null, deferJobs = false, selectedRange = null, { withDialog = false, flush, shareDismissed = null, denyShareStorage = false, denyClipboard = false } = {}) {
+async function harness(draft = null, deferJobs = false, selectedRange = null, { withDialog = false, flush, shareDismissed = null, denyShareStorage = false, denyClipboard = false, holdHistoryPoll = false } = {}) {
   let resolveJobs;
   const jobs = new Promise(resolve => { resolveJobs = resolve; });
   if (!deferJobs) resolveJobs([]);
+  let historyReads = 0, releaseHistoryPoll;
+  const heldHistoryPoll = new Promise(resolve => { releaseHistoryPoll = resolve; });
   let resolveOtherJobs;
   const otherJobs = new Promise(resolve => { resolveOtherJobs = resolve; });
   let resolveDirectory;
@@ -45,7 +47,11 @@ async function harness(draft = null, deferJobs = false, selectedRange = null, { 
     '../store/actions': { getLatestState: () => state },
     '../lib/api': {
       ApiFailure: class extends Error { constructor({message, code}) { super(message); this.code = code; } },
-      listExportJobs: id => id === 'p' ? jobs : otherJobs,
+      listExportJobs: id => {
+        if (id !== 'p') return otherJobs;
+        historyReads++;
+        return holdHistoryPoll && historyReads > 1 ? heldHistoryPoll : jobs;
+      },
       preflightProject: async () => ({ readyToRender: true, warnings: [], errors: [] }),
       enqueueExportProject: async (_id, _path, _quality, _range, _overwrite, options) => {
         exportOptions.push({ ...options, overwrite: _overwrite }); return { jobId: 'fixture' };
@@ -112,6 +118,8 @@ async function harness(draft = null, deferJobs = false, selectedRange = null, { 
     },
     restore: job => act(async () => resolveJobs([job])),
     restoreOther: job => act(async () => resolveOtherJobs([job])),
+    historyReads: () => historyReads,
+    releaseHistoryPoll: job => act(async () => releaseHistoryPoll([job])),
     focus: () => act(async () => input().props.onFocus?.()),
     change: value => act(async () => input().props.onChange({ target: { value } })),
     resolve: () => act(async () => resolveDirectory({ exportDirectory: '/project/exports' })),
@@ -421,4 +429,25 @@ for (const guarded of [false, true]) test(`interrupted export retries without ov
     assert.equal(h.queued.length, guarded ? 1 : 0);
     assert.equal(h.exportOptions[0].overwrite, false);
   } finally { await h.close(); }
+});
+
+test('first interrupted receipt protects the destination while the next history read is stalled', async () => {
+  const h = await harness(null, true, null, { flush: async () => true, holdHistoryPoll: true });
+  const interrupted = exportJob('interrupted');
+  try {
+    assert.equal(h.submit().props.disabled, true);
+    await h.restore(interrupted);
+    assert.equal(h.historyReads(), 2);
+    assert.equal(h.input().props.value, interrupted.outPath);
+    assert.notEqual(h.submit()?.props.disabled, false, 'ordinary overwrite is exposed before the second history response');
+    const retry = h.submit('重试导出（不覆盖）');
+    assert.equal(retry?.props.disabled, false);
+    await act(async () => retry.props.onClick());
+    assert.equal(h.exportOptions.length, 1);
+    assert.equal(h.exportOptions[0].versioned, true);
+    assert.equal(h.exportOptions[0].overwrite, false);
+  } finally {
+    await h.close();
+    await h.releaseHistoryPoll(interrupted);
+  }
 });
