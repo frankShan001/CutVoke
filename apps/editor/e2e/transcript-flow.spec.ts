@@ -315,8 +315,22 @@ test(checkpointAfterClose ? 'word audition checkpoint survives browser page clos
 
 }
 
-test('one late native resume restarts a word audition before any audible playback', async ({ page, request }, testInfo) => {
-  await page.addInitScript(() => {
+for (const checkpointAfterClose of [false, true]) {
+test(checkpointAfterClose ? 'warm audition checkpoint retains a missing sample before page closure'
+  : 'one late native resume restarts a word audition before any audible playback', async ({ page, request }, testInfo) => {
+  const checkpointPrefix = 'cutvoke-test-warm-audition-checkpoint-v1:';
+  let saved = false;
+  const retainCheckpoint = (message: { text(): string }) => {
+    const value = message.text();
+    if (saved || value.length > 16384 || !value.startsWith(checkpointPrefix)) return;
+    saved = true;
+    void testInfo.attach('warm-audition-checkpoint', {
+      body: value.slice(checkpointPrefix.length), contentType: 'application/json',
+    }).catch(() => { /* Keep the original browser failure. */ });
+  };
+  page.on('console', retainCheckpoint);
+  try {
+  await page.addInitScript(prefix => {
     const qa = window as any;
     qa.__cutvokeNativeStartupDiagnostics = true;
     const voices: HTMLAudioElement[] = [];
@@ -369,6 +383,23 @@ test('one late native resume restarts a word audition before any audible playbac
       };
       return audio;
     } });
+    let armed = false;
+    qa.__armWarmAuditionCheckpoint = () => {
+      if (armed) return;
+      armed = true;
+      window.setTimeout(() => {
+        try {
+          if (samples.length && voices.length === 2 && voices.every(voice => voice.paused)) return;
+          // Let the runner retain evidence even if a later poll or the page fails.
+          console.debug(prefix + JSON.stringify({
+            sampleCount: samples.length, observedMuteWrites, nativeEvents,
+            voices: voices.slice(0, 8).map(voice => ({
+              cursor: voice.currentTime, paused: voice.paused, muted: voice.muted,
+            })),
+          }));
+        } catch { /* The checkpoint must not affect playback or test assertions. */ }
+      }, 2000);
+    };
     window.addEventListener('cutvoke:transport-clock', (event: Event) => {
       const { time, playing } = (event as CustomEvent).detail;
       if (playing && voices.length === 2 && voices.every(audio => !audio.muted && !audio.paused)) {
@@ -376,12 +407,36 @@ test('one late native resume restarts a word audition before any audible playbac
         if (samples.length < 120) samples.push({time, observedAtMs: performance.now(), cursor: voices.map(audio => audio.currentTime), rms});
       }
     });
-  });
+  }, checkpointPrefix);
+  if (checkpointAfterClose) {
+    await page.goto('data:text/html,<title>Warm audition checkpoint fixture</title>');
+    await page.evaluate(() => {
+      (window as any).__armWarmAuditionCheckpoint();
+      for (let i = 0; i < 2; i++) {
+        const audio = new Audio();
+        audio.muted = true;
+        audio.dispatchEvent(new Event('playing'));
+      }
+    });
+    const retained = () => testInfo.attachments.find(item => item.name === 'warm-audition-checkpoint')?.body;
+    await expect.poll(() => Boolean(retained())).toBe(true);
+    await page.close();
+    await expect(page.evaluate(() => document.visibilityState)).rejects.toThrow(/closed/i);
+    expect(JSON.parse(retained()!.toString('utf8'))).toMatchObject({
+      sampleCount: 0, observedMuteWrites: 2, voices: [{ muted: true }, { muted: true }],
+      nativeEvents: [
+        { kind: 'mute', voice: 0 }, { kind: 'playing', voice: 0 },
+        { kind: 'mute', voice: 1 }, { kind: 'playing', voice: 1 },
+      ],
+    });
+    return;
+  }
   const id = await fixture(request), panel = await open(page, id);
   const before = await read(request, id);
   await expect(page.getByTestId('live-audio-meter')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await panel.locator('select').selectOption('words');
   await panel.getByRole('button', { name: '你好', exact: true }).click();
+  await page.evaluate(() => (window as any).__armWarmAuditionCheckpoint());
   await panel.getByRole('button', { name: '试听 3.00–3.50 秒', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__warmResumeObservation.samples.length), { intervals: [10, 20, 30] }).toBeGreaterThan(0);
   await expect(page.locator('.player__play')).toHaveAttribute('aria-label', '播放');
@@ -404,7 +459,11 @@ test('one late native resume restarts a word audition before any audible playbac
   expect(outcome.paused).toBe(true);
   expect(outcome.cursors.every((t: number) => Math.abs(t - 3.5) < .1)).toBe(true);
   expect((await read(request, id)).revision).toBe(before.revision);
+  } finally {
+    page.off('console', retainCheckpoint);
+  }
 });
+}
 
 test('locked downstream track blocks transcript preview and deletion', async ({ page, request }) => {
   const id = await fixture(request); await apply(request, id, 'track.update', { trackId: 'audio', locked: true });
