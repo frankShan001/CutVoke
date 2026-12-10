@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import os
 import queue
+import sys
 import threading
 import time
 import uuid
@@ -52,7 +53,10 @@ _QUEUE_HASH_PREFIX = "queue:"
 
 
 def _process_stamp(pid: int) -> str:
-    """Read process creation identity without sending signals on Windows."""
+    """Read process creation identity without sending signals."""
+    if sys.platform == "darwin":
+        from cutvoke.storage.darwin_process import process_stamp
+        return process_stamp(pid)
     if os.name == "nt":
         import ctypes
         from ctypes import wintypes

@@ -141,6 +141,10 @@ jobs:
         if: matrix.target != 'macos-x64'
         run: |
           .artifacts/venv-portable/bin/python -m pip install --require-hashes --only-binary=:all: -r apps/desktop/requirements-build.lock
+      - name: Verify native macOS export owner identity and restart ledger
+        if: runner.os == 'macOS'
+        timeout-minutes: 3
+        run: PYTHONPATH=src .artifacts/venv-portable/bin/python tests/rendering/test_darwin_process_stamp.py -v
       - name: Build Web editor
         working-directory: apps/editor
         run: |
