@@ -108,7 +108,39 @@ def test_cancellation_stops_real_ffmpeg_and_publishes_no_output(tmp_path):
                 cancel_event=event, progress_callback=measured)
         assert any(p.get("processedSeconds", 0) > 0 for p in measurements)
         assert not out.exists()
-        assert not Path(str(out) + ".tmp.mp4").exists()
+        assert not list(tmp_path.glob(".cutvoke-video-*"))
+    finally:
+        store.close()
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="FFmpeg required")
+def test_video_export_uses_its_own_same_volume_staging(tmp_path):
+    store = ProjectStore(str(tmp_path / "projects.sqlite"))
+    service = EditService(store)
+    try:
+        project = project_with_image(tmp_path, service, duration=1, width=160, height=90)
+        out = tmp_path / "成片 01.mp4"
+        renderer = cpu_renderer()
+        stage_paths = []
+        encoder = renderer._run_ffmpeg
+
+        def observe(*args, **kwargs):
+            destination = Path(args[3])
+            stage_paths.append(destination)
+            assert destination.suffix == ".mp4"
+            assert destination.parent.parent == tmp_path
+            assert destination.parent.is_dir()
+            return encoder(*args, **kwargs)
+
+        renderer._run_ffmpeg = observe
+        for overwrite in (False, True):
+            result = renderer.render(project, str(out), overwrite=overwrite, quality="low")
+            assert result["output_path"] == str(out)
+            assert result["duration"] == pytest.approx(1, abs=.05)
+            assert not stage_paths[-1].parent.exists()
+        assert len(stage_paths) == 2
+        assert stage_paths[0].parent != stage_paths[1].parent
+        assert not list(tmp_path.glob(".cutvoke-video-*"))
     finally:
         store.close()
 
@@ -162,7 +194,7 @@ def test_running_queue_can_be_cancelled_from_another_editor_connection(tmp_path)
         assert not queue.reload_status()["busy"]
         assert queue.get(job["jobId"])["status"] == "cancelled"
         assert not out.exists()
-        assert not Path(str(out) + ".tmp.mp4").exists()
+        assert not list(tmp_path.glob(".cutvoke-video-*"))
     finally:
         for job in queue.list():
             if job["status"] in {"queued", "running"}:

@@ -1975,12 +1975,12 @@ class RenderService:
 
         # 3. 临时文件 + 最终路径（后缀跟随容器，编码器靠后缀选）
         out_dir = os.path.dirname(os.path.abspath(out_path))
-        tmp_path = out_path + ".tmp" + os.path.splitext(out_path)[1]
-        # 清理可能残留的临时文件，保证原子发布语义不被旧脏数据干扰
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-
+        stage = None
         try:
+            # Each render owns its staging directory on the destination volume.
+            stage = tempfile.TemporaryDirectory(prefix=".cutvoke-video-", dir=out_dir,
+                                                ignore_cleanup_errors=True)
+            tmp_path = os.path.join(stage.name, "video" + os.path.splitext(out_path)[1])
             # 4. 先把成片写到临时文件
             self._run_ffmpeg(seq, graph, input_paths, tmp_path, quality,
                              cancel_event, has_audio, caption_cwd=caption_cwd,
@@ -2014,25 +2014,15 @@ class RenderService:
                         raise RenderError(str(error)) from error
                     except InterruptedError as error:
                         raise RenderCancelled(str(error)) from error
-        except BaseException:
-            # 任何失败都清理临时文件，避免误导
-            if os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-            raise
+            # Publish only the verified file; staging and destination share a volume.
+            if cancel_event is not None and cancel_event.is_set():
+                raise RenderCancelled("render cancelled before publication")
+            os.replace(tmp_path, out_path)
         finally:
-            # 清理字幕 ASS 临时目录（无论成功失败）
+            if stage is not None:
+                stage.cleanup()
             if caption_cwd and os.path.isdir(caption_cwd):
                 shutil.rmtree(caption_cwd, ignore_errors=True)
-
-        # 6. 验证通过 → 原子发布到最终文件名（同文件系统内 os.replace 原子）
-        if cancel_event is not None and cancel_event.is_set():
-            with contextlib.suppress(OSError):
-                os.remove(tmp_path)
-            raise RenderCancelled("render cancelled before publication")
-        os.replace(tmp_path, out_path)
 
         return {
             "output_path": out_path,
