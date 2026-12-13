@@ -36,7 +36,7 @@
 
 ```bash
 git lfs install
-git lfs pull --include="examples/showcases/travel-vlog/**"
+git lfs pull --include="examples/showcases/travel-vlog/**" --exclude=""
 ```
 
 请使用最新仓库源码构建，旧版发行包可能早于新增旅拍效果和生产工程包功能。
