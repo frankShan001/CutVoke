@@ -285,3 +285,60 @@ test('lease review shows only current committed summaries and ignores replaced-l
     await expect(panel).toContainText('没有已提交的修改。');
     await expect(panel).not.toContainText('review-track');
 });
+
+test('lease range review plays only the requested span, preserves keyboard lock and refuses stale ranges', async ({ page, request }) => {
+    const id = await seed(request, 'range'), path = `/api/v1/projects/${id}`;
+    const sourcePath = (await (await request.get('/api/v1/projects/e2e-fixture')).json()).sequence.tracks[0].clips[0].assetRef.sourcePath;
+    const apply = async (type: string, payload: object, expectedRevision: string, editLeaseId?: string) => {
+        const response = await request.post(`${path}/commands`, { data: { type, payload, expectedRevision,
+            commandId: `range-${id}-${expectedRevision}`, editLeaseId, actor: { kind: 'agent', id: 'range-agent' } } });
+        expect(response.ok(), await response.text()).toBeTruthy();
+    };
+    await apply('clip.insert', { trackId: 'v', createTrackKind: 'video', clipId: 'sample', sourcePath,
+        timelineStart: { num: 0, den: 1 }, timelineEnd: { num: 5, den: 1 } }, '1');
+    const lease = await lock(request, id, 'range-agent');
+    await apply('caption.update', { captionId: 'caption', text: '改过的字幕' }, '2', lease.leaseId);
+    await open(page, id);
+    const notice = page.locator('.agent-edit-lock');
+    const review = notice.getByRole('button', { name: '查看本次租约的修改', exact: true });
+    await expect(review).toBeEnabled();
+    let commands = 0;
+    page.on('request', req => { if (req.url().endsWith(`${path}/commands`)) commands++; });
+    const player = page.locator('.player__play');
+    await player.focus();
+    for (const key of ['Space', 'Enter', 'Delete']) await page.keyboard.press(key);
+    await expect(player).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Tab');
+    const takeOver = notice.getByRole('button', { name: '接管编辑', exact: true });
+    await expect(takeOver).toBeFocused();
+    await takeOver.press('Enter');
+    await expect(notice.getByRole('button', { name: '取消', exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(notice.getByRole('alertdialog')).toHaveCount(0);
+    await review.press('Space');
+    const row = notice.getByRole('button', { name: /播放 · 画面 · 0:00\.000 – 0:02\.000/ });
+    await expect(row).toBeEnabled();
+    await expect(notice.locator('details')).not.toHaveAttribute('open', '');
+    await row.press('Enter');
+    await expect(player).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.player-controls__time')).toContainText('0:02.000');
+    await expect(player).toHaveAttribute('aria-pressed', 'false');
+    await expect(row).toBeEnabled();
+    await row.click();
+    await expect(notice.getByRole('button', { name: /停止 · 画面/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(notice.getByRole('region')).toHaveCount(0);
+    await expect(review).toBeFocused();
+    await expect(player).toHaveAttribute('aria-pressed', 'false');
+    await review.click();
+    await expect(row).toBeEnabled();
+    await apply('clip.audio', { clipId: 'sample', volume: .5 }, '3', lease.leaseId);
+    await expect(notice).toContainText('工程已变化，请重新查看修改。');
+    await expect(row).toHaveCount(0);
+    await review.click();
+    await expect(notice.getByRole('button', { name: /播放 · 音频 · 0:02\.000 – 0:05\.000/ })).toBeEnabled();
+    await expect(notice.getByRole('button', { name: /播放 · 画面与音频 · 0:00\.000 – 0:02\.000/ })).toBeEnabled();
+    expect(commands).toBe(0);
+    expect((await (await request.get(path)).json()).revision).toBe('4');
+    expect((await (await request.get(`${path}/edit-lock`)).json()).lease.leaseId).toBe(lease.leaseId);
+});

@@ -33,4 +33,8 @@ export function transcriptLockedTracks(sequence: Sequence, ranges: TranscriptRan
 export const AUDITION_RANGE_EVENT = "cutvoke:audition-range";
 export const CANCEL_AUDITION_EVENT = "cutvoke:cancel-audition";
 export const STOP_AUDITION_AUDIO_EVENT = "cutvoke:stop-audition-audio";
-export interface TranscriptAudition extends TranscriptRange { projectId: string; sequenceId: string; revision: string }
+export interface TranscriptAudition extends TranscriptRange {
+  projectId: string; sequenceId: string; revision: string;
+  /** Optional local acknowledgement. Rejected ranges never acquire the transport. */
+  onActive?: (active: boolean) => void;
+}

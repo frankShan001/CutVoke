@@ -2256,5 +2256,12 @@
   "显示参考线": "Afficher le guide",
   "移除参考线": "Retirer le guide",
   "参考线 PNG 不能超过 4 MB": "Le PNG du guide ne doit pas dépasser 4 Mo",
-  "读取参考线失败": "Impossible de lire le guide"
+  "读取参考线失败": "Impossible de lire le guide",
+  "画面与音频": "Image et son",
+  "工程已变化，请重新查看修改。": "Le projet a changé. Rechargez la liste des modifications.",
+  "无法确定影响范围，请查看详情。": "Plages affectées inconnues. Consultez les détails.",
+  "未发现音画变化。": "Aucun changement d’image ou de son détecté.",
+  "仅能定位部分变化，请同时查看详情。": "Seuls certains changements ont pu être localisés. Consultez aussi les détails.",
+  "预计影响范围": "Plages affectées estimées",
+  "超出当前片尾的部分无法回放。": "La partie au-delà de la fin actuelle ne peut pas être lue."
 }

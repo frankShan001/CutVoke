@@ -252,3 +252,52 @@
 .agent-edit-lock__review { flex-basis: 100%; max-height: min(45vh, 320px); overflow: auto; overflow-wrap: anywhere; }
 .agent-edit-lock__review p { margin: 4px 0; }
 .agent-edit-lock__review ol { margin: 8px 0; padding-inline-start: 24px; }
+
+/* Dock the review over secondary controls, away from the preview. */
+.agent-edit-lock__card--review {
+  left: auto;
+  inset-inline-end: var(--space-3);
+  transform: none;
+  width: min(352px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  box-shadow: var(--elev-ring), var(--elev-raised);
+}
+.agent-edit-lock__card--review .agent-edit-lock__review {
+  max-height: none;
+  border-top: 1px solid var(--border);
+}
+.lease-impact__header { display: flex; justify-content: space-between; align-items: center; margin: 4px 0; }
+.lease-impact__warning { color: var(--warn); }
+.agent-edit-lock__review summary { cursor: pointer; padding: 6px 0; color: var(--text-dim); }
+.agent-edit-lock__review summary:hover { color: var(--text); }
+.agent-edit-lock__review .lease-impact__ranges {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.lease-impact__ranges button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-3);
+  color: var(--text);
+  cursor: pointer;
+}
+.lease-impact__ranges button:hover:not(:disabled) { background: var(--bg-4); border-color: var(--border-strong); }
+.lease-impact__ranges button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-border-rgba); }
+.lease-impact__ranges button:disabled { opacity: .55; cursor: default; }
+.lease-impact__ranges svg { flex: none; color: var(--accent-text); }
+.lease-impact__ranges .lease-impact__kind { text-align: start; color: var(--text); }
+.lease-impact__ranges bdi { margin-inline-start: auto; font: 11px var(--font-mono); font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) {
+  .agent-edit-lock__card--review { top: auto; bottom: 12px; max-height: 45vh; }
+}

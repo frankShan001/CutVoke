@@ -150,6 +150,24 @@ function AppShell() {
   useEffect(() => {
     if (!state.editLock) return;
     const blockKeyboardEditing = (event: KeyboardEvent) => {
+      // Keep keyboard navigation on the lock controls. Never pass editor
+      // shortcuts through to the last focused timeline/inspector element.
+      const notice = document.querySelector(".agent-edit-lock");
+      if (notice && !event.altKey && !event.ctrlKey && !event.metaKey && !event.isComposing) {
+        if (event.key === "Tab") {
+          const scope = notice.querySelector('[role="alertdialog"]') || notice;
+          const controls = Array.from(scope.querySelectorAll<HTMLElement>("button:not(:disabled), summary"));
+          const index = controls.indexOf(document.activeElement as HTMLElement);
+          const next = event.shiftKey ? (index <= 0 ? controls.length - 1 : index - 1) : (index + 1) % controls.length;
+          controls[next]?.focus();
+        } else if (event.target instanceof HTMLElement && notice.contains(event.target)) {
+          if (event.key === "Escape") return;
+          if (!event.repeat && (event.key === "Enter" || event.key === " ") && event.target.closest("button, summary")) {
+            event.stopPropagation();
+            return;
+          }
+        }
+      }
       event.preventDefault();
       event.stopPropagation();
     };

@@ -240,7 +240,20 @@ export async function getEditLock(projectId: string): Promise<EditLockStatus> {
   } finally { globalThis.clearTimeout(timeout); }
 }
 
+export interface LeaseImpactRange {
+  startMs: number;
+  endMs: number;
+  kind: "visual" | "audio" | "both";
+}
+
 export interface EditLeaseReview {
+  /** Optional for engines predating lease-baseline comparison. */
+  impact?: {
+    sequenceId: string | null;
+    status: "known" | "partial" | "unknown";
+    metadataOnly: boolean;
+    ranges: LeaseImpactRange[];
+  };
   projectId: string;
   leaseId: string;
   available: boolean;

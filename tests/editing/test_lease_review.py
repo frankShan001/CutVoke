@@ -140,3 +140,35 @@ def test_simultaneous_old_schema_migration(tmp_path):
     with ThreadPoolExecutor(2) as pool:
         results = list(pool.map(initialize, range(2)))
     assert all('start_seq' in columns and 'start_revision' in columns for columns in results)
+
+
+def test_impact_is_net_not_limited_by_history_page_or_undo(pair, tmp_path):
+    from cutvoke.interfaces.httpapi import HttpApi
+    a, b = pair
+    token = a.acquire_edit_lease('p')['leaseId']
+    api = HttpApi(service=b, media_dir=str(tmp_path / 'media'))
+
+    def review():
+        status, payload = api.handle('POST', '/api/v1/projects/p/edit-lock/review',
+                                     {'leaseId': token, 'limit': 1})
+        assert status == 200
+        return payload
+
+    a.import_srt('p', '1\n00:00:01,000 --> 00:00:02,000\nPRIVATE CAPTION\n', edit_lease_id=token)
+    write(a, token, 'empty-track')
+    observed = review()
+    assert observed['hasMore'] and len(observed['changes']) == 1
+    assert observed['impact']['ranges'] == [{'startMs': 1000, 'endMs': 2000, 'kind': 'visual'}]
+    assert 'PRIVATE CAPTION' not in json.dumps(observed)
+
+    for cid in ('undo-track', 'undo-caption'):
+        revision = a.get_project('p').revision
+        a.execute(Command(type='history.undo', payload={}, command_id=cid,
+                          project_id='p', expected_revision=revision, edit_lease_id=token,
+                          actor=Actor('agent', 'test')))
+    # Baseline history may have been consumed. Either a known empty result or
+    # an explicit unknown is safe; stale ranges from the undone edit are not.
+    observed = review()
+    assert observed['impact']['ranges'] == []
+    assert observed['impact']['status'] in ('known', 'unknown')
+    assert observed['impact']['metadataOnly'] is False

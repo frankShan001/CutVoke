@@ -24,7 +24,9 @@ export function useTranscriptAudition(options: Options) {
   const deadline = useRef(0);
   const stop = (end?: number) => {
     if (!active.current) return;
+    const previous = active.current;
     active.current = null;
+    previous.onActive?.(false);
     cancelAnimationFrame(frame.current);
     window.clearTimeout(deadline.current);
     deadline.current = 0;
@@ -60,6 +62,7 @@ export function useTranscriptAudition(options: Options) {
         !Number.isFinite(range.start) || !Number.isFinite(range.end) || range.start < 0 || range.end <= range.start || range.start >= current.end) return;
       stop(); current.pause();
       active.current = { ...range, end: Math.min(current.end, range.end) };
+      range.onActive?.(true);
       current.seek(range.start);
       // Let the seek render before starting the normal player transport.
       frame.current = requestAnimationFrame(() => {
@@ -70,6 +73,7 @@ export function useTranscriptAudition(options: Options) {
           // The old transport was already paused at begin(). Do not run any
           // callbacks belonging to the newly rendered editor before cleanup.
           active.current = null;
+          target.onActive?.(false);
           return;
         }
         if (now.scrubbing || document.hidden) { stop(); return; }

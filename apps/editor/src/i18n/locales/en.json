@@ -2256,5 +2256,12 @@
   "显示参考线": "Show guide",
   "移除参考线": "Remove guide",
   "参考线 PNG 不能超过 4 MB": "Guide PNG must be 4 MB or smaller",
-  "读取参考线失败": "Could not read the guide"
+  "读取参考线失败": "Could not read the guide",
+  "画面与音频": "Picture & audio",
+  "工程已变化，请重新查看修改。": "Project changed. Reload the review.",
+  "无法确定影响范围，请查看详情。": "Affected ranges are unknown. Check the details.",
+  "未发现音画变化。": "No picture or audio changes found.",
+  "仅能定位部分变化，请同时查看详情。": "Only some changes could be located. Check the details too.",
+  "预计影响范围": "Estimated affected ranges",
+  "超出当前片尾的部分无法回放。": "Portions beyond the current end cannot be played."
 }
