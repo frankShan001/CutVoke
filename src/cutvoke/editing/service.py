@@ -26,6 +26,9 @@ from typing import Callable, Optional
 from cutvoke.domain.model import (Project, Sequence, Track, Clip, AssetReference, Caption, CaptionWord,
                    Marker, new_id, EFFECT_TRANSFORM)
 from cutvoke.domain.keyframes import Keyframe, parameter_spec, validate_bezier, effect_instance_id, shift_manual_keyframes
+from cutvoke.domain.review_impact import (
+    SNAPSHOT_CHAR_LIMIT, compare_review_snapshots, unknown_impact,
+)
 from cutvoke.domain.protocol import Command, CommandResult, Event, Actor, ErrorCode, bump_revision
 from cutvoke.domain.rational import Rational
 from cutvoke.domain.speed_curve import SpeedCurve
@@ -1856,9 +1859,29 @@ class EditService:
                 raise EditError(ErrorCode.EDIT_LEASE_INVALID, "Edit lease changed or expired. Refresh the project.")
             boundary = self._lease_review_boundaries.get(project_id)
             events = self._events.get(project_id, [])[boundary[0]:] if boundary else []
+            observed = self.get_project(project_id)
             result = dict(available=boundary is not None, acquiredRevision=boundary[1] if boundary else None,
-                          revision=self.get_project(project_id).revision,
+                          revision=observed.revision,
                           events=[e.to_dict() for e in events[-limit:]], hasMore=len(events) > limit)
+            if boundary:
+                baseline = observed if observed.revision == boundary[1] else next(
+                    (item for stack in (self._undo_stack, self._redo_stack)
+                     for item in reversed(stack.get(project_id, [])[-51:]) if item.revision == boundary[1]), None)
+                if baseline is not None:
+                    def bounded(project):
+                        snapshot = project.to_dict(compact=True)
+                        return snapshot if len(json.dumps(snapshot, ensure_ascii=False)) <= SNAPSHOT_CHAR_LIMIT else None
+                    result["_impactSnapshots"] = (bounded(baseline), bounded(observed))
+        def snapshot(data):
+            try:
+                return json.loads(data) if isinstance(data, str) else data
+            except (ValueError, RecursionError):
+                return None
+        baseline, observed = map(snapshot, result.pop("_impactSnapshots", (None, None)))
+        result["impact"] = (
+            compare_review_snapshots(baseline, observed) if baseline and observed
+            else unknown_impact(observed.get("activeSequenceId") if observed else None)
+        )
         # Whitelist metadata: changedEntities can contain caption text, paths, or
         # nested snapshots. Never return those payloads from this review view.
         def summary(event):

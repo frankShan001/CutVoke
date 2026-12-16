@@ -226,3 +226,18 @@ test('audition deadline uses the leading native cursor while graph time lags and
   assert.equal(h.running(), false); assert.equal(h.audioStops(), 1);
   assert.equal(h.seeks.at(-1), 3.5); assert.equal(h.timerCount(), 0);
 });
+
+test('only the accepted review owns playback, including replacement and cancellation', () => {
+  const h = harness(), states = [];
+  const request = (key, start) => h.window.dispatchEvent(new CustomEvent(events.AUDITION_RANGE_EVENT,
+    { detail: { projectId: 'p', sequenceId: 's', revision: '5', start, end: 4,
+      onActive: active => states.push([key, active]) } }));
+  request('invalid', 5);
+  assert.deepEqual(states, []);
+  request('review', 3);
+  request('another', 3.1);
+  assert.deepEqual(states, [['review', true], ['review', false], ['another', true]]);
+  h.window.dispatchEvent(new Event(events.CANCEL_AUDITION_EVENT));
+  assert.deepEqual(states.at(-1), ['another', false]);
+  assert.equal(h.running(), false);
+});

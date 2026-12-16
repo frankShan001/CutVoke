@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from typing import Callable, Optional
 
 from cutvoke.domain.model import Project
+from cutvoke.domain.review_impact import SNAPSHOT_CHAR_LIMIT
 
 
 SCHEMA_VERSION_PLACEHOLDER = "1"  # 仅用于 projects 表初始 schema 元列占位
@@ -619,9 +620,23 @@ class ProjectStore:
             records = self._conn.execute(
                 "SELECT payload_json FROM events WHERE project_id=? AND seq>? "
                 "ORDER BY seq DESC LIMIT ?", (project_id, row[2], limit + 1)).fetchall()
+            # Observe the baseline and current snapshot in the SAME SQLite read
+            # transaction as the revision. Undo/redo can consume a baseline;
+            # never guess at a different revision when that happens.
+            current = self._conn.execute(
+                "SELECT CASE WHEN LENGTH(project_json) <= ? THEN project_json END "
+                "FROM projects WHERE project_id=?", (SNAPSHOT_CHAR_LIMIT, project_id),
+            ).fetchone()
+            baseline = current if row[3] == revision else self._conn.execute(
+                "SELECT CASE WHEN LENGTH(snapshot_json) <= ? THEN snapshot_json END "
+                "FROM (SELECT snapshot_json, revision FROM history WHERE project_id=? "
+                "ORDER BY depth DESC LIMIT 51) WHERE revision=? LIMIT 1",
+                (SNAPSHOT_CHAR_LIMIT, project_id, row[3]),
+            ).fetchone()
             return dict(available=True, acquiredRevision=row[3], revision=revision,
                         events=[json.loads(r[0]) for r in reversed(records[:limit])],
-                        hasMore=len(records) > limit)
+                        hasMore=len(records) > limit, _impactSnapshots=(baseline[0] if baseline else None,
+                                                              current[0] if current else None))
 
     @_synchronized
     def renew_edit_lease(self, *, project_id: str, lease_id: str,

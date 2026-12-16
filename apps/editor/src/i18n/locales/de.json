@@ -2256,5 +2256,12 @@
   "显示参考线": "Vorschauhilfe anzeigen",
   "移除参考线": "Vorschauhilfe entfernen",
   "参考线 PNG 不能超过 4 MB": "Die PNG-Datei darf höchstens 4 MB groß sein",
-  "读取参考线失败": "Vorschauhilfe konnte nicht gelesen werden"
+  "读取参考线失败": "Vorschauhilfe konnte nicht gelesen werden",
+  "画面与音频": "Bild und Ton",
+  "工程已变化，请重新查看修改。": "Das Projekt wurde geändert. Änderungen erneut abrufen.",
+  "无法确定影响范围，请查看详情。": "Betroffene Bereiche unbekannt. Bitte Details prüfen.",
+  "未发现音画变化。": "Keine Änderungen an Bild oder Ton gefunden.",
+  "仅能定位部分变化，请同时查看详情。": "Nur ein Teil der Änderungen konnte zugeordnet werden. Bitte auch die Details prüfen.",
+  "预计影响范围": "Voraussichtlich betroffene Bereiche",
+  "超出当前片尾的部分无法回放。": "Teile nach dem aktuellen Ende sind nicht abspielbar."
 }
