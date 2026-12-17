@@ -1,0 +1,40 @@
+name: "QA: isolated cryptography lock"
+on:
+  push:
+    branches: [qa/cryptography-lock]
+    paths: [.github/workflows/qa-cryptography-lock.yml]
+permissions:
+  contents: read
+jobs:
+  source-lock:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 82ede8a9c6d0ecf1d00723345d61e2874c430d53
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Resolve compatible revision-3 target
+        run: |
+          python -m pip install --only-binary=:all: uv==0.12.21
+          uv lock --upgrade-package cryptography
+          git diff --exit-code -- pyproject.toml
+          git hash-object uv.lock
+          git diff --no-ext-diff --no-color -- uv.lock
+          python - <<'PY'
+          import subprocess, tomllib
+          from pathlib import Path
+          a = tomllib.loads(subprocess.check_output(["git", "show", "HEAD:uv.lock"], text=True))
+          b = tomllib.loads(Path("uv.lock").read_text())
+          assert a["revision"] == b["revision"] == 3
+          names = lambda o: {(p["name"], p["version"]) for p in o["package"]}
+          assert names(a) - names(b) == {("cryptography", "50.0.1")}
+          assert names(b) - names(a) == {("cryptography", "51.0.1")}
+          PY
+      - name: Verify locked source install and signature round trip
+        run: |
+          uv sync --locked --no-dev
+          uv run --locked --no-dev python -c 'import cryptography; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey; assert cryptography.__version__=="51.0.1"; key=Ed25519PrivateKey.generate(); key.public_key().verify(key.sign(b"CutVoke lock smoke"), b"CutVoke lock smoke"); print(cryptography.__version__)'
