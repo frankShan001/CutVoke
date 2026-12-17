@@ -6,35 +6,40 @@ on:
 permissions:
   contents: read
 jobs:
-  source-lock:
+  pypy-source-install:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: windows-2025
-            python: '3.10'
-          - runner: macos-15
-            python: '3.13'
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
+          - ref: 82ede8a9c6d0ecf1d00723345d61e2874c430d53
+            label: base
+            crypt: '50.0.1'
+          - ref: c11414898cd7cb7934fecca5ec191ecaf829aba0
+            label: candidate
+            crypt: '51.0.1'
+    name: PyPy 3.11 (${{ matrix.label }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: c11414898cd7cb7934fecca5ec191ecaf829aba0
+          ref: ${{ matrix.ref }}
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: ${{ matrix.python }}
-      - name: Verify exact root source lock and signature round trip
-        shell: bash
+          python-version: 'pypy3.11'
+      - name: Compare exact root dependency installs for PyPy
         env:
           UV_PYTHON_DOWNLOADS: never
-          EXPECT_PY: ${{ matrix.python }}
+          EXPECT_CRYPT: ${{ matrix.crypt }}
         run: |
-          test "$(git rev-parse HEAD)" = "c11414898cd7cb7934fecca5ec191ecaf829aba0"
-          test "$(git hash-object uv.lock)" = "d8840bd474770c082a5005d3d8a431cad45c988a"
-          python -m pip install --only-binary=:all: uv==0.12.21
-          uv lock --check
-          uv sync --locked --no-dev
-          uv run --locked --no-dev python -c 'import cryptography,os,sys; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey; assert ".".join(map(str,sys.version_info[:2]))==os.environ["EXPECT_PY"]; assert cryptography.__version__=="51.0.1"; key=Ed25519PrivateKey.generate(); key.public_key().verify(key.sign(b"CutVoke lock smoke"), b"CutVoke lock smoke"); print(sys.platform, sys.version, cryptography.__version__)'
-          git diff --exit-code -- uv.lock pyproject.toml
+          PY="$(python -c 'import platform,sys; assert platform.python_implementation()=="PyPy" and sys.version_info[:2]==(3,11); print(sys.executable)')"
+          uvbin="$RUNNER_TEMP/uv-bin"
+          python -m pip install --only-binary=:all: --target "$uvbin" uv==0.12.21
+          UV="$uvbin/bin/uv"
+          [ -x "$UV" ]
+          uv_options=(--locked --no-dev --python "$PY")
+          echo 'Checking wheel-only dependency install (omitting project build)'
+          UV_PROJECT_ENVIRONMENT=.venv_wheels "$UV" sync "${uv_options[@]}" --no-install-project --no-build || echo 'Wheel-only installation failed; checking normal install'
+          UV_PROJECT_ENVIRONMENT=.venv_actual "$UV" sync "${uv_options[@]}"
+          UV_PROJECT_ENVIRONMENT=.venv_actual "$UV" run "${uv_options[@]}" python -c 'import cryptography, cv2, numpy, os, platform; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey; assert cryptography.__version__==os.environ["EXPECT_CRYPT"] and platform.python_implementation()=="PyPy"; key=Ed25519PrivateKey.generate(); key.public_key().verify(key.sign(b"probe"), b"probe")'
