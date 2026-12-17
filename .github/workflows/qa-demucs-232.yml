@@ -28,9 +28,14 @@ jobs:
         timeout-minutes: 10
         run: |
           test "$(git rev-parse HEAD)" = "5f8c9fa9d1fd71170340a2e58fb9b0046a78a536"
+          df -Pk "$RUNNER_TEMP"
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 8388608
-          command -v ffmpeg
-          command -v ffprobe
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get -o Acquire::Retries=2 update -qq
+            sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version | sed -n '1p'
+          ffprobe -version | sed -n '1p'
           python -m pip install --only-binary=:all: uv==0.12.22
           uv sync --locked --no-dev --extra separation
           git diff --exit-code -- uv.lock pyproject.toml
