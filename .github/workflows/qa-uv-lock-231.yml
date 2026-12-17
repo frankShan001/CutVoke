@@ -1,0 +1,55 @@
+name: "QA: Python 3.10 locked ONNX install"
+on:
+  push:
+    branches: [qa/uv-lock-231]
+    paths: [.github/workflows/qa-uv-lock-231.yml]
+permissions:
+  contents: read
+jobs:
+  locked-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          lfs: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.10'
+      - name: Install fixed revision-3 resolver
+        run: |
+          python -m pip install --only-binary=:all: uv==0.12.21
+          uv --version
+      - name: Capture baseline locked-install result
+        run: |
+          cp uv.lock "$RUNNER_TEMP/uv.baseline.lock"
+          set +e
+          uv sync --locked --extra dev --python 3.10 > "$RUNNER_TEMP/baseline.log" 2>&1
+          code=$?
+          set -e
+          tail -35 "$RUNNER_TEMP/baseline.log"
+          echo "baseline_exit=$code"
+          cmp uv.lock "$RUNNER_TEMP/uv.baseline.lock"
+      - name: Try an isolated ONNX resolution, not a pytest upgrade
+        run: |
+          uv lock --upgrade-package onnxruntime
+          head -5 uv.lock
+          git --no-pager diff --stat -- uv.lock
+          git --no-pager diff -- uv.lock | grep -E '^[+-](revision|name|version) =' || true
+          grep -Fx 'revision = 3' uv.lock
+          cp uv.lock "$RUNNER_TEMP/uv.candidate.lock"
+      - name: Locked install and real Python 3.10 imports
+        run: |
+          uv sync --locked --extra dev --python 3.10
+          uv run --locked --extra dev --python 3.10 python -c 'import sys, onnxruntime, faster_whisper, pytest; print(sys.version, onnxruntime.__version__, pytest.__version__, onnxruntime.get_available_providers()); assert sys.version_info[:2] == (3, 10); assert onnxruntime.__version__ == "1.23.2"; assert pytest.__version__ == "9.1.1"'
+      - name: Save only public lock and diagnostic log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: qa-uv-lock-231
+          path: |
+            ${{ runner.temp }}/uv.baseline.lock
+            ${{ runner.temp }}/uv.candidate.lock
+            ${{ runner.temp }}/baseline.log
+          retention-days: 3
