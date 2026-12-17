@@ -1,4 +1,4 @@
-name: "QA: Python 3.10 locked ONNX install"
+name: "QA: isolate pytest source-lock update"
 on:
   push:
     branches: [qa/uv-lock-231]
@@ -6,67 +6,39 @@ on:
 permissions:
   contents: read
 jobs:
-  locked-install:
+  pytest-lock:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: cf3867a72376bd0b6a8f758c3b3ce5c1e2c46fa3
           persist-credentials: false
-          lfs: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
-          python-version: '3.10'
-      - name: Install fixed revision-3 resolver
+          python-version: '3.12'
+      - name: Generate and inspect only the pytest change
         run: |
           python -m pip install --only-binary=:all: uv==0.12.21
-          uv --version
-      - name: Capture baseline locked-install result
-        run: |
-          cp uv.lock "$RUNNER_TEMP/uv.baseline.lock"
-          set +e
-          uv sync --locked --extra dev --python 3.10 > "$RUNNER_TEMP/baseline.log" 2>&1
-          code=$?
-          set -e
-          tail -35 "$RUNNER_TEMP/baseline.log"
-          echo "baseline_exit=$code"
-          cmp uv.lock "$RUNNER_TEMP/uv.baseline.lock"
-      - name: Try an isolated ONNX resolution, not a pytest upgrade
-        run: |
-          # Constrain the two existing Python branches for the initial resolution.
-          # This is a diagnostic worktree; no constraint is retained in project config.
-          cp pyproject.toml "$RUNNER_TEMP/cv-original-pyproject.toml"
-          cat >> pyproject.toml <<'CV_UV_CONSTRAINTS'
-
-          [tool.uv]
-          constraint-dependencies = [
-            "onnxruntime==1.23.2; python_version < '3.11'",
-            "onnxruntime==1.30.0; python_version >= '3.11'",
-          ]
-          CV_UV_CONSTRAINTS
-          uv lock --upgrade-package onnxruntime
-          cp "$RUNNER_TEMP/cv-original-pyproject.toml" pyproject.toml
-          uv lock
+          uv lock --upgrade-package pytest
+          python - <<'PY'
+          import subprocess, tomllib
+          from pathlib import Path
+          before = tomllib.loads(subprocess.check_output(["git", "show", "HEAD:uv.lock"], text=True))
+          after = tomllib.loads(Path("uv.lock").read_text())
+          assert after["revision"] == before["revision"] == 3
+          key = lambda lock: {(p["name"], p["version"]): p for p in lock["package"]}
+          a, b = key(before), key(after)
+          assert a.keys() - b.keys() == {("pytest", "9.1.1")}, a.keys() - b.keys()
+          assert b.keys() - a.keys() == {("pytest", "9.2.0")}, b.keys() - a.keys()
+          assert all(a[k] == b[k] for k in a.keys() & b.keys())
+          assert {k: v for k,v in before.items() if k != "package"} == {k: v for k,v in after.items() if k != "package"}
+          PY
           git diff --exit-code -- pyproject.toml
-          awk '/^name = "onnxruntime"$/{getline; print $3}' uv.lock | sort > "$RUNNER_TEMP/ort-versions"
-          printf '%s\n' '"1.23.2"' '"1.30.0"' > "$RUNNER_TEMP/ort-expected"
-          diff -u "$RUNNER_TEMP/ort-expected" "$RUNNER_TEMP/ort-versions"
-          head -5 uv.lock
-          git --no-pager diff --stat -- uv.lock
-          git --no-pager diff -- uv.lock | grep -E '^[+-](revision|name|version) =' || true
-          grep -Fx 'revision = 3' uv.lock
-          cp uv.lock "$RUNNER_TEMP/uv.candidate.lock"
-      - name: Locked install and real Python 3.10 imports
+          git hash-object uv.lock
+          git diff --no-ext-diff --no-color -- uv.lock
+      - name: Verify locked dev installation and test discovery
         run: |
-          uv sync --locked --extra dev --python 3.10
-          uv run --locked --extra dev --python 3.10 python -c 'import sys, onnxruntime, faster_whisper, pytest; print(sys.version, onnxruntime.__version__, pytest.__version__, onnxruntime.get_available_providers()); assert sys.version_info[:2] == (3, 10); assert onnxruntime.__version__ == "1.23.2"; assert pytest.__version__ == "9.1.1"'
-      - name: Save only public lock and diagnostic log
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: qa-uv-lock-231
-          path: |
-            ${{ runner.temp }}/uv.baseline.lock
-            ${{ runner.temp }}/uv.candidate.lock
-            ${{ runner.temp }}/baseline.log
-          retention-days: 3
+          uv sync --locked --extra dev
+          uv run --locked --extra dev python -c 'import pytest, av; assert (pytest.__version__, av.__version__) == ("9.2.0","18.1.1")'
+          uv run --locked --extra dev pytest --collect-only -q
