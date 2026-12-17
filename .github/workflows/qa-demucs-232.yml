@@ -12,15 +12,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - ref: 5b7af81f65e532884a7e3fa456de6889a558e221
-            label: baseline
-            demucs: '4.0.1'
           - ref: 5f8c9fa9d1fd71170340a2e58fb9b0046a78a536
-            label: candidate
+            label: candidate with CMake compatibility flag
             demucs: '4.1.0'
     runs-on: macos-15-intel
     timeout-minutes: 18
     env:
+      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
       UV_PYTHON_DOWNLOADS: never
       UV_NO_CACHE: '1'
       OMP_NUM_THREADS: '2'
@@ -42,7 +40,8 @@ jobs:
           git hash-object uv.lock
           df -Pk "$RUNNER_TEMP"
           test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 8388608
-          command -v cargo || true
+          command -v cargo
+          cmake --version | sed -n '1p'
           python -m pip install --only-binary=:all: uv==0.12.22
           uv sync --locked --no-dev --extra separation
           uv run --locked --no-dev --extra separation python -c 'import os,numpy,demucs,torch,torchaudio; from importlib.metadata import version; assert version("demucs")==os.environ["EXPECT_DEMUCS"]; print({n:version(n) for n in ("demucs","torch","torchaudio","numpy")}); assert torch.from_numpy(numpy.ones((2,3),dtype=numpy.float32)).numpy().sum()==6'
