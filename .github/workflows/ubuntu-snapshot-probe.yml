@@ -1,0 +1,22 @@
+name: Ubuntu FFmpeg snapshot probe
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ubuntu-snapshot-probe.yml
+      - tools/verify/probe_ubuntu_snapshot.py
+permissions:
+  contents: read
+jobs:
+  compare:
+    name: Authenticated live and snapshot FFmpeg install comparison
+    if: github.repository == 'frankShan001/CutVoke' && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/ubuntu-ffmpeg-snapshot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Compare signed package identities then install only if identical
+        timeout-minutes: 13
+        run: sudo timeout --signal=TERM --kill-after=20s 12m env LC_ALL=C python3 tools/verify/probe_ubuntu_snapshot.py
