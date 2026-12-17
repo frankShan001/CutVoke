@@ -1,0 +1,62 @@
+name: "QA: cache compatibility #221"
+on:
+  push:
+    branches: [qa/cache-221-cold]
+    paths: [.github/workflows/qa-cache-221-cold.yml]
+permissions: {}
+jobs:
+  cache-roundtrip:
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-22.04, fixture: ffmpeg }
+          - { runner: macos-15, fixture: ffmpeg }
+          - { runner: macos-15-intel, fixture: ffmpeg }
+          - { runner: macos-15-intel, fixture: crypto }
+    runs-on: ${{ matrix.runner }}
+    env:
+      FIXTURE: .artifacts/cache-221-proof/${{ matrix.fixture }}
+      KEY: cv-221-proof-v1-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.runner }}-${{ matrix.fixture }}
+    steps:
+      - name: Confirm cold restore with v5.1
+        id: cold
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ env.FIXTURE }}
+          key: ${{ env.KEY }}
+      - name: Record a deterministic fixture digest
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.cold.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          test "$CACHE_HIT" != true
+          test ! -e "$FIXTURE"
+          mkdir -p "$FIXTURE"
+          printf 'CutVoke cache contract fixture %s\n' "$KEY" > "$FIXTURE/payload"
+          shasum -a 256 "$FIXTURE/payload" > "$RUNNER_TEMP/cv-221.sha256"
+      - name: Save using v6.1
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ env.FIXTURE }}
+          key: ${{ steps.cold.outputs.cache-primary-key }}
+      - name: Move only the generated fixture out of the workspace
+        shell: bash
+        run: mv "$FIXTURE" "$RUNNER_TEMP/cv-221-before"
+      - name: Restore with v5.1
+        id: warm
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: ${{ env.FIXTURE }}
+          key: ${{ env.KEY }}
+          fail-on-cache-miss: true
+      - name: Verify exact hit and restored bytes
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.warm.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          test "$CACHE_HIT" = true
+          shasum -a 256 -c "$RUNNER_TEMP/cv-221.sha256"
