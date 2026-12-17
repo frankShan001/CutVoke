@@ -41,4 +41,4 @@ jobs:
         run: |
           uv sync --locked --extra dev
           uv run --locked --extra dev python -c 'import pytest, av; assert (pytest.__version__, av.__version__) == ("9.2.0","18.1.1")'
-          uv run --locked --extra dev pytest --collect-only -q
+          uv run --locked --extra dev python -m pytest --collect-only -q
