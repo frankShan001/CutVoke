@@ -1,0 +1,47 @@
+name: "QA: full cache post-save #224"
+on:
+  push:
+    branches: [qa/cache-221-cold]
+    paths: [.github/workflows/qa-cache-224-post-save.yml]
+permissions: {}
+env:
+  FIXTURE: .artifacts/cache-224-proof
+  KEY: cv-224-proof-${{ github.run_id }}-${{ github.run_attempt }}
+jobs:
+  cold-write:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - id: cold
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ env.KEY }}
+          path: ${{ env.FIXTURE }}
+      - name: Record payload before automatic post-job save
+        env:
+          HIT: ${{ steps.cold.outputs.cache-hit }}
+        run: |
+          test "$HIT" != true
+          test ! -e "$FIXTURE"
+          mkdir -p "$FIXTURE"
+          printf 'CutVoke cache fixture %s\n' "$KEY" > "$FIXTURE/payload"
+          sha256sum "$FIXTURE/payload"
+  warm-read:
+    needs: cold-write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - id: warm
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          key: ${{ env.KEY }}
+          path: ${{ env.FIXTURE }}
+          fail-on-cache-miss: true
+      - name: Require an exact hit and matching bytes
+        env:
+          HIT: ${{ steps.warm.outputs.cache-hit }}
+        run: |
+          test "$HIT" = true
+          printf 'CutVoke cache fixture %s\n' "$KEY" > "$RUNNER_TEMP/expected"
+          cmp "$RUNNER_TEMP/expected" "$FIXTURE/payload"
+          sha256sum "$FIXTURE/payload"
