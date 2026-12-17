@@ -36,7 +36,14 @@ jobs:
           # Constrain the two existing Python branches for the initial resolution.
           # This is a diagnostic worktree; no constraint is retained in project config.
           cp pyproject.toml "$RUNNER_TEMP/cv-original-pyproject.toml"
-          printf '\n[tool.uv]\nconstraint-dependencies = [\n  "onnxruntime==1.23.2; python_version < \'3.11\'",\n  "onnxruntime==1.30.0; python_version >= \'3.11\'",\n]\n' >> pyproject.toml
+          cat >> pyproject.toml <<'CV_UV_CONSTRAINTS'
+
+          [tool.uv]
+          constraint-dependencies = [
+            "onnxruntime==1.23.2; python_version < '3.11'",
+            "onnxruntime==1.30.0; python_version >= '3.11'",
+          ]
+          CV_UV_CONSTRAINTS
           uv lock --upgrade-package onnxruntime
           cp "$RUNNER_TEMP/cv-original-pyproject.toml" pyproject.toml
           uv lock
