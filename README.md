@@ -118,7 +118,7 @@ A posed beach shot gets interrupted by an incoming wave, the cameraperson laughs
 
 [Final Cut Video (EN)](examples/showcases/travel-vlog/videos/travel-vlog-film_en.mp4) · [Editable Project Package (EN)](examples/showcases/travel-vlog/projects/travel-vlog_en.cutvokepack) · [Raw Footage & Bilingual Versions](examples/showcases/travel-vlog/README.md)
 
-> Direct video downloads are hosted via GitCode LFS. All timeline editing, compositing, audio mixing, and MP4 exports were produced in CutVoke. Videos, source footage, and `.cutvokepack` bundles use Git LFS. Files larger than 16 MiB stay as pointers until `git lfs pull --exclude=""` after cloning. Import any `.cutvokepack` from the CutVoke home screen via **"Unpack & Open"** to inspect and edit the timeline yourself.
+> Direct video downloads are hosted via GitCode LFS. All timeline editing, compositing, audio mixing, and MP4 exports were produced in CutVoke. Videos, source footage, and `.cutvokepack` bundles use Git LFS. The large demo videos, source media, and project packages listed in .lfsconfig stay as pointers until `git lfs pull --exclude=""` after cloning. Import any `.cutvokepack` from the CutVoke home screen via **"Unpack & Open"** to inspect and edit the timeline yourself.
 
 ## How Human + AI Hybrid Editing Works
 

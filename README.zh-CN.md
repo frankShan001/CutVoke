@@ -118,7 +118,7 @@ https://github.com/user-attachments/assets/1210c3ae-eb37-47db-b1c7-1598f4e7b136
 
 [下载中文纯成片](https://raw.gitcode.com/shansjl/CutVoke/blobs/69f31f72b3f052074ce0f762ab7754e923b2efa5/examples/showcases/travel-vlog/videos/travel-vlog-film_zh-CN.mp4) · [中文可编辑工程](examples/showcases/travel-vlog/projects/travel-vlog_zh-CN.cutvokepack) · [素材与中英文版本](examples/showcases/travel-vlog/README.zh-CN.md)
 
-> 视频下载使用本仓库的 GitCode LFS 存储。全部时间线剪辑、合成、混音与 MP4 导出均由 CutVoke 完成。视频、原始素材和工程包使用 Git LFS。超过 16 MiB 的文件在克隆后仍是指针，运行 `git lfs pull --exclude=""` 才会下载。在 CutVoke 首页通过「解包打开」导入 `.cutvokepack`，即可继续编辑。
+> 视频下载使用本仓库的 GitCode LFS 存储。全部时间线剪辑、合成、混音与 MP4 导出均由 CutVoke 完成。视频、原始素材和工程包使用 Git LFS。.lfsconfig 列出的较大演示视频、原始素材和工程包在克隆后仍是指针，运行 `git lfs pull --exclude=""` 才会下载。在 CutVoke 首页通过「解包打开」导入 `.cutvokepack`，即可继续编辑。
 
 ## 人机协同剪辑是如何工作的？
 

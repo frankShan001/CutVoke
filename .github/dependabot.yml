@@ -16,7 +16,3 @@ updates:
     directory: /
     schedule:
       interval: weekly
-  - package-ecosystem: pip
-    directory: /apps/desktop
-    schedule:
-      interval: weekly

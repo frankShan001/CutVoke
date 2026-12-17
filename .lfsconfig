@@ -1,4 +1,4 @@
-# Files larger than 16 MiB stay as Git LFS pointers on clone and on
+# The demo media and project files listed below stay as Git LFS pointers on clone and on
 # `git lfs pull`. They remain in Git LFS. Fetch them with:
 #   git lfs pull --exclude=""
 # A normal clone otherwise materializes these binaries, and the plugin
