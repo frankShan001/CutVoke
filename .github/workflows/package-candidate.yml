@@ -11,11 +11,11 @@ jobs:
     name: Inspect source and installed wheel
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
           cache: npm
@@ -46,7 +46,7 @@ jobs:
           "$RUNNER_TEMP/candidate-venv/bin/cutvoke" doctor --json
           "$RUNNER_TEMP/candidate-venv/bin/python" "$GITHUB_WORKSPACE/skills/cutvoke-editor/scripts/demo.py" --output "$RUNNER_TEMP/candidate-demo"
       - name: Retain local candidate for review
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: source-wheel-candidate
           path: dist/candidate/

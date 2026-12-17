@@ -80,7 +80,7 @@ jobs:
       hold: ${{ steps.bind.outputs.hold }}
       matrix: ${{ steps.bind.outputs.matrix }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -136,7 +136,7 @@ jobs:
       HOLD_ID: ${{ needs.reserve.outputs.hold }}
       MACOS_TEAM_ID: ${{ vars.MACOS_TEAM_ID }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0

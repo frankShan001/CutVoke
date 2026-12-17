@@ -7,7 +7,7 @@
 
 ## 完整视频案例
 
-[CHASE THE LIGHT：原始素材与剪辑效果](showcases/chase-the-light/README.md) 包含四宫格原始素材展示、已完成的 V7 成片、两个可导入工程包及制作过程素材。大文件使用 Git LFS；克隆后运行 `git lfs pull`。
+[CHASE THE LIGHT：原始素材与剪辑效果](showcases/chase-the-light/README.md) 包含四宫格原始素材展示、已完成的 V7 成片、两个可导入工程包及制作过程素材。大文件使用 Git LFS；超过 16 MiB 的文件在克隆后仍是指针，运行 `git lfs pull --exclude=""` 才会下载。
 
 ## 从零创建最小工程
 

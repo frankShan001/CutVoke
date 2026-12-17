@@ -36,7 +36,7 @@ Large media and project archives use Git LFS:
 
 ```bash
 git lfs install
-git lfs pull --include="examples/showcases/travel-vlog/**"
+git lfs pull --include="examples/showcases/travel-vlog/**" --exclude=""
 ```
 
 Use the latest repository source build for the added travel effects and production archives. Previously released binaries may predate these capabilities.
