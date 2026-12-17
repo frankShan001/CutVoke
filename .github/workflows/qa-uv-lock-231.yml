@@ -33,7 +33,17 @@ jobs:
           cmp uv.lock "$RUNNER_TEMP/uv.baseline.lock"
       - name: Try an isolated ONNX resolution, not a pytest upgrade
         run: |
+          # Constrain the two existing Python branches for the initial resolution.
+          # This is a diagnostic worktree; no constraint is retained in project config.
+          cp pyproject.toml "$RUNNER_TEMP/cv-original-pyproject.toml"
+          printf '\n[tool.uv]\nconstraint-dependencies = [\n  "onnxruntime==1.23.2; python_version < \'3.11\'",\n  "onnxruntime==1.30.0; python_version >= \'3.11\'",\n]\n' >> pyproject.toml
           uv lock --upgrade-package onnxruntime
+          cp "$RUNNER_TEMP/cv-original-pyproject.toml" pyproject.toml
+          uv lock
+          git diff --exit-code -- pyproject.toml
+          awk '/^name = "onnxruntime"$/{getline; print $3}' uv.lock | sort > "$RUNNER_TEMP/ort-versions"
+          printf '%s\n' '"1.23.2"' '"1.30.0"' > "$RUNNER_TEMP/ort-expected"
+          diff -u "$RUNNER_TEMP/ort-expected" "$RUNNER_TEMP/ort-versions"
           head -5 uv.lock
           git --no-pager diff --stat -- uv.lock
           git --no-pager diff -- uv.lock | grep -E '^[+-](revision|name|version) =' || true
