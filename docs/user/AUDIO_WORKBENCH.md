@@ -39,13 +39,21 @@ Agent 命令：
 uv pip install --python .venv/Scripts/python.exe -e '.[separation]'
 ```
 
-也可使用独立 Python 3.10–3.12 环境安装 Demucs 4.0.1、相互匹配的 PyTorch/torchaudio 2.0–2.5 与 soundfile，并在启动 CutVoke 前设置：
+也可在独立 Python 3.10–3.12 环境安装 Demucs 4.1.0、相互匹配的 PyTorch/torchaudio 与 soundfile，并在启动 CutVoke 前设置：
 
 ```powershell
 $env:CUTVOKE_SEPARATION_PYTHON = 'D:\audio-model-env\Scripts\python.exe'
 ```
 
-CUDA 运行时与驱动需和安装的 PyTorch 匹配；`device:auto` 在该模型环境可用时选择 CUDA，否则使用 CPU。显式要求 CUDA 却不可用会报错。官方模型和安装说明见 [Demucs 仓库](https://github.com/facebookresearch/demucs)。
+**Intel Mac 源码安装：**请使用已验证的 CPython 3.12（不要用 3.13），并准备 Rust/Cargo、C/C++ 工具链、CMake，以及 PATH 中的 `ffmpeg` 和 `ffprobe`。新版 CMake 可能因 `sphn` 的 Opus 源码构建报兼容性错误；只为本次安装设置兼容参数，不改全局配置：
+
+```bash
+CMAKE_POLICY_VERSION_MINIMUM=3.5 uv sync --locked --no-dev --extra separation --python 3.12
+```
+
+这里的分离依赖与桌面安装包、首次启动验收是两回事。
+
+CUDA 运行时与驱动需和安装的 PyTorch 匹配；`device:auto` 在该模型环境可用时选择 CUDA，否则使用 CPU。显式要求 CUDA 却不可用会报错。官方模型和安装说明见 [Demucs 4.1.0 上游说明](https://github.com/adefossez/demucs/tree/v4.1.0)。
 
 在面板选择素材、模型和一个新的或空的输出文件夹，然后开始分离。处理完成后可把任一分轨加入时间线继续编辑。命令示例：
 
