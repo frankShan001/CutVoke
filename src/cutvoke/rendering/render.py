@@ -1960,7 +1960,11 @@ class RenderService:
         graph, input_paths, expected_duration, has_audio, warnings, caption_cwd = (
             self._compile(seq, overlay_position, alpha=alpha, render_window=render_window,
                           frame_aligned_origin=True, exact_video_bounds=requested_range,
-                          isolate_transition_handles=not requested_range))
+                          isolate_transition_handles=not requested_range,
+                          isolate_repeated_video=(not requested_range and not alpha
+                              and quality != "preview" and len(project.sequences) == 1
+                              and not any(c.nested is not None or c.sequence_ref
+                                  for t in seq.tracks for c in t.clips))))
         warnings = preflight_warnings + warnings
         picture_clock = None
         if caption_sidecar:
@@ -2978,6 +2982,7 @@ class RenderService:
                  frame_aligned_origin: bool = False,
                  exact_video_bounds: bool = False,
                  isolate_transition_handles: bool = False,
+                 isolate_repeated_video: bool = False,
                  ) -> tuple[str, list[str], float, bool, list[str], Optional[str]]:
         warnings: list[str] = []
         # 渲染期标志（见 __init__ 注释）：供深层画布构建读取，避免层层传参漏传
@@ -3137,6 +3142,22 @@ class RenderService:
             if renderable:
                 track_clips.append((t, renderable))
 
+        # Only the proven shape: one ordinary video lane, simple edits, a
+        # later nonadjacent reuse of the same source interval, and a true
+        # transition graph (checked after compilation). Leave muxed A/V,
+        # retimes, materialized compounds and unknown effects on the old path.
+        repeated_clip = None
+        repeat_sources: list[int] = []
+        if (isolate_repeated_video and isolate_transition_handles and render_window is None
+                and not multicam and len(track_clips) == 1
+                and not track_clips[0][0].role
+                and sum(t.kind == "video" and t.visible for t in seq.tracks) == 1):
+            repeated_clip = self._repeated_decoder_clip(track_clips[0][1], media_info)
+
+        def get_repeated_input(src: str) -> str:
+            repeat_sources.append(get_input(src))
+            return "-repeat"
+
         # Sticker lanes are visual overlays. Keep them above ordinary video
         # regardless of where the lane was inserted in the editable track list.
         track_clips.sort(key=lambda item: item[0].role == "sticker")
@@ -3194,7 +3215,8 @@ class RenderService:
                     preserve_alpha=transparent_layer or any(c.compositing.get("matte")
                         for c in track.clips if not c.hidden),
                     frame_aligned_end=exact_video_bounds,
-                    get_handle_input=get_handle_input if isolate_transition_handles else None)
+                    get_handle_input=get_handle_input if isolate_transition_handles else None,
+                    repeated_clip=repeated_clip, get_repeated_input=get_repeated_input)
             finally:
                 self._render_ctx.alpha = alpha
             track_streams.append((label, dur))
@@ -3601,13 +3623,21 @@ class RenderService:
 
         graph = ";".join(parts)
         seek_reference = None
-        if handle_sources:
+        if handle_sources or repeat_sources:
             # A bounded, all-or-none optimization for direct full exports.
             # Large/seam-window graphs retain their established decoder plan.
             handle_ref = re.compile(r"\[-([1-9]\d*):v\]")
             shared = handle_ref.sub(
                 lambda match: f"[{handle_sources[int(match[1]) - 1]}:v]", graph)
-            if len(handle_sources) <= 4:
+            if repeat_sources:
+                shared = shared.replace("[-repeat:v]", f"[{repeat_sources[0]}:v]")
+                # Allocate all new slots within the original #242 bound; if
+                # the additional ordinary slot would exceed it, keep #242
+                # unchanged. It also does not apply without a real handle.
+                if not handle_sources or len(handle_sources) + 1 > 4:
+                    graph = graph.replace("[-repeat:v]", f"[{repeat_sources[0]}:v]")
+                    repeat_sources.clear()
+            if handle_sources and len(handle_sources) <= 4:
                 # Base slots keep the exact seek plan of the shared graph.
                 # Independently opened handles keep their original source
                 # trim and decoder history (no input seek, even for a path
@@ -3619,7 +3649,9 @@ class RenderService:
                     graph, input_paths, fps, seek_reference=seek_reference)
                 graph = handle_ref.sub(
                     lambda match: f"[{start + int(match[1]) - 1}:v]", graph)
-                input_paths.extend(input_paths[index] for index in handle_sources)
+                if repeat_sources:
+                    graph = graph.replace("[-repeat:v]", f"[{start + len(handle_sources)}:v]")
+                input_paths.extend(input_paths[index] for index in handle_sources + repeat_sources)
             else:
                 graph = self._preview_seek_inputs(shared, input_paths, fps)
         else:
@@ -3684,6 +3716,43 @@ class RenderService:
     # ------------------------------------------------------------------
     # 视频轨编译（F14/F18/F20）
     # ------------------------------------------------------------------
+    @staticmethod
+    def _repeated_decoder_clip(clips: list[Clip], media_info) -> Optional[Clip]:
+        if len(clips) < 3 or any(
+                clip.role or clip.compositing or clip.nested is not None or clip.sequence_ref
+                or clip.property_links or clip.property_overrides or clip.motion_path
+                or clip.keyframes or clip.freeze_at is not None or clip.speed_curve is not None
+                or clip.speed != Rational.of(1) or clip.frame_interpolation != "none"
+                or any(effect.get("effectId") != "cutvoke.transition.crossfade"
+                       or effect.get("range") is not None for effect in clip.effects)
+                for clip in clips):
+            return None
+        if any(a.timeline_end > b.timeline_start for a, b in zip(clips, clips[1:])):
+            return None
+
+        by_source: dict[str, list[tuple[int, Clip]]] = {}
+        for index, clip in enumerate(clips):
+            path = clip.asset_ref.source_path
+            norm = os.path.normcase(os.path.abspath(path))
+            by_source.setdefault(norm, []).append((index, clip))
+        matches = []
+        for occurrences in by_source.values():
+            if len(occurrences) != 2:
+                continue
+            (i, early), (j, later) = occurrences
+            if (j - i < 2 or early.asset_ref.source_path != later.asset_ref.source_path
+                    or min(early.source_start, later.source_start) >= Rational.of(2)):
+                continue
+            a, b = early.source_start, later.source_start
+            if max(a, b) >= min(a + early.duration, b + later.duration):
+                continue
+            path = early.asset_ref.source_path
+            if (_is_image_src(path) or not os.path.isfile(path)
+                    or media_info(path).get("has_audio")):
+                continue
+            matches.append(later)
+        return matches[0] if len(matches) == 1 else None
+
     def _clip_needs_canvas(self, clip: Clip) -> bool:
         """片段是否需要「画布合成」路径（位置/缩放/旋转/透明度/转场在帧内定位）。
 
@@ -3722,6 +3791,7 @@ class RenderService:
                             preserve_alpha: bool = False,
                             frame_aligned_end: bool = False,
                             get_handle_input=None,
+                            repeated_clip=None, get_repeated_input=None,
                             ) -> tuple[str, float]:
         """编译一条视频轨为单条视频流 [vtk{n}]，返回 (label, 时长秒)。
 
@@ -3743,12 +3813,20 @@ class RenderService:
         for c in clips:
             dur = float(c.duration.to_fraction())
             clip_durs.append(dur)
+            clip_input = get_input
+            if c is repeated_clip:
+                source = c.asset_ref.source_path
+                slot = get_repeated_input(source)
+
+                def clip_input(path: str, source=source, slot=slot):
+                    return slot if path == source else get_input(path)
+
             if needs_canvas:
                 label = self._build_clip_canvas(
-                    c, seq, get_input, parts, vseg, fps_expr)
+                    c, seq, clip_input, parts, vseg, fps_expr)
             else:
                 label = self._build_clip_plain(
-                    c, seq, get_input, parts, vseg, fps_expr)
+                    c, seq, clip_input, parts, vseg, fps_expr)
             if c.compositing.get("matte"):
                 from cutvoke.rendering.compositing import matte
                 label = matte(self, c, label, seq, get_input, parts, vseg, fps_expr)

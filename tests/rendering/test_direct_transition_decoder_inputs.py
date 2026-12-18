@@ -186,3 +186,92 @@ def test_direct_product_render_keeps_exact_decoded_frames_and_audio(project, tmp
     original_audio = _ffmpeg("-i", baseline_file, *audio_args)
     assert len(original_audio) >= 3 * 48000 * 2
     assert _ffmpeg("-i", candidate_file, *audio_args) == original_audio
+
+
+@pytest.fixture
+def repeated_video(project, tmp_path):
+    """Video-only A/B/A, with overlapping ordinary A reads and real handles."""
+    seq = project.sequence
+    clips = seq.tracks[0].clips
+    a = tmp_path / "repeat-a.mkv"
+    b = tmp_path / "cutaway-b.mkv"
+    _ffmpeg("-i", clips[0].asset_ref.source_path, "-map", "0:v", "-c", "copy", a)
+    _ffmpeg("-f", "lavfi", "-i", "smptebars=s=96x64:r=10:d=5", "-c:v", "ffv1", b)
+    for clip, path, offset in zip(clips, [a, b, a], [1, 0, 1]):
+        clip.asset_ref = AssetReference(path.stem, str(path))
+        clip.source_start = Rational.of(offset)
+    return project
+
+
+def test_repeated_decoder_direct_product_preserves_picture_and_pcm(repeated_video, tmp_path):
+    class Baseline(RenderService):
+        def _compile(self, *args, **kwargs):
+            kwargs["isolate_repeated_video"] = False
+            return super()._compile(*args, **kwargs)
+
+    class Capture(RenderService):
+        def _run_ffmpeg(self, seq, graph, paths, *args, **kwargs):
+            seen.append((graph, paths, self._render_ctx.unseeked_handle_input_start))
+            return super()._run_ffmpeg(seq, graph, paths, *args, **kwargs)
+
+    seen = []
+    baseline, candidate = (cls(gpu_effects=False) for cls in (Baseline, Capture))
+    for render in (baseline, candidate):
+        render.gpu_acceleration = False
+    a, b = tmp_path / "reference.mp4", tmp_path / "independent.mp4"
+    baseline.render(repeated_video, str(a), quality="low")
+    candidate.render(repeated_video, str(b), quality="low")
+    graph, slots, unseeked = seen[0]
+    assert [Path(path).name for path in slots] == [
+        "repeat-a.mkv", "cutaway-b.mkv", "separate.wav",
+        "repeat-a.mkv", "cutaway-b.mkv", "repeat-a.mkv"]
+    assert unseeked == 3 and graph.count("[5:v]trim=start=1.0:duration=1.0") == 1
+    assert graph.count("xfade=") == 2 and "[-repeat:v]" not in graph
+    for opts, length in [
+        (("-map", "0:v:0", "-pix_fmt", "yuv420p", "-f", "rawvideo"), 30 * 96 * 64 * 3 // 2),
+        (("-map", "0:a:0", "-t", "3", "-f", "s16le"), 3 * 48000 * 2 * 2),
+    ]:
+        original = _ffmpeg("-i", a, *opts, "pipe:1")
+        assert len(original) == length
+        assert _ffmpeg("-i", b, *opts, "pipe:1") == original
+
+
+@pytest.mark.parametrize("variant", ["nonoverlap", "adjacent", "muxed", "retime",
+                                    "four-handles", "without-handle", "selection"])
+def test_repeated_decoder_does_not_change_other_plans(variant, repeated_video):
+    from copy import deepcopy
+    seq = deepcopy(repeated_video.sequence)
+    clips = seq.tracks[0].clips
+    kwargs = {"isolate_transition_handles": True}
+    if variant == "nonoverlap":
+        clips[-1].source_start = Rational.of(2)
+    elif variant == "adjacent":
+        clips[1].asset_ref, clips[2].asset_ref = clips[2].asset_ref, clips[1].asset_ref
+    elif variant == "muxed":
+        # A previously generated fixture file carries audio.
+        other = seq.tracks[1].clips[0].asset_ref.source_path
+        muxed = str(Path(other).parent / "picture with audio.mkv")
+        clips[0].asset_ref.source_path = clips[2].asset_ref.source_path = muxed
+    elif variant == "retime":
+        clips[-1].speed = Rational.of(2)
+    elif variant == "four-handles":
+        # A / B / A / C / C adjacent; four real handles. C copies the B bytes
+        # to a distinct path so B itself remains a singleton.
+        source = Path(clips[1].asset_ref.source_path)
+        c_path = source.with_name("unexpected-third.mkv")
+        c_path.write_bytes(source.read_bytes())
+        for i in (3, 4):
+            c = deepcopy(clips[1])
+            c.id = f"extra-{i}"
+            c.timeline_start, c.timeline_end = Rational.of(i), Rational.of(i + 1)
+            c.asset_ref = AssetReference("third", str(c_path))
+            clips.append(c)
+    elif variant == "without-handle":
+        for c in clips:
+            c.effects = []
+    elif variant == "selection":
+        kwargs["render_window"] = (0, 3)
+    r = _render_service()
+    before = r._compile(seq, (0, 0), **kwargs)
+    after = r._compile(seq, (0, 0), isolate_repeated_video=True, **kwargs)
+    assert after[:4] == before[:4]
