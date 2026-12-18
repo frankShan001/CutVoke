@@ -46,16 +46,29 @@ jobs:
           uv sync --locked --no-dev --extra separation
           uv run --locked --no-dev --extra separation python -c 'import os,numpy,demucs,torch,torchaudio; from importlib.metadata import version; assert version("demucs")==os.environ["EXPECT_DEMUCS"]; print({n:version(n) for n in ("demucs","torch","torchaudio","numpy")}); assert torch.from_numpy(numpy.ones((2,3),dtype=numpy.float32)).numpy().sum()==6'
           git diff --exit-code -- uv.lock pyproject.toml
-      - name: Locate FFmpeg and FFprobe or install their official bottles
-        timeout-minutes: 8
+      - name: Restore project-pinned native Intel FFmpeg
+        id: ffmpeg
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: .artifacts/portable-ffmpeg
+          key: ffmpeg-macos-x64-${{ hashFiles('apps/desktop/ffmpeg-sources.json', 'tools/build/build_ffmpeg_unix.sh', 'tools/build/prepare_ffmpeg_sources.py') }}
+      - name: Verify cached tool hashes and architecture
         env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          CACHE_HIT: ${{ steps.ffmpeg.outputs.cache-hit }}
         run: |
-          if ! command -v ffmpeg || ! command -v ffprobe; then
-            brew install --force-bottle homebrew/core/ffmpeg
-            printf '%s\n' "$(brew --prefix homebrew/core/ffmpeg)/bin" >> "$GITHUB_PATH"
-          fi
+          test "$CACHE_HIT" = true
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib, json, os
+          root = Path(".artifacts/portable-ffmpeg").resolve()
+          manifest = json.loads((root / "SHA256.json").read_text())
+          for tool in ("ffmpeg", "ffprobe"):
+              rel = "bin/" + tool
+              assert hashlib.sha256((root / rel).read_bytes()).hexdigest() == manifest[rel]
+          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as fd:
+              print(root / "bin", file=fd)
+          PY
+          file .artifacts/portable-ffmpeg/bin/{ffmpeg,ffprobe}
       - name: Verify real htdemucs CPU WAV outputs
         timeout-minutes: 5
         run: |
