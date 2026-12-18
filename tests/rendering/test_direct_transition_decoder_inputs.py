@@ -68,16 +68,21 @@ def test_duplicate_handle_inputs_keep_canonical_slots_and_never_inherit_seek(
     assert has_audio and len(paths) == 2
     assert new_paths == [*paths, paths[0], paths[0]]
     assert "-1:v" not in isolated and "-2:v" not in isolated
-    assert "[2:v]trim=start=4.000000:duration=0.400000" in isolated
-    assert "[3:v]trim=start=6.000000:duration=0.400000" in isolated
     assert service._render_ctx.input_seeks == {paths[0]: 2}
     # Only the two outgoing branch source references and their compensated
     # trim starts change; everything else, including both audio inputs, is exact.
     restored = isolated
     for slot, start in [(2, 4), (3, 6)]:
+        matches = list(re.finditer(
+            rf"\[{slot}:v\]trim=start=(?P<start>[0-9.]+):duration=(?P<duration>[0-9.]+)",
+            restored))
+        assert len(matches) == 1
+        match = matches[0]
+        assert float(match["start"]) == start
+        assert float(match["duration"]) == pytest.approx(0.4)
         restored = restored.replace(
-            f"[{slot}:v]trim=start={start:.6f}",
-            f"[0:v]trim=start={start - 2:.12f}", 1)
+            match[0],
+            f"[0:v]trim=start={start - 2:.12f}:duration={match['duration']}", 1)
     assert restored == shared
     assert re.findall(r"\[(\d+):a\]", isolated) == re.findall(r"\[(\d+):a\]", shared)
     assert set(re.findall(r"\[(\d+):a\]", isolated)) == {"0", "1"}
@@ -144,14 +149,30 @@ def test_direct_product_render_keeps_exact_decoded_frames_and_audio(project, tmp
             kwargs["isolate_transition_handles"] = False
             return super()._compile(*args, **kwargs)
 
+    observed_inputs = []
+
+    class CapturingRenderer(RenderService):
+        def _run_ffmpeg(self, sequence, graph, input_paths, *args, **kwargs):
+            # The later independent audio verification recompiles a separate
+            # graph and resets the thread-local state. Observe the actual
+            # production video command before that reference render.
+            observed_inputs.append((
+                self._render_ctx.unseeked_handle_input_start,
+                [Path(path).name for path in input_paths],
+            ))
+            return super()._run_ffmpeg(sequence, graph, input_paths, *args, **kwargs)
+
     legacy = SharedDecoderReference(gpu_effects=False)
     legacy.gpu_acceleration = False
-    candidate = _render_service()
+    candidate = CapturingRenderer(gpu_effects=False)
+    candidate.gpu_acceleration = False
     baseline_file = tmp_path / "shared.mp4"
     candidate_file = tmp_path / "isolated.mp4"
     baseline = legacy.render(project, str(baseline_file), quality="low")
     isolated = candidate.render(project, str(candidate_file), quality="low")
-    assert candidate._render_ctx.unseeked_handle_input_start == 2
+    assert observed_inputs and observed_inputs[0] == (
+        2, ["picture with audio.mkv", "separate.wav",
+            "picture with audio.mkv", "picture with audio.mkv"])
     assert baseline["has_audio"] and isolated["has_audio"]
     assert abs(isolated["duration"] - 3.0) < 0.11
 
