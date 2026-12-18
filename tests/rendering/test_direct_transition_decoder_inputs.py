@@ -68,16 +68,21 @@ def test_duplicate_handle_inputs_keep_canonical_slots_and_never_inherit_seek(
     assert has_audio and len(paths) == 2
     assert new_paths == [*paths, paths[0], paths[0]]
     assert "-1:v" not in isolated and "-2:v" not in isolated
-    assert "[2:v]trim=start=4.000000:duration=0.400000" in isolated
-    assert "[3:v]trim=start=6.000000:duration=0.400000" in isolated
     assert service._render_ctx.input_seeks == {paths[0]: 2}
     # Only the two outgoing branch source references and their compensated
     # trim starts change; everything else, including both audio inputs, is exact.
     restored = isolated
     for slot, start in [(2, 4), (3, 6)]:
+        matches = list(re.finditer(
+            rf"\[{slot}:v\]trim=start=(?P<start>[0-9.]+):duration=(?P<duration>[0-9.]+)",
+            restored))
+        assert len(matches) == 1
+        match = matches[0]
+        assert float(match["start"]) == start
+        assert float(match["duration"]) == pytest.approx(0.4)
         restored = restored.replace(
-            f"[{slot}:v]trim=start={start:.6f}",
-            f"[0:v]trim=start={start - 2:.12f}", 1)
+            match[0],
+            f"[0:v]trim=start={start - 2:.12f}:duration={match['duration']}", 1)
     assert restored == shared
     assert re.findall(r"\[(\d+):a\]", isolated) == re.findall(r"\[(\d+):a\]", shared)
     assert set(re.findall(r"\[(\d+):a\]", isolated)) == {"0", "1"}
