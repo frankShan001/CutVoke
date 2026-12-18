@@ -1959,7 +1959,8 @@ class RenderService:
         #    _compile 在含字幕时会生成 ASS 临时目录（caption_cwd），需调用方清理。
         graph, input_paths, expected_duration, has_audio, warnings, caption_cwd = (
             self._compile(seq, overlay_position, alpha=alpha, render_window=render_window,
-                          frame_aligned_origin=True, exact_video_bounds=requested_range))
+                          frame_aligned_origin=True, exact_video_bounds=requested_range,
+                          isolate_transition_handles=not requested_range))
         warnings = preflight_warnings + warnings
         picture_clock = None
         if caption_sidecar:
@@ -2975,7 +2976,8 @@ class RenderService:
                  render_modes: Optional[list[dict[str, Any]]] = None,
                  render_window: Optional[tuple[float, float]] = None,
                  frame_aligned_origin: bool = False,
-                 exact_video_bounds: bool = False
+                 exact_video_bounds: bool = False,
+                 isolate_transition_handles: bool = False,
                  ) -> tuple[str, list[str], float, bool, list[str], Optional[str]]:
         warnings: list[str] = []
         # 渲染期标志（见 __init__ 注释）：供深层画布构建读取，避免层层传参漏传
@@ -2986,6 +2988,7 @@ class RenderService:
         self._render_ctx.reframe = getattr(seq, 'reframe', 'stretch')
         self._render_ctx.window = render_window
         self._render_ctx.input_seeks = {}
+        self._render_ctx.unseeked_handle_input_start = None
         from cutvoke.domain.compositing import validate_sequence
         validate_sequence(seq)
         canvas_color = getattr(seq, "background_color", "#000000")
@@ -3077,6 +3080,14 @@ class RenderService:
             input_paths.append(os.path.abspath(src))
             src_index[src] = i
             return i
+
+        # Defer the extra physical inputs until all ordinary video/audio slots
+        # are known. Negative video indexes are compiler-only placeholders.
+        handle_sources: list[int] = []
+
+        def get_handle_input(src: str) -> int:
+            handle_sources.append(get_input(src))
+            return -len(handle_sources)
 
         # ---- 视频轨收集（同 M0：按 timeline_start 排序，尊重时间线顺序）----
         track_clips: list[tuple[Track, list[Clip]]] = []
@@ -3182,7 +3193,8 @@ class RenderService:
                         (render_window is not None and original_canvas[track.id])),
                     preserve_alpha=transparent_layer or any(c.compositing.get("matte")
                         for c in track.clips if not c.hidden),
-                    frame_aligned_end=exact_video_bounds)
+                    frame_aligned_end=exact_video_bounds,
+                    get_handle_input=get_handle_input if isolate_transition_handles else None)
             finally:
                 self._render_ctx.alpha = alpha
             track_streams.append((label, dur))
@@ -3588,14 +3600,37 @@ class RenderService:
             parts.append(f"[outa]apad=whole_dur={audio_end:.9f}[outa]")
 
         graph = ";".join(parts)
-        graph = self._preview_seek_inputs(graph, input_paths, seq.fps.to_fraction())
+        seek_reference = None
+        if handle_sources:
+            # A bounded, all-or-none optimization for direct full exports.
+            # Large/seam-window graphs retain their established decoder plan.
+            handle_ref = re.compile(r"\[-([1-9]\d*):v\]")
+            shared = handle_ref.sub(
+                lambda match: f"[{handle_sources[int(match[1]) - 1]}:v]", graph)
+            if len(handle_sources) <= 4:
+                # Base slots keep the exact seek plan of the shared graph.
+                # Independently opened handles keep their original source
+                # trim and decoder history (no input seek, even for a path
+                # whose canonical slot has one).
+                start = len(input_paths)
+                self._render_ctx.unseeked_handle_input_start = start
+                seek_reference = shared
+                graph = self._preview_seek_inputs(
+                    graph, input_paths, fps, seek_reference=seek_reference)
+                graph = handle_ref.sub(
+                    lambda match: f"[{start + int(match[1]) - 1}:v]", graph)
+                input_paths.extend(input_paths[index] for index in handle_sources)
+            else:
+                graph = self._preview_seek_inputs(shared, input_paths, fps)
+        else:
+            graph = self._preview_seek_inputs(graph, input_paths, fps)
         # 期望总时长取视频主轴与音频最长轨的较大者；amix duration=longest 与之对齐
         expected = max(video_expected, audio_expected)
         if render_window is not None:
             expected = render_window[1] - origin
         return graph, input_paths, expected, has_audio, warnings, caption_cwd
 
-    def _preview_seek_inputs(self, graph, paths, fps):
+    def _preview_seek_inputs(self, graph, paths, fps, *, seek_reference=None):
         """Skip irrelevant decoding without changing clip/effect clocks.
 
         Only verified CFR sources use this path. Every use of an input
@@ -3604,6 +3639,8 @@ class RenderService:
         trim, including audio sample alignment. Unusual stream origins keep the
         original path. Trimming precedes every effect, so decoder preroll cannot
         skip effect history, including in exports and animated preview graphs.
+        Direct exports may use the original shared graph for seek eligibility,
+        while rewriting only their canonical references in the output graph.
         """
         import re
         if fps.denominator != 1:
@@ -3614,7 +3651,8 @@ class RenderService:
                 continue
             token = re.compile(r'\[' + str(index) + r':([va])\]')
             trim = re.compile(r'\[' + str(index) + r':([va])\](a?trim)=start=([0-9.eE+\-]+)')
-            references, uses = list(token.finditer(graph)), list(trim.finditer(graph))
+            reference = graph if seek_reference is None else seek_reference
+            references, uses = list(token.finditer(reference)), list(trim.finditer(reference))
             if not uses or len(references) != len(uses):
                 continue
             info = self.probe_media(path)
@@ -3631,7 +3669,7 @@ class RenderService:
             first=min(float(m[3]) for m in video_uses)
             ends=[]
             for use in video_uses:
-                length=re.match(r':duration=([0-9.eE+\-]+)', graph[use.end():])
+                length=re.match(r':duration=([0-9.eE+\-]+)', reference[use.end():])
                 ends.append(float(use[3])+float(length[1]) if length else
                             float(info.get('video_duration') or info.get('duration') or 0.))
             duration=max(ends)-first
@@ -3683,6 +3721,7 @@ class RenderService:
                             force_canvas: bool = False,
                             preserve_alpha: bool = False,
                             frame_aligned_end: bool = False,
+                            get_handle_input=None,
                             ) -> tuple[str, float]:
         """编译一条视频轨为单条视频流 [vtk{n}]，返回 (label, 时长秒)。
 
@@ -3826,8 +3865,14 @@ class RenderService:
             handle_clip.frame_interpolation = outgoing.frame_interpolation
             # Resolve the handle through the same canvas/effect pipeline as the
             # selected outgoing clip, including transparent overlay tracks.
+            handle_input = get_input
+            if get_handle_input is not None:
+                source = handle_clip.asset_ref.source_path
+                slot = get_handle_input(source)
+                def handle_input(path: str, source=source, slot=slot) -> int:
+                    return slot if path == source else get_input(path)
             handle_label = self._build_clip_canvas(
-                handle_clip, seq, get_input, parts, vseg, fps_expr)
+                handle_clip, seq, handle_input, parts, vseg, fps_expr)
             transition_handles[clip_index] = handle_label
 
         # FFmpeg's concat filter drops clip-level changes from later
@@ -6139,6 +6184,7 @@ class RenderService:
             # Identical bench intervals are distinct real frames. FFmpeg's
             # default log compression hides them as "Last message repeated".
             cmd += ["-loglevel", "repeat+info"]
+        handle_input_start = getattr(self._render_ctx, "unseeked_handle_input_start", None)
         for input_index, src in enumerate(input_paths):
             cmd += ["-threads", "2"]
             if concat_input and input_index == 0:
@@ -6151,7 +6197,8 @@ class RenderService:
                         f"{fps_rat.numerator}/{fps_rat.denominator}", "-i", src]
             else:
                 seek = getattr(self._render_ctx, 'input_seeks', {}).get(os.path.abspath(src))
-                if seek and not concat_input:
+                if (seek and not concat_input
+                        and (handle_input_start is None or input_index < handle_input_start)):
                     cmd += ['-ss', str(seek)]
                 cmd += [*self._video_input_arguments(src), "-i", src]
 
