@@ -7,7 +7,7 @@ permissions:
 jobs:
   direct-render:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 21
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -17,6 +17,15 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
+      - name: Refresh Ubuntu package indexes
+        timeout-minutes: 5
+        run: sudo apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o APT::Update::Error-Mode=any update
+      - name: Install and verify FFmpeg 6.1
+        timeout-minutes: 10
+        run: |
+          apt-cache policy ffmpeg
+          sudo timeout --signal=TERM --kill-after=30s 9m python3 tools/verify/install_ci_ffmpeg.py
+          python tools/verify/check_ffmpeg61.py
       - name: Install source and report media tool
         run: |
           [[ $(git rev-parse HEAD) == 28878390f7b31ca605bf45a651818ebe56fd303c ]]
