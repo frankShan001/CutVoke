@@ -41,6 +41,7 @@ jobs:
           cat > "${RUNNER_TEMP}/cutvoke-direct-qa.py" <<'PY'
           import json
           import os
+          import re
           import signal
           import subprocess
           import sys
@@ -75,8 +76,17 @@ jobs:
                       assert [Path(p).name for p in inputs] == [
                           "track0.mp4", "track1.mp4", "track2.mp4", "audio.wav", "track0.mp4", "track1.mp4"]
                       assert self._render_ctx.unseeked_handle_input_start == 4
+                      print(json.dumps({"sourceTrims": [
+                          part.split(",", 1)[0] for part in graph.split(";")
+                          if "trim=start=" in part and re.match(r"\[-?\d+:[av]\]", part)
+                      ]}), flush=True)
                       for index in [4, 5]:
-                          assert f"[{index}:v]trim=start=11.000000:duration=0.600000" in graph
+                          pattern = rf"\[{index}:v\]trim=start=([0-9.]+):duration=([0-9.]+)"
+                          matches = re.findall(pattern, graph)
+                          assert len(matches) == 1, (index, matches)
+                          start, duration = map(float, matches[0])
+                          assert abs(start - 11.0) <= 1e-6, (index, start, duration)
+                          assert abs(duration - 0.6) <= 1e-6, (index, start, duration)
                           assert f"[{index}:a]" not in graph
                       assert "[3:a]" in graph
                       print(json.dumps({"decoderSlots": [Path(p).name for p in inputs]}), flush=True)
