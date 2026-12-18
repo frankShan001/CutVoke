@@ -35,7 +35,9 @@ export function useTimelineClipboardShortcuts(state: EditorState, dispatch: Disp
         && !current.selection?.effectId && selectedClipIds(current).length) {
         event.preventDefault();
         void batchClips(dispatch, current, "remove");
-      } else if (key === "escape" && !command) dispatch({ type: "CLIP_SELECTION_SET", clipIds: [] });
+      } else if (key === "escape" && !command && !document.querySelector("[data-viewer-filter-trial]")) {
+        dispatch({ type: "CLIP_SELECTION_SET", clipIds: [] });
+      }
     };
     window.addEventListener("keydown", handle, true);
     return () => window.removeEventListener("keydown", handle, true);

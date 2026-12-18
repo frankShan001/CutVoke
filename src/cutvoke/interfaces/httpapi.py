@@ -1720,6 +1720,20 @@ class HttpApi:
         if (method == "POST" and len(parts) == 5 and parts[:3] == ["api", "v1", "projects"]
                 and parts[4] == "interactive-frame"):
             project = self.service.get_project(parts[3])
+            expected = body.get("expectedRevision")
+            expected_sequence = body.get("expectedSequenceId")
+            guarded = expected is not None or expected_sequence is not None
+            if any(value is not None and (not isinstance(value, str) or not value or len(value) > 128)
+                   for value in (expected, expected_sequence)):
+                raise EditError(ErrorCode.INVALID_ARGUMENT, "invalid interactive preview snapshot")
+
+            def require_snapshot(candidate):
+                if ((expected is not None and expected != candidate.revision) or
+                        (expected_sequence is not None and expected_sequence != candidate.sequence.id)):
+                    raise EditError(ErrorCode.REVISION_CONFLICT,
+                                    "interactive preview snapshot is no longer current", retryable=True)
+
+            require_snapshot(project)
             edits = body.get("commands", [])
             allowed = {"effect.update", "effect.add", "effect.bypass", "clip.keyframe", "clip.audio", "caption.update"}
             if (not isinstance(edits, list) or len(edits) > 32 or
@@ -1766,12 +1780,23 @@ class HttpApi:
             size = dimensions(preview.sequence, maximum)
             fps = float(preview.sequence.fps.to_fraction())
             identity = self._preview_preparation.identity(preview)
-            digest = hashlib.sha256(json.dumps([identity, int(at * fps), size, bool(clip_id)]).encode()).hexdigest()[:32]
+            frame_key = [identity, int(at * fps), size, bool(clip_id)]
+            if guarded:
+                # Ordinary interactive identity omits editable captions. A
+                # rendered candidate can change them without changing the
+                # revision, and independent projects can reuse sequence IDs.
+                baked = bool(body.get("bakedTitles"))
+                captions = [caption.to_dict() for caption in preview.sequence.captions] if baked else []
+                # Raw time affects coverage, and renderer frame selection
+                # can differ from the legacy integer bucket near a boundary.
+                frame_key.extend(["reviewed-frame-v2", parts[3], project.revision, project.sequence.id,
+                                  at, baked, captions])
+            digest = hashlib.sha256(json.dumps(frame_key, sort_keys=guarded).encode()).hexdigest()[:32]
             name = f"frame_{digest}.png"
             metadata = {"size": size, "alpha": bool(clip_id)}
             cached = self.preview_cache.get(name, metadata, lambda p: Path(p).stat().st_size > 0)
             if not cached:
-                with self._frame_scheduler.slot(cancel, priority=-20):
+                with self._frame_scheduler.slot(cancel, priority=0 if guarded else -20):
                     temporary = str(self.preview_cache.path(name)) + "." + uuid.uuid4().hex + ".png"
                     try:
                         result = self.render.extract_frame(preview, at, temporary, size=size,
@@ -1785,6 +1810,8 @@ class HttpApi:
                     finally:
                         with contextlib.suppress(OSError):
                             os.remove(temporary)
+            if guarded:
+                require_snapshot(self.service.get_project(parts[3]))
             with self.preview_cache.pin(cached), open(cached, "rb") as frame:
                 return 200, {"__png__": frame.read()}
 

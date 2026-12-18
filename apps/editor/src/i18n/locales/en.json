@@ -1,4 +1,9 @@
 {
+  "试用黑白滤镜": "Try black-and-white filter",
+  "当前": "Current",
+  "试用": "Trial",
+  "无法生成滤镜预览": "Could not render the filter preview",
+  "正在准备滤镜预览…": "Preparing filter preview…",
   "导出已中断": "Export interrupted",
   "重试导出（不覆盖）": "Retry export without overwriting",
   "请先检查目标路径。若已存在文件，重试会选择新文件名。": "Check the destination first. If a file already exists, retrying will use a new filename.",
