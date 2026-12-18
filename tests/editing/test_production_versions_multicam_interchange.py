@@ -236,7 +236,9 @@ def test_fcpxml_unverified_or_complex_source_audio_is_rejected_explicitly(editin
     assert result["diagnostics"][-1]["code"]=="FCPXML_EMBEDDED_AUDIO_UNVERIFIED"
 
 
-def test_canvas_resize_preserves_auto_caption_and_scales_title_and_transform(editing,tmp_path):
+@pytest.mark.parametrize(("width", "height", "typography_scale"), [(320, 180, 1), (320, 270, 2)])
+def test_canvas_resize_preserves_proportional_typography_and_retains_mixed_aspect_policy(
+        editing, tmp_path, width, height, typography_scale):
     from cutvoke.domain.model import Caption
     service,store=editing
     source=tmp_path/"picture.png";Image.new("RGB",(160,90),(20,30,50)).save(source)
@@ -246,22 +248,38 @@ def test_canvas_resize_preserves_auto_caption_and_scales_title_and_transform(edi
     command(service,"track.add",{"trackId":"titles","kind":"text"})
     command(service,"clip.insert",{"trackId":"titles","clipId":"title","timelineStart":{"num":"0","den":"1"},
         "timelineEnd":{"num":"1","den":"1"},"text":{"content":"Title","fontSize":20,"x":.3,"y":.4,
-            "strokeWidth":2,"panelWidth":.8,"panelHeight":.2}})
+            "strokeWidth":2,"shadow":1,"outerStrokeWidth":3,"animGlow":4,
+            "blockShadowX":2,"blockShadowY":3,"panelWidth":.8,"panelHeight":.2}})
     project=service.get_project("production")
     project.sequence.captions=[Caption("automatic","Auto",Rational.of(0),Rational.of(1),fontSize=0),
-        Caption("explicit","Sized",Rational.of(0),Rational.of(1),fontSize=20)]
+        Caption("explicit","Sized",Rational.of(0),Rational.of(1),fontSize=20, strokeWidth=2, shadow=1)]
     store.commit(project)
-    command(service,"sequence.configure",{"width":320,"height":180,"reframe":"contain"})
+    command(service,"sequence.configure",{"width":width,"height":height,"reframe":"contain"})
     project=service.get_project("production")
-    assert [caption.fontSize for caption in project.sequence.captions] == [0,40]
-    assert project.sequence.tracks[0].clips[0].transform()["position"] == {"x":40,"y":20}
+    assert [caption.fontSize for caption in project.sequence.captions] == [0,20 * typography_scale]
+    explicit = project.sequence.captions[1]
+    assert (explicit.strokeWidth, explicit.shadow) == (2 * typography_scale, typography_scale)
+    assert project.sequence.tracks[0].clips[0].transform()["position"] == {"x":40,"y":height//9}
     text=project.sequence.tracks[1].clips[0].effects_by_id("cutvoke.text")[0]["params"]
-    assert text["fontSize"]==40 and text["strokeWidth"]==4
+    assert (text["fontSize"], text["strokeWidth"], text["shadow"],
+            text["outerStrokeWidth"], text["animGlow"]) == tuple(
+                value * typography_scale for value in (20, 2, 1, 3, 4))
+    assert (text["blockShadowX"], text["blockShadowY"]) == (
+        (2, 3) if typography_scale == 1 else (4, 9))
     assert (text["x"],text["y"],text["panelWidth"],text["panelHeight"]) == (.3,.4,.8,.2)
     output=RenderService().extract_frame(project,.5,str(tmp_path/"text-resized.png"))
-    assert Image.open(output).size==(320,180)
+    assert Image.open(output).size==(width,height)
     command(service,"history.undo")
-    assert [caption.fontSize for caption in service.get_project("production").sequence.captions] == [0,20]
+    restored = service.get_project("production")
+    assert (restored.sequence.width, restored.sequence.height) == (160, 90)
+    assert restored.sequence.tracks[0].clips[0].transform()["position"] == {"x":20,"y":10}
+    assert [caption.fontSize for caption in restored.sequence.captions] == [0,20]
+    assert restored.sequence.tracks[1].clips[0].effects_by_id("cutvoke.text")[0]["params"]["fontSize"] == 20
+    command(service, "sequence.duplicate", {"width": width, "height": height, "reframe": "cover"})
+    versioned = service.get_project("production")
+    assert len(versioned.sequences) == 2
+    assert [caption.fontSize for caption in versioned.sequence.captions] == [0, 20 * typography_scale]
+    assert [caption.fontSize for caption in versioned.sequences[0].captions] == [0, 20]
 
 
 def test_nested_sequence_version_rebuilds_ids_layout_references_and_reframes_baked_pixels(editing,tmp_path):
@@ -283,3 +301,47 @@ def test_nested_sequence_version_rebuilds_ids_layout_references_and_reframes_bak
     frame=RenderService().extract_frame(project,.5,str(tmp_path/"nested-portrait.png"))
     result=Image.open(frame).convert("RGB")
     assert result.size==(72,128) and result.getpixel((36,64))[2]>200
+
+
+def test_same_aspect_resize_preserves_raster_typography_proportions(editing, tmp_path):
+    """Keep the raster oracle, not just the stored style, on both text paths."""
+    from cutvoke.domain.model import Caption
+
+    service, store = editing
+    src = tmp_path / "solid.png"
+    Image.new("RGB", (540, 960), "#181818").save(src)
+    command(service, "sequence.configure", {"width": 540, "height": 960, "reframe": "contain"})
+    add_clip(service, "main", src, "media", 2)
+    command(service, "clip.insert", {
+        "trackId": "titles", "createTrackKind": "text", "clipId": "title",
+        "timelineStart": Rational.of(0).to_json(), "timelineEnd": Rational.of(1).to_json(),
+        "text": {"content": "HHHH HHHH", "fontSize": 56, "x": .5, "y": .5, "align": "center",
+                 "strokeWidth": 2, "shadow": 1, "outerStrokeWidth": 2, "animGlow": 4,
+                 "blockShadowX": 3, "blockShadowY": 2},
+    })
+    project = service.get_project("production")
+    project.sequence.captions = [
+        Caption("ordinary", "HHHH HHHH", Rational.of(1), Rational.of(2), fontSize=56, x=.5, y=.5,
+                align="center", strokeWidth=2, shadow=1),
+    ]
+    store.commit(project)
+    renderer = RenderService()
+
+    def raster_widths(tag):
+        project = service.get_project("production")
+        widths = []
+        for time in (.5, 1.5):
+            frame = renderer.extract_frame(project, time, str(tmp_path / f"{tag}-{time}.png"))
+            gray = np.asarray(Image.open(frame).convert("L"))
+            columns = np.nonzero(gray > 150)[1]
+            assert columns.size > 100
+            assert abs((columns.min() + columns.max() + 1) / 2 - gray.shape[1] / 2) <= 3
+            widths.append(int(columns.max() - columns.min() + 1))
+        return widths
+
+    original = raster_widths("original")
+    command(service, "sequence.configure", {"width": 360, "height": 640, "reframe": "contain"})
+    shrunk = raster_widths("shrunk")
+    assert all(.63 < small / large < .70 for small, large in zip(shrunk, original))
+    command(service, "history.undo")
+    assert raster_widths("restored") == original
