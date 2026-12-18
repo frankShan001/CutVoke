@@ -15,6 +15,8 @@
 [![frankShan001/CutVoke MCP server](https://glama.ai/mcp/servers/frankShan001/CutVoke/badges/score.svg)](https://glama.ai/mcp/servers/frankShan001/CutVoke)
 [![FFmpeg](https://img.shields.io/badge/Engine-FFmpeg-007808?logo=ffmpeg&logoColor=white)](https://ffmpeg.org/)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-frankshan001-cutvoke-137b1b53/badge.svg)](https://www.tensorblock.co/mcp/servers/github-frankshan001-cutvoke-137b1b53)
+
 [**English**](README.md) | [**简体中文**](README.zh-CN.md)
 
 [Download Desktop App](https://github.com/frankShan001/CutVoke/releases) · [What's New in v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) · [Editing Toolkit](#the-editing-toolkit) · [Watch Showcases](examples/showcases/) · [Connect AI Agents](docs/user/LOCAL_DELIVERY_MCP.md) · [Contribute Effects](CONTRIBUTING.md) · [Save your own effect preset](effects/README.md#create-while-editing-no-development-setup) · [Docs](https://frankshan001.github.io/CutVoke/) · [FAQ](#faq)
