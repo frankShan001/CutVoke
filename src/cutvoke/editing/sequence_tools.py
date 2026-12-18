@@ -20,6 +20,11 @@ def configure(sequence, payload):
     if not isinstance(name, str) or len(name) > 200:
         raise ValueError("Sequence name must be a string of at most 200 characters")
     rx, ry = width / sequence.width, height / sequence.height
+    same_aspect = width * sequence.height == height * sequence.width
+    # Title and caption rasterizers already scale 1080-reference typography
+    # with the output height. Proportional canvas changes must not apply
+    # that same scale again when writing the authored style.
+    # Preserve the existing policy for aspect-ratio changes.
     for track in sequence.tracks:
         for clip in track.clips:
             if clip.motion_path:
@@ -33,7 +38,7 @@ def configure(sequence, payload):
                 link['scale']=link.get('scale',1)*target_ratio/source_ratio
                 link['offset']=link.get('offset',0)*target_ratio
             for effect in clip.effects:
-                if effect.get("effectId") == "cutvoke.text":
+                if not same_aspect and effect.get("effectId") == "cutvoke.text":
                     params = effect.get("params", {})
                     for key, maximum, minimum in (("fontSize", 200, 8), ("strokeWidth", 8, 0),
                             ("outerStrokeWidth", 16, 0), ("animGlow", 24, 0)):
@@ -48,11 +53,12 @@ def configure(sequence, payload):
             for key, ratio in (("x", rx), ("y", ry)):
                 for frame in clip.keyframes.get(key, []):
                     frame.value *= ratio
-    for caption in sequence.captions:
-        if caption.fontSize > 0:
-            caption.fontSize = max(1, min(500, round(caption.fontSize * min(rx, ry))))
-        caption.strokeWidth = max(0, min(20, round(caption.strokeWidth * min(rx, ry))))
-        caption.shadow = max(0, min(12, round(caption.shadow * min(rx, ry))))
+    if not same_aspect:
+        for caption in sequence.captions:
+            if caption.fontSize > 0:
+                caption.fontSize = max(1, min(500, round(caption.fontSize * min(rx, ry))))
+            caption.strokeWidth = max(0, min(20, round(caption.strokeWidth * min(rx, ry))))
+            caption.shadow = max(0, min(12, round(caption.shadow * min(rx, ry))))
     sequence.width, sequence.height, sequence.fps = width, height, fps
     sequence.reframe, sequence.name = mode, name
 
