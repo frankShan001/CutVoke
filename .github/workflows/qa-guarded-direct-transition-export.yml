@@ -1,0 +1,183 @@
+name: "QA: guarded direct transition export"
+on:
+  push:
+    branches: [qa/direct-transition-export-242]
+permissions:
+  contents: read
+jobs:
+  direct-render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 28878390f7b31ca605bf45a651818ebe56fd303c
+          persist-credentials: false
+          lfs: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.12'
+      - name: Install source and report media tool
+        run: |
+          [[ $(git rev-parse HEAD) == 28878390f7b31ca605bf45a651818ebe56fd303c ]]
+          command -v ffmpeg
+          command -v ffprobe
+          ffmpeg -version | sed -n '1p'
+          python -m pip install -e .
+      - name: Render and decode synthetic production export under guard
+        env:
+          OMP_NUM_THREADS: '2'
+          OPENBLAS_NUM_THREADS: '2'
+        run: |
+          cat > "${RUNNER_TEMP}/cutvoke-direct-qa.py" <<'PY'
+          import json
+          import os
+          import signal
+          import subprocess
+          import sys
+          import time
+          from array import array
+          from pathlib import Path
+
+          from cutvoke.domain.model import AssetReference, Caption, Clip, Project, Rational, Sequence, Track
+          from cutvoke.rendering.render import RenderService
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "cutvoke-direct-transition"
+          out = root / "actual.mp4"
+
+          def ffmpeg(*args, timeout=55):
+              return subprocess.run(
+                  ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *map(str, args)],
+                  check=True, capture_output=True, timeout=timeout).stdout
+
+          def prepare():
+              root.mkdir()
+              for i, hue in enumerate((0, 120, 240)):
+                  ffmpeg("-filter_threads", "2", "-f", "lavfi", "-i",
+                         "testsrc2=s=1080x1920:r=30:d=12", "-vf", f"hue=h={hue}",
+                         "-c:v", "libx264", "-preset", "ultrafast", "-threads", "2",
+                         "-g", "60", "-pix_fmt", "yuv420p", root / f"track{i}.mp4")
+              ffmpeg("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=30",
+                     "-ac", "2", "-c:a", "pcm_s16le", root / "audio.wav")
+
+          def render():
+              class ExactInputRenderer(RenderService):
+                  def _run_ffmpeg(self, sequence, graph, inputs, *args, **kwargs):
+                      assert [Path(p).name for p in inputs] == [
+                          "track0.mp4", "track1.mp4", "track2.mp4", "audio.wav", "track0.mp4", "track1.mp4"]
+                      assert self._render_ctx.unseeked_handle_input_start == 4
+                      for index in [4, 5]:
+                          assert f"[{index}:v]trim=start=11.000000:duration=0.600000" in graph
+                          assert f"[{index}:a]" not in graph
+                      assert "[3:a]" in graph
+                      print(json.dumps({"decoderSlots": [Path(p).name for p in inputs]}), flush=True)
+                      return super()._run_ffmpeg(sequence, graph, inputs, *args, **kwargs)
+
+              rat = Rational.of
+              clips = [
+                  Clip(id=f"clip{i}", asset_ref=AssetReference(f"clip{i}", str(root / f"track{i}.mp4")),
+                       timeline_start=rat(10*i), timeline_end=rat(10*(i+1)), source_start=rat(1),
+                       effects=[] if i == 0 else [{
+                           "effectId": "cutvoke.transition.crossfade", "version": "1.0.0",
+                           "params": {"duration": 0.6},
+                       }])
+                  for i in range(3)
+              ]
+              audio = Clip(id="mix", asset_ref=AssetReference("mix", str(root / "audio.wav")),
+                           timeline_start=rat(0), timeline_end=rat(30), source_start=rat(0))
+              sequence = Sequence(id="sequence", width=1080, height=1920, fps=rat(30),
+                                  tracks=[Track(id="video", kind="video", clips=clips),
+                                          Track(id="audio", kind="audio", clips=[audio])],
+                                  captions=[Caption(id="cue", text="Synthetic transition check",
+                                                    start=rat(2), end=rat(4))])
+              project = Project(schema_version="1.0", project_id="guarded-direct-export",
+                                revision="1", sequence=sequence)
+              service = ExactInputRenderer(gpu_effects=False)
+              service.gpu_acceleration = False
+              started = time.monotonic()
+              first = []
+              def progress(update):
+                  if update.get("processedSeconds", 0) > 0 and not first:
+                      first.append(time.monotonic() - started)
+                      print(json.dumps({"firstPositiveProgressSeconds": first[0]}), flush=True)
+              result = service.render(project, str(out), quality="low", progress_callback=progress)
+              assert result["width"] == 1080 and result["height"] == 1920 and result["has_audio"]
+              assert abs(result["duration"] - 30) < .08
+              print(json.dumps({"productionReport": result}, default=str), flush=True)
+
+          def rss_tree(pid):
+              pending, seen, size = [pid], set(), 0
+              while pending:
+                  child = pending.pop()
+                  if child in seen:
+                      continue
+                  seen.add(child)
+                  try:
+                      status = Path(f"/proc/{child}/status").read_text()
+                      size += int(next((line.split()[1] for line in status.splitlines()
+                                        if line.startswith("VmRSS:")), 0))
+                      for thread in Path(f"/proc/{child}/task").iterdir():
+                          try:
+                              pending.extend(int(c) for c in (thread / "children").read_text().split())
+                          except FileNotFoundError:
+                              pass
+                  except FileNotFoundError:
+                      pass
+              return size
+
+          def guard():
+              started = time.monotonic()
+              p = subprocess.Popen([sys.executable, __file__, "render"], start_new_session=True)
+              peak, reason = 0, None
+              try:
+                  while p.poll() is None:
+                      peak = max(peak, rss_tree(p.pid))
+                      if peak > 3_400_000:
+                          reason = "aggregate RSS cap (3,400,000 KiB)"
+                          break
+                      if time.monotonic() - started > 65:
+                          reason = "65 s wall cap"
+                          break
+                      time.sleep(.025)
+              finally:
+                  if p.poll() is None:
+                      os.killpg(p.pid, signal.SIGTERM)
+                      try:
+                          p.wait(4)
+                      except subprocess.TimeoutExpired:
+                          os.killpg(p.pid, signal.SIGKILL)
+                          p.wait()
+              print(json.dumps({"peakSampledRssKiB": peak, "wall": time.monotonic() - started,
+                                "returncode": p.returncode, "guard": reason}), flush=True)
+              assert reason is None and p.returncode == 0
+
+          def verify():
+              frames = ffmpeg("-threads", "2", "-i", out, "-map", "0:v:0",
+                              "-pix_fmt", "yuv420p", "-f", "framehash", "pipe:1",
+                              timeout=55).decode().splitlines()
+              hashes = [line.rsplit(",", 1)[-1].strip() for line in frames if not line.startswith("#")]
+              assert len(hashes) == 900, len(hashes)
+              # Both seams contain real, changing post-cut frames; no frozen
+              # output, early EOF, or accidental loss of either transition.
+              assert all(len(set(hashes[i:i+19])) >= 10 for i in (299, 599))
+              pcm = ffmpeg("-i", out, "-map", "0:a:0", "-ar", "48000", "-ac", "2",
+                           "-f", "s16le", "pipe:1")
+              samples = array("h", pcm)
+              count = len(samples) // 2
+              assert abs(count - 30 * 48000) <= 1024, count
+              assert all(max(abs(v) for v in samples[i*48000*2:(i*48000+1000)*2]) > 100
+                         for i in [1, 9, 10, 19, 20, 28])
+              print(json.dumps({"frames": len(hashes), "audioSamplesPerChannel": count,
+                                "seamHashes": {i: hashes[i] for i in (299,300,317,599,600,617)}}))
+
+          if len(sys.argv) == 2:
+              render()
+          else:
+              cpus = sorted(os.sched_getaffinity(0))[:6]
+              os.sched_setaffinity(0, cpus)
+              print(json.dumps({"affinity": cpus}), flush=True)
+              prepare()
+              guard()
+              verify()
+          PY
+          timeout --kill-after=8s 5m python -u "${RUNNER_TEMP}/cutvoke-direct-qa.py"
