@@ -26,6 +26,7 @@ import { findClipById, hasVideoCoverageAt, playbackEndSecs, rationalSeconds, sec
 import { RatioIcon } from "./playerIcons";
 import { usePreviewFrame } from "./usePreviewFrame";
 import { useReviewGuide } from "./useReviewGuide";
+import { useFilterTrial } from "./useFilterTrial";
 import { usePreviewPoster } from "./usePreviewPoster";
 import { useVideoHandoff } from "./useVideoHandoff";
 import { previewLoadSeekSite, recordPreviewPhase, seekPreviewVideo } from "../lib/previewSeekEvidence";
@@ -98,6 +99,11 @@ export function Player() {
   const [colorBeforeUrl, setColorBeforeUrl] = useState<string | null>(null);
   const [colorBeforeState, setColorBeforeState] = useState<"idle" | "loading" | "ok" | "error">("idle");
   const colorBeforeUrlRef = useRef<string | null>(null);
+  const filterTrial = useFilterTrial(state, dispatch, playing, showColorBefore);
+  const filterTrialGroup = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (filterTrial.open) filterTrialGroup.current?.focus();
+  }, [filterTrial.open]);
   const [loopIn, setLoopIn] = useState<number | null>(null);
   const [loopOut, setLoopOut] = useState<number | null>(null);
 
@@ -894,6 +900,7 @@ export function Player() {
   };
   togglePlayRef.current = () => {
     const wasPlaying = playingRef.current;
+    if (!wasPlaying && filterTrial.open) filterTrial.close();
     window.dispatchEvent(new Event(CANCEL_AUDITION_EVENT));
     // Cancelling an active audition has already performed the requested pause.
     if (wasPlaying && !playingRef.current) {
@@ -1120,12 +1127,16 @@ export function Player() {
           {!state.opening && currentId && !showColorBefore && mode === "video" ? <InteractiveScene playing={playing} onReady={setNativeReady} /> : null}
           {!state.opening && currentId ? <InteractiveAudio playing={playing} transportMode={mode} onReady={setNativeAudioReady} playbackClock={audioPlaybackClock} onClockSource={onNativeAudioClock} onPositionSource={onNativeAudioPosition} /> : null}
           <InteractionStatus />
-          <TransformCanvasOverlay />
-          <MaskCanvasOverlay />
-          <StickerCanvasOverlay />
-          <CropCanvasOverlay />
-          {state.project && !hasLayerGraph(state.project.sequence) ? <TitleCanvasOverlay /> : null}
-          <CaptionCanvasOverlay />
+          {filterTrial.url ? <img className="player__filter-trial-frame" src={filterTrial.url}
+            alt={filterTrial.candidate ? tr("试用") : tr("当前")} draggable={false} /> : null}
+          <div className="player__editable-overlays" inert={!!filterTrial.url}>
+            <TransformCanvasOverlay />
+            <MaskCanvasOverlay />
+            <StickerCanvasOverlay />
+            <CropCanvasOverlay />
+            {state.project && !hasLayerGraph(state.project.sequence) ? <TitleCanvasOverlay /> : null}
+            <CaptionCanvasOverlay />
+          </div>
           {review.shown && review.guide ? (
             <svg className="player__title-safe-area" viewBox={`0 0 ${canvasWidth} ${canvasHeight}`}
               preserveAspectRatio="xMidYMid meet" role="img" aria-label={tr("仅预览参考线")}>
@@ -1195,6 +1206,22 @@ export function Player() {
         </div>
       ) : null}
 
+      {filterTrial.open ? (
+        <div className="player__filter-trial" role="dialog" aria-label={tr("试用黑白滤镜")}
+          data-viewer-filter-trial="" tabIndex={-1} ref={filterTrialGroup}>
+          {!filterTrial.ready ? <span role={filterTrial.failed ? "alert" : "status"}>
+            {filterTrial.failed ? tr("无法生成滤镜预览") : tr("正在准备滤镜预览…")}
+          </span> : <>
+            <button type="button" className={`player__safe-toggle ${!filterTrial.candidate ? "player__safe-toggle--on" : ""}`}
+              aria-pressed={!filterTrial.candidate} onClick={() => filterTrial.setCandidate(false)}>{tr("当前")}</button>
+            <button type="button" className={`player__safe-toggle ${filterTrial.candidate ? "player__safe-toggle--on" : ""}`}
+              aria-pressed={filterTrial.candidate} onClick={() => filterTrial.setCandidate(true)}>{tr("试用")}</button>
+          </>}
+          <button type="button" className="player__safe-toggle" disabled={!filterTrial.ready || !filterTrial.candidate}
+            onClick={() => void filterTrial.apply()}>{tr("应用")}</button>
+          <button type="button" className="player__safe-toggle" onClick={() => filterTrial.close(true)}>{tr("取消")}</button>
+        </div>
+      ) : null}
       <div className="player-controls">
         <button className="player__iconbtn" onClick={stop} title={tr("回到开头")} aria-label={tr("回到开头")}>
           <SkipBack size={16} />
@@ -1261,6 +1288,11 @@ export function Player() {
             : tr("先选中有滤镜或调色效果的片段，并把播放头移到该片段内")}>
           {showColorBefore ? tr("调色前") : tr("前后对比")}
         </button>
+        {filterTrial.available ? <button type="button" className="player__safe-toggle"
+          ref={filterTrial.trigger} aria-expanded={filterTrial.open}
+          onClick={() => filterTrial.open ? filterTrial.close(true) : filterTrial.start()}>
+          {tr("试用黑白滤镜")}
+        </button> : null}
         {showColorBefore && colorBeforeState === "error" ? (
           <span className="player__compare-error" role="alert">{tr("调色前预览失败")}</span>
         ) : null}

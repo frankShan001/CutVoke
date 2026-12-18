@@ -713,3 +713,33 @@
 .player__interactive-status button { pointer-events:auto; }
 
 .player__edit-status { position:absolute;right:8px;top:8px;z-index:8;display:flex;gap:6px;align-items:center;background:var(--panel-bg);font-size:12px;border-radius:4px;padding:3px 6px; }
+
+.player__editable-overlays { display: contents; }
+.player__filter-trial-frame {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--video-bg);
+}
+.player__filter-trial {
+  position: absolute;
+  inset-inline-end: 14px;
+  bottom: 58px;
+  z-index: 30;
+  max-width: calc(100% - 28px);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  background: var(--bg-2);
+  color: var(--text);
+  border: 1px solid var(--border-strong, var(--border));
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  font-size: 11px;
+}
+.player__filter-trial:focus-visible { outline: 1px solid var(--accent); }

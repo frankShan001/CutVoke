@@ -1,4 +1,9 @@
 {
+  "试用黑白滤镜": "Probar filtro en blanco y negro",
+  "当前": "Actual",
+  "试用": "Prueba",
+  "无法生成滤镜预览": "No se pudo crear la vista previa del filtro",
+  "正在准备滤镜预览…": "Preparando la vista previa del filtro…",
   "导出已中断": "Exportación interrumpida",
   "重试导出（不覆盖）": "Reintentar exportación sin sobrescribir",
   "请先检查目标路径。若已存在文件，重试会选择新文件名。": "Comprueba primero el destino. Si ya existe un archivo, al reintentar se usará un nombre nuevo.",
