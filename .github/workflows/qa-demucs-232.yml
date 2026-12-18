@@ -1,4 +1,4 @@
-name: "QA: real CutVoke CPU stem separation"
+name: "QA: resolve Demucs 4.1 without changing lock revision"
 on:
   push:
     branches: [qa/demucs-232]
@@ -6,104 +6,40 @@ on:
 permissions:
   contents: read
 jobs:
-  intel-source-lock:
-    name: Intel macOS 3.12 (${{ matrix.label }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - ref: 5f8c9fa9d1fd71170340a2e58fb9b0046a78a536
-            label: candidate with CMake compatibility flag
-            demucs: '4.1.0'
-    runs-on: macos-15-intel
-    timeout-minutes: 26
-    env:
-      CMAKE_POLICY_VERSION_MINIMUM: '3.5'
-      UV_PYTHON_DOWNLOADS: never
-      UV_NO_CACHE: '1'
-      OMP_NUM_THREADS: '2'
-      OPENBLAS_NUM_THREADS: '2'
+  lock-diff:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ matrix.ref }}
+          ref: 5b7af81f65e532884a7e3fa456de6889a558e221
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: '3.12'
-      - name: Install and import the exact Intel separation dependencies
-        env:
-          EXPECT_DEMUCS: ${{ matrix.demucs }}
+      - name: Inspect candidate without a repository change
         run: |
-          test "$(uname -m)" = x86_64
-          git rev-parse HEAD
-          git hash-object uv.lock
-          df -Pk "$RUNNER_TEMP"
-          test "$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')" -ge 8388608
-          command -v cargo
-          cmake --version | sed -n '1p'
-          python -m pip install --only-binary=:all: uv==0.12.22
-          uv sync --locked --no-dev --extra separation
-          uv run --locked --no-dev --extra separation python -c 'import os,numpy,demucs,torch,torchaudio; from importlib.metadata import version; assert version("demucs")==os.environ["EXPECT_DEMUCS"]; print({n:version(n) for n in ("demucs","torch","torchaudio","numpy")}); assert torch.from_numpy(numpy.ones((2,3),dtype=numpy.float32)).numpy().sum()==6'
-          git diff --exit-code -- uv.lock pyproject.toml
-      - name: Restore project-pinned native Intel FFmpeg
-        id: ffmpeg
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: .artifacts/portable-ffmpeg
-          key: ffmpeg-macos-x64-${{ hashFiles('apps/desktop/ffmpeg-sources.json', 'tools/build/build_ffmpeg_unix.sh', 'tools/build/prepare_ffmpeg_sources.py') }}
-      - name: Verify cached tool hashes and architecture
-        env:
-          CACHE_HIT: ${{ steps.ffmpeg.outputs.cache-hit }}
-        run: |
-          test "$CACHE_HIT" = true
+          python -m pip install --only-binary=:all: uv==0.12.21
           python - <<'PY'
           from pathlib import Path
-          import hashlib, json, os
-          root = Path(".artifacts/portable-ffmpeg").resolve()
-          manifest = json.loads((root / "SHA256.json").read_text())
-          for tool in ("ffmpeg", "ffprobe"):
-              rel = "bin/" + tool
-              assert hashlib.sha256((root / rel).read_bytes()).hexdigest() == manifest[rel]
-          with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as fd:
-              print(root / "bin", file=fd)
+          p=Path("pyproject.toml")
+          s=p.read_text()
+          assert s.count("demucs==4.0.1")==1
+          p.write_text(s.replace("demucs==4.0.1","demucs==4.1.0"))
           PY
-          file .artifacts/portable-ffmpeg/bin/{ffmpeg,ffprobe}
-      - name: Verify real htdemucs CPU WAV outputs
-        timeout-minutes: 5
-        run: |
-          ffmpeg -version | sed -n '1p'
-          ffprobe -version | sed -n '1p'
-          cat > "$RUNNER_TEMP/cutvoke_separation_smoke.py" <<'PY'
-          import hashlib, json, math, struct, subprocess, tempfile, wave
-          from importlib.metadata import version
+          uv lock
+          uv lock --check
+          python - <<'PY'
+          import subprocess, tomllib
           from pathlib import Path
-          from cutvoke.rendering.audio_separation import separate_audio
-          assert version("demucs") == "4.1.0", version("demucs")
-          with tempfile.TemporaryDirectory() as tmp:
-              root = Path(tmp)
-              src = root / "fixture.wav"
-              sr = 44100
-              frames = []
-              for i in range(sr * 3):
-                  t = i / sr
-                  l = int(7000 * math.sin(2*math.pi*220*t) * (0.3 + 0.7 * (math.sin(2*math.pi*2*t)**2)))
-                  r = int(5000 * math.sin(2*math.pi*329.63*t) + 1800 * math.sin(2*math.pi*80*t))
-                  frames.append(struct.pack("<hh", l, r))
-              with wave.open(str(src), "wb") as out:
-                  out.setparams((2, 2, sr, 0, "NONE", ""))
-                  out.writeframes(b"".join(frames))
-              original = hashlib.sha256(src.read_bytes()).hexdigest()
-              result = separate_audio(str(src), str(root / "stems"), device="cpu", stems="vocals")
-              assert result["engine"] == "demucs" and result["device"] == "cpu" and result["model"] == "htdemucs", result
-              assert set(result["stems"]) == {"vocals", "no_vocals"}, result
-              assert hashlib.sha256(src.read_bytes()).hexdigest() == original
-              for name, item in result["stems"].items():
-                  assert abs(item["duration"] - 3) < .05, item
-                  data = subprocess.check_output(["ffmpeg", "-v", "error", "-i", item["path"], "-f", "f32le", "-acodec", "pcm_f32le", "-ar", str(sr), "-ac", "2", "-"])
-                  assert len(data) == 3 * sr * 2 * 4, (name, len(data))
-                  rms = math.sqrt(sum(s*s for (s,) in struct.iter_unpack("<f",data))/(len(data)//4))
-                  assert math.isfinite(rms) and rms > 1e-7, (name,rms)
-                  print(json.dumps({"stem":name, "duration":item["duration"], "rms":rms}))
+          a=tomllib.loads(subprocess.check_output(["git","show","HEAD:uv.lock"],text=True))
+          b=tomllib.loads(Path("uv.lock").read_text())
+          assert a["revision"] == b["revision"] == 3
+          keys=lambda d: {(p["name"],p["version"]) for p in d["package"]}
+          old,new=keys(a),keys(b)
+          assert ("demucs","4.1.0") in new and ("demucs","4.0.1") not in new
+          print("removed", sorted(old-new)); print("added", sorted(new-old))
           PY
-          uv run --locked --no-dev --extra separation python "$RUNNER_TEMP/cutvoke_separation_smoke.py"
+          git hash-object uv.lock
+          git diff --no-ext-diff --no-color --stat
+          git diff --no-ext-diff --no-color -- uv.lock pyproject.toml
