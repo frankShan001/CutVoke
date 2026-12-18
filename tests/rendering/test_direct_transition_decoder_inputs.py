@@ -2,6 +2,7 @@
 
 import re
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -149,14 +150,30 @@ def test_direct_product_render_keeps_exact_decoded_frames_and_audio(project, tmp
             kwargs["isolate_transition_handles"] = False
             return super()._compile(*args, **kwargs)
 
+    observed_inputs = []
+
+    class CapturingRenderer(RenderService):
+        def _run_ffmpeg(self, sequence, graph, input_paths, *args, **kwargs):
+            # The later independent audio verification recompiles a separate
+            # graph and resets the thread-local state. Observe the actual
+            # production video command before that reference render.
+            observed_inputs.append((
+                self._render_ctx.unseeked_handle_input_start,
+                [Path(path).name for path in input_paths],
+            ))
+            return super()._run_ffmpeg(sequence, graph, input_paths, *args, **kwargs)
+
     legacy = SharedDecoderReference(gpu_effects=False)
     legacy.gpu_acceleration = False
-    candidate = _render_service()
+    candidate = CapturingRenderer(gpu_effects=False)
+    candidate.gpu_acceleration = False
     baseline_file = tmp_path / "shared.mp4"
     candidate_file = tmp_path / "isolated.mp4"
     baseline = legacy.render(project, str(baseline_file), quality="low")
     isolated = candidate.render(project, str(candidate_file), quality="low")
-    assert candidate._render_ctx.unseeked_handle_input_start == 2
+    assert observed_inputs and observed_inputs[0] == (
+        2, ["picture with audio.mkv", "separate.wav",
+            "picture with audio.mkv", "picture with audio.mkv"])
     assert baseline["has_audio"] and isolated["has_audio"]
     assert abs(isolated["duration"] - 3.0) < 0.11
 
