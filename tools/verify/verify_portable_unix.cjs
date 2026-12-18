@@ -70,6 +70,133 @@ async function mcp(config, env) {
   }
   return { rpc, call, close: async () => { child.stdin.end(); assert.equal(await exited(child), 0); } };
 }
+async function openCaptionDomain(page) {
+  const show = page.getByRole("button", { name: "显示素材面板", exact: true });
+  if (await show.isVisible()) await show.click();
+  await page.getByRole("tablist", { name: "创作域" }).getByRole("tab", { name: "字幕", exact: true }).click();
+}
+async function verifyPackagedLeaseReview({ page, api, reviewer, projectId }) {
+  const route = "projects/" + projectId;
+  const current = () => api(route);
+  const events = async () => (await api(route + "/events?since=0")).events;
+  const owner = "portable-range-agent";
+  const commandId = "portable-review-agent-caption";
+  const agentCaption = "agent-review-caption";
+  const agentText = "Agent 提交的审看字幕";
+  const humanText = "人工接管后改写原字幕";
+  const initial = await current();
+  const seek = page.getByRole("slider", { name: "时间线播放头", exact: true });
+  const player = page.locator(".player__play");
+  const video = page.locator("video.player__video");
+  await expect(video).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => video.evaluate(v => v.readyState), { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+  const lease = (await reviewer.call("edit_lock", { projectId, action: "acquire", owner, ttlSeconds: 300 })).lease.leaseId;
+  const committed = await reviewer.call("command_apply", { projectId, type: "caption.add", commandId,
+    expectedRevision: initial.revision, editLeaseId: lease, actorId: owner,
+    payload: { captionId: agentCaption, text: agentText, start: { num: 1, den: 1 }, end: { num: 5, den: 2 } } });
+  const agentProject = await current();
+  assert.equal(committed.revision, agentProject.revision);
+  assert.notEqual(agentProject.revision, initial.revision);
+  const agentEvents = await events();
+  const notice = page.locator(".agent-edit-lock");
+  await expect(notice).toContainText(owner, { timeout: 15_000 });
+  const review = notice.getByRole("button", { name: "查看本次租约的修改", exact: true });
+  await review.press("Space");
+  const panel = notice.getByRole("region", { name: "查看本次租约的修改" });
+  const range = panel.getByRole("button", { name: "播放 · 画面 · 0:01.000 – 0:02.500", exact: true });
+  await expect(range).toBeEnabled();
+  await expect(panel.getByRole("button", { name: /^播放 ·/ })).toHaveCount(1);
+
+  // Arm before Enter so a slow driver cannot miss the playing interval.
+  // A compositor callback from the active visible decoder is stronger
+  // evidence than a pressed button or a changed clock on its own.
+  const frameKey = "__cutvokePackagedReviewFrame";
+  await page.evaluate(key => {
+    const state = { seen: null, callback: 0, video: null, armed: true };
+    function tick() {
+      if (!state.armed || state.seen) return;
+      const source = document.querySelector("video.player__video");
+      if (source !== state.video) {
+        state.video?.cancelVideoFrameCallback(state.callback);
+        state.callback = 0;
+        state.video = source;
+      }
+      if (source && !state.callback) {
+        state.callback = source.requestVideoFrameCallback((_now, metadata) => {
+          state.callback = 0;
+          const playing = document.querySelector(".player__play")?.getAttribute("aria-pressed") === "true";
+          if (source === document.querySelector("video.player__video") && playing
+              && !source.paused && !source.seeking && source.readyState >= 2
+              && metadata.mediaTime >= 1 && metadata.mediaTime < 2.5) {
+            state.seen = { mediaTime: metadata.mediaTime, presentedFrames: metadata.presentedFrames };
+          }
+        });
+      }
+      state.raf = requestAnimationFrame(tick);
+    }
+    state.stop = () => {
+      state.armed = false;
+      cancelAnimationFrame(state.raf);
+      state.video?.cancelVideoFrameCallback(state.callback);
+    };
+    window[key] = state; tick();
+  }, frameKey);
+  let playingFrame;
+  try {
+    await range.press("Enter");
+    await expect.poll(() => page.evaluate(key => window[key]?.seen ?? null, frameKey),
+      { timeout: 15_000 }).not.toBeNull();
+    playingFrame = await page.evaluate(key => window[key].seen, frameKey);
+    assert.ok(playingFrame.presentedFrames > 0, JSON.stringify(playingFrame));
+    await expect.poll(async () => Number(await seek.getAttribute("aria-valuenow"))).toBe(2.5);
+    await expect(player).toHaveAttribute("aria-pressed", "false");
+    await expect(range).toBeEnabled();
+  } finally {
+    await page.evaluate(key => { window[key]?.stop(); delete window[key]; }, frameKey);
+  }
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(review).toBeFocused();
+  assert.deepEqual(await current(), agentProject, "review and audition cannot change project");
+  assert.deepEqual(await events(), agentEvents, "review and audition cannot append project events");
+  assert.equal((await api(route + "/edit-lock")).lease.leaseId, lease);
+
+  await notice.getByRole("button", { name: "接管编辑", exact: true }).click();
+  await notice.getByRole("button", { name: "确认接管", exact: true }).click();
+  await expect(notice).toHaveCount(0, { timeout: 15_000 });
+  assert.equal((await api(route + "/edit-lock")).locked, false);
+  assert.deepEqual(await current(), agentProject, "takeover itself must preserve the Agent edit");
+  const stale = await reviewer.rpc("tools/call", { name: "command_apply", arguments: {
+    projectId, type: "caption.update", commandId: "portable-review-stale-edit",
+    actorId: owner, editLeaseId: lease, expectedRevision: agentProject.revision,
+    payload: { captionId: agentCaption, text: "过期的 Agent 操作" },
+  } });
+  const rejection = JSON.parse(stale.content.find(item => item.type === "text").text);
+  assert.equal(stale.isError, true, JSON.stringify(rejection));
+  assert.equal(rejection.error.code, "EDIT_LEASE_INVALID");
+  assert.equal(rejection.error.committed, false);
+  assert.deepEqual(await current(), agentProject);
+
+  await openCaptionDomain(page);
+  await page.getByRole("button", { name: "选择字幕 caption", exact: true }).click();
+  const textbox = page.getByRole("textbox", { name: "编辑字幕文字", exact: true });
+  await textbox.fill(humanText);
+  await textbox.press("Control+Enter");
+  await expect.poll(async () => (await current()).sequence.captions.find(c => c.id === "caption")?.text).toBe(humanText);
+  const afterHuman = await current();
+  const sequence = structuredClone(agentProject.sequence);
+  sequence.captions.find(c => c.id === "caption").text = humanText;
+  assert.deepEqual(afterHuman.sequence, sequence, "only the distinct human caption may change");
+  const audit = (await events()).slice(agentEvents.length);
+  assert.deepEqual(audit.map(e => [e.type, e.actor.kind, e.actor.id]),
+    [["edit.lease.takenOver", "human", "web-editor"], ["project.changed", "human", "ui"]]);
+  assert.equal(audit[1].previousRevision, agentProject.revision);
+  assert.equal(audit[1].revision, afterHuman.revision);
+  assert.deepEqual(audit[1].changedEntities, [{ type: "caption", id: "caption", change: "updated" }]);
+  assert.deepEqual(agentEvents.filter(e => e.commandId === commandId).map(e => e.actor), [{ kind: "mcp", id: owner }]);
+  return { afterHuman, agentCaption, agentText, humanText, playingFrame, stopSeconds: 2.5, staleLease: rejection.error.code };
+}
+
 async function main() {
   assert.ok(["darwin", "linux"].includes(process.platform));
   const download = JSON.parse(fs.readFileSync(path.join(root, "dist/portable/download-info.json")));
@@ -364,6 +491,22 @@ async function main() {
     report.captionFonts = await verifyNativeCaptionFonts({ origin, engine, ffmpeg, out, env, dataPath: runtime.dataPath, assets: path.join(resources, "engine/_internal/cutvoke/assets") });
     report.checks.packagedCaptionColdExport = true;
     report.checks.threeShotTransitionClockAndPixels = true;
+    let reviewedHandoff;
+    if (target === "linux-x64") {
+      // Preserve the existing media/preview/export checks above. This same
+      // disposable GUI project now acquires a second, real stdio MCP lease.
+      await page.reload();
+      await page.getByRole("button", { name: `打开工程 ${projectId}`, exact: true }).click();
+      await expect(page.getByRole("heading", { name: "时间线", exact: true })).toBeVisible();
+      const reviewer = await mcp(config, env);
+      try {
+        await reviewer.rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {},
+          clientInfo: { name: "native-distribution-review", version: "1" } });
+        reviewedHandoff = await verifyPackagedLeaseReview({ page, api, reviewer, projectId });
+      } finally { await reviewer.close(); }
+      report.affectedRangeHandoff = reviewedHandoff;
+      report.checks.linuxPackagedAffectedRangeHandoffBeforeRestart = true;
+    }
     const before = await api(`projects/${projectId}`);
     const pid = runtime.processId;
     const duplicate = spawn(executable, [], { env: { ...env, CUTVOKE_DESKTOP_QA: "1", CUTVOKE_DESKTOP_QA_SHOW: "1" }, stdio: "ignore" });
@@ -378,6 +521,20 @@ async function main() {
     await expect(page.getByRole("dialog", { name: "欢迎使用 CutVoke" })).not.toBeVisible();
     assert.equal(await page.locator("html").getAttribute("lang"), "zh-CN");
     await page.getByRole("button", { name: `打开工程 ${projectId}`, exact: true }).click();
+    if (reviewedHandoff) {
+      const { afterHuman, agentCaption, agentText, humanText, ...evidence } = reviewedHandoff;
+      await expect(page.getByRole("heading", { name: "时间线", exact: true })).toBeVisible();
+      await expect(page.locator(".agent-edit-lock")).toHaveCount(0);
+      await openCaptionDomain(page);
+      const editor = page.getByRole("textbox", { name: "编辑字幕文字", exact: true });
+      for (const [id, text] of [[agentCaption, agentText], ["caption", humanText]]) {
+        await page.getByRole("button", { name: `选择字幕 ${id}`, exact: true }).click();
+        await expect(editor).toHaveValue(text);
+      }
+      assert.deepEqual(await api(`projects/${projectId}`), afterHuman);
+      assert.equal((await api(`projects/${projectId}/edit-lock`)).locked, false);
+      report.checks.linuxPackagedAffectedRangeHandoff = { ...evidence, persistedRevision: afterHuman.revision };
+    }
     const cache = await api("preview-cache");
     assert.ok(cache.directory.startsWith(path.join(data, "data")));
     report.previewCache = cache;
