@@ -15,6 +15,8 @@
 [![frankShan001/CutVoke MCP server](https://glama.ai/mcp/servers/frankShan001/CutVoke/badges/score.svg)](https://glama.ai/mcp/servers/frankShan001/CutVoke)
 [![FFmpeg](https://img.shields.io/badge/Engine-FFmpeg-007808?logo=ffmpeg&logoColor=white)](https://ffmpeg.org/)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-frankshan001-cutvoke-137b1b53/badge.svg)](https://www.tensorblock.co/mcp/servers/github-frankshan001-cutvoke-137b1b53)
+
 [**English**](README.md) | [**简体中文**](README.zh-CN.md)
 
 [下载桌面版](https://github.com/frankShan001/CutVoke/releases) · [v0.3.7 Preview 1 更新](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) · [剪辑武器库](#剪辑武器库) · [观看剪辑案例](examples/showcases/) · [接入 AI Agent](docs/user/agent-skill.zh-CN.md) · [贡献社区特效](CONTRIBUTING.zh-CN.md) · [保存自己的特效预设](docs/user/effect-contributing.zh-CN.md#边剪辑边创作无需开发环境) · [文档](https://frankshan001.github.io/CutVoke/) · [常见问题](#常见问题)
