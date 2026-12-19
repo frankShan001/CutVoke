@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import tempfile
 import threading
 import time
 import uuid
@@ -138,13 +139,18 @@ class DirectoryProjectStore(ProjectStore):
             self.close()
             raise
 
+    def _checked_live_database(self, root, project_id):
+        resolved, entry = _entry(root)
+        database = resolved / DATABASE
+        if (resolved != self.root or type(entry["version"]) is not int or
+                entry["projectId"] != project_id or
+                _database_identity(database) != self._database_identity):
+            raise ProjectFormatError("The registered project directory or database changed.")
+        return database
+
     def _live_catalogue_item(self, root, project_id):
         with self._lock:
-            resolved, entry = _entry(root)
-            if (resolved != self.root or type(entry["version"]) is not int or
-                    entry["projectId"] != project_id or
-                    _database_identity(resolved / DATABASE) != self._database_identity):
-                raise ProjectFormatError("The registered project directory or database changed.")
+            self._checked_live_database(root, project_id)
             with self._transaction(immediate=False):
                 row = self._conn.execute(
                     "SELECT schema_version FROM projects WHERE project_id=?", (project_id,),
@@ -152,6 +158,18 @@ class DirectoryProjectStore(ProjectStore):
                 if row != ("2",):
                     raise ProjectFormatError("Unsupported project schema.")
                 return next(item for item in super().list_projects() if item["id"] == project_id)
+
+    def _inspect_live_format(self, database, project_id):
+        from cutvoke.storage.project_format_migration import inspect_database
+        with tempfile.TemporaryDirectory(prefix="cutvoke-format-") as temporary:
+            snapshot = Path(temporary) / "snapshot.sqlite"
+            with self._lock:
+                if database != self._checked_live_database(database.parent, project_id):
+                    raise ProjectFormatError("The registered project directory or database changed.")
+                # Keep all I/O to the live DB inside SQLite's own VFS, then
+                # inspect the private snapshot with the original media context.
+                self.backup_to(str(snapshot))
+            return inspect_database(database, project_id, snapshot=snapshot)
 
     def _rebase(self):
         old = str(self.manifest.get("rootPath", self.root)).replace("\\", "/").rstrip("/")
@@ -396,6 +414,20 @@ class ProjectLibraryStore(ProjectStore):
         with self._lock:
             row = self._conn.execute("SELECT root FROM project_directories WHERE project_id=?", (project_id,)).fetchone()
         return Path(row[0]) if row else None
+
+    def inspect_recent_project_directory(self, project_id, root):
+        from cutvoke.storage.project_format_migration import inspect_directory
+        with self._directory_lock:
+            child = self._directories.get(project_id)
+            if child is None:
+                return inspect_directory(root)
+
+            def read_live(database, found_id):
+                if found_id != project_id:
+                    raise ProjectFormatError("The registered project directory or database changed.")
+                return child._inspect_live_format(database, project_id)
+
+            return inspect_directory(root, read_database=read_live)
 
     def _target(self, project_id):
         root = self.directory(project_id)

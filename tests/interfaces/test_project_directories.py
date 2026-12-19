@@ -3,6 +3,8 @@ import http.client
 import io
 import json
 from pathlib import Path
+import subprocess
+import sys
 import threading
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlencode
@@ -39,6 +41,37 @@ def request(port, method, path, value=None):
     result = json.loads(payload) if "application/json" in response.getheader("Content-Type", "") else payload
     connection.close()
     return response.status, result
+
+
+def test_recent_format_inspection_keeps_live_db_handles_and_token(folder_api, tmp_path, monkeypatch):
+    _, port, store = folder_api
+    created, _ = request(port, "POST", "/api/v1/projects", {"projectId": "recent"})
+    assert created == 201
+    root = store.directory("recent")
+    route = "/api/v1/projects/recent/format/inspect"
+    source = tmp_path / "fixture.png"
+    Image.new("RGB", (16, 16), "blue").save(source)
+    status, _ = request(port, "POST", "/api/v1/projects/recent/commands", {
+        "type": "clip.insert", "expectedRevision": "0", "commandId": "one",
+        "payload": {"sourcePath": str(source), "trackId": "v", "createTrackKind": "video",
+                    "timelineStart": {"num": 0, "den": 1}, "timelineEnd": {"num": 1, "den": 1}},
+    })
+    assert status == 200
+    # Keep the unmodified cold format reader in a different process; its raw
+    # snapshot reads must never close a live DB descriptor in the HTTP server.
+    expected = json.loads(subprocess.check_output([sys.executable, "-c",
+        "import json,sys; from cutvoke.storage.project_format_migration import inspect_directory; "
+        "print(json.dumps(inspect_directory(sys.argv[1])))", str(root)], timeout=15))
+    read_bytes = Path.read_bytes
+
+    def prohibit_raw_database(path):
+        assert not (path.parent == root and path.name.startswith("project-v2.sqlite")), path
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", prohibit_raw_database)
+    assert request(port, "POST", route, {}) == (200, expected)
+    assert request(port, "POST", route, {}) == (200, expected)
+    assert store.db_revision("recent") == "1"
 
 
 def test_profile_recipe_applies_to_folder_projects_and_keeps_legacy_recipe_local(folder_api, tmp_path):

@@ -27,6 +27,8 @@ def directory_endpoint(api, method, parts, body):
             raise ValueError("Open conversion from the project library")
         pid = parts[3]
         root = store.directory(pid)
+        if root is not None and parts[5] == "inspect":
+            return 200, store.inspect_recent_project_directory(pid, root)
         probe = inspect_directory(root) if root else inspect_database(store.legacy_source or store.path, pid)
         if parts[5] == "inspect":
             return 200, probe

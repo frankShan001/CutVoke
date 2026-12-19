@@ -175,9 +175,12 @@ def asset_refs(value):
             yield from asset_refs(item)
 
 
-def inspect_database(database, pid):
-    conn = readonly(database)
+def inspect_database(database, pid, *, snapshot=None):
+    # Only owned private SQLite backups are accepted as snapshot inputs.
+    # The source filename still resolves project media for the format token.
+    conn = readonly(database) if snapshot is None else sqlite3.connect(str(snapshot), isolation_level=None)
     try:
+        conn.execute('PRAGMA query_only=ON')
         conn.execute('BEGIN')
         current = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2_projects'").fetchone()
         table = 'cv2_projects' if current else 'projects'
@@ -194,7 +197,7 @@ def inspect_database(database, pid):
         conn.close()
 
 
-def inspect_directory(path):
+def inspect_directory(path, *, read_database=None):
     root = Path(path).expanduser().resolve()
     if root.name in (ENTRY, 'project.sqlite', V2_DATABASE):
         root = root.parent
@@ -208,7 +211,7 @@ def inspect_directory(path):
     database = 'project.sqlite' if version == 1 else V2_DATABASE
     if manifest.get('database') != database or manifest.get('state', 'ready') != 'ready':
         raise ProjectFormatError('Project directory is not ready')
-    result = inspect_database(root / database, manifest.get('projectId', ''))
+    result = (read_database or inspect_database)(root / database, manifest.get('projectId', ''))
     if result['sourceVersion'] != version:
         raise ProjectFormatError('Project entry/database version mismatch')
     return result | {'directory': str(root), 'database': str(root / database)}
