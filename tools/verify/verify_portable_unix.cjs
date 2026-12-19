@@ -75,7 +75,84 @@ async function openCaptionDomain(page) {
   if (await show.isVisible()) await show.click();
   await page.getByRole("tablist", { name: "创作域" }).getByRole("tab", { name: "字幕", exact: true }).click();
 }
-async function verifyPackagedLeaseReview({ page, api, reviewer, projectId }) {
+// Collect one independent observation per layer on mismatch. This does not
+// replace the original assertion, wait for a cache to expire, or retry writes.
+async function diagnosePackagedReviewRevision({ api, reviewer, projectId, commandId, agentCaption,
+  database, dataPath, backendPid, committed, observed }) {
+  const route = "projects/" + projectId;
+  const number = value => typeof value === "string" && /^\d+$/.test(value) ? Number(value) : null;
+  const snapshot = project => ({
+    revision: number(project?.revision),
+    hasAgentCaption: Boolean((project?.sequence ?? project?.sequences?.find(
+      sequence => sequence.id === project.activeSequenceId))?.captions?.some(caption => caption.id === agentCaption)),
+  });
+  const diagnostic = { receipt: number(committed.revision), firstHTTP: snapshot(observed) };
+  const record = async (name, read) => {
+    try { diagnostic[name] = await read(); }
+    catch { diagnostic[name] = { observationFailed: true }; }
+  };
+  await Promise.all([
+    record("mcp", async () => {
+      const identity = await reviewer.call("runtime", {});
+      const query = await reviewer.call("project_query", { projectId });
+      return { ...snapshot(query.project), sameCatalog: path.normalize(identity.dataPath) === path.normalize(dataPath) };
+    }),
+    record("sync", async () => {
+      const sync = await api(route + "/sync");
+      return { ...snapshot(sync.project), rowRevision: number(sync.revision) };
+    }),
+    record("httpEvents", async () => {
+      const { events } = await api(route + "/events?since=0");
+      return { count: events.length, receiptRevision: number(events.find(e => e.commandId === commandId)?.revision) };
+    }),
+    record("sqlite", async () => JSON.parse(execFileSync(process.env.CUTVOKE_VERIFY_PYTHON, ["-c", String.raw`
+import json, os, sqlite3, sys
+from pathlib import Path
+database, pid, project, command, caption = sys.argv[1:]
+database = Path(database).resolve()
+identity = database.stat()
+files = {"sameInode": 0, "otherInode": 0}
+try:
+    for fd in Path(f"/proc/{int(pid)}/fd").iterdir():
+        try:
+            target = os.readlink(fd).removesuffix(" (deleted)")
+            if target == str(database):
+                opened = fd.stat()
+                key = ("sameInode" if (opened.st_dev, opened.st_ino) ==
+                       (identity.st_dev, identity.st_ino) else "otherInode")
+                files[key] += 1
+        except OSError:
+            pass
+except OSError:
+    files = {"unavailable": True}
+def number(value):
+    return int(value) if value is not None and str(value).isdigit() else None
+with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=2) as connection:
+    connection.execute("PRAGMA query_only=ON")
+    connection.execute("BEGIN")
+    revision, project_json = connection.execute(
+        "SELECT revision, project_json FROM cv2_projects WHERE project_id=?", (project,)).fetchone()
+    document = json.loads(project_json)
+    sequence = document.get("sequence") or next(
+        s for s in document["sequences"] if s["id"] == document["activeSequenceId"]
+    )
+    matching = connection.execute(
+        "SELECT payload_json FROM cv2_events WHERE project_id=? AND event_id=?",
+        (project, "event_" + command,)).fetchone()
+    event = json.loads(matching[0]) if matching else {}
+print(json.dumps({
+    "rowRevision": number(revision), "embeddedRevision": number(document.get("revision")),
+    "hasAgentCaption": any(c.get("id") == caption for c in sequence.get("captions", [])),
+    "receiptRevision": number(event.get("revision")), "backendDescriptors": files,
+}))
+`, database, String(backendPid), projectId, commandId, agentCaption], {
+      encoding: "utf8", timeout: 5000, maxBuffer: 4096,
+    }))),
+  ]);
+  report.checks.linuxPackagedLeaseRevisionMismatch = diagnostic;
+}
+
+async function verifyPackagedLeaseReview({ page, api, reviewer, projectId, database, dataPath, backendPid }) {
   const route = "projects/" + projectId;
   const current = () => api(route);
   const events = async () => (await api(route + "/events?since=0")).events;
@@ -95,6 +172,10 @@ async function verifyPackagedLeaseReview({ page, api, reviewer, projectId }) {
     expectedRevision: initial.revision, editLeaseId: lease, actorId: owner,
     payload: { captionId: agentCaption, text: agentText, start: { num: 1, den: 1 }, end: { num: 5, den: 2 } } });
   const agentProject = await current();
+  if (committed.revision !== agentProject.revision) {
+    await diagnosePackagedReviewRevision({ api, reviewer, projectId, commandId, agentCaption,
+      database, dataPath, backendPid, committed, observed: agentProject });
+  }
   assert.equal(committed.revision, agentProject.revision);
   assert.notEqual(agentProject.revision, initial.revision);
   const agentEvents = await events();
@@ -502,7 +583,8 @@ async function main() {
       try {
         await reviewer.rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {},
           clientInfo: { name: "native-distribution-review", version: "1" } });
-        reviewedHandoff = await verifyPackagedLeaseReview({ page, api, reviewer, projectId });
+        reviewedHandoff = await verifyPackagedLeaseReview({ page, api, reviewer, projectId,
+          database: path.join(directory.directory, projectEntry.database), dataPath: runtime.dataPath, backendPid: runtime.processId });
       } finally { await reviewer.close(); }
       report.affectedRangeHandoff = reviewedHandoff;
       report.checks.linuxPackagedAffectedRangeHandoffBeforeRestart = true;
