@@ -1,4 +1,5 @@
 """Folder ownership through real HTTP streaming, Agent tools, and export queues."""
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import io
 import json
@@ -72,6 +73,40 @@ def test_recent_format_inspection_keeps_live_db_handles_and_token(folder_api, tm
     assert request(port, "POST", route, {}) == (200, expected)
     assert request(port, "POST", route, {}) == (200, expected)
     assert store.db_revision("recent") == "1"
+
+
+def test_recent_format_token_does_not_block_other_projects(folder_api, monkeypatch):
+    from cutvoke.storage import project_format_migration
+
+    _, port, _ = folder_api
+    for pid in ("recent", "other"):
+        assert request(port, "POST", "/api/v1/projects", {"projectId": pid})[0] == 201
+    entered, release = threading.Event(), threading.Event()
+    token = project_format_migration.database_token
+
+    def blocked_token(connection, pid, database):
+        if pid == "recent":
+            entered.set()
+            assert release.wait(15), "test did not release the token computation"
+        return token(connection, pid, database)
+
+    def read_other_project():
+        status, project = request(port, "GET", "/api/v1/projects/other")
+        assert status == 200 and project["revision"] == "0"
+        status, listing = request(port, "GET", "/api/v1/projects")
+        assert status == 200 and {p["id"] for p in listing["projects"] if p["available"]} == {"recent", "other"}
+
+    monkeypatch.setattr(project_format_migration, "database_token", blocked_token)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        inspect = pool.submit(request, port, "POST", "/api/v1/projects/recent/format/inspect", {})
+        try:
+            assert entered.wait(5), "the active project inspector did not reach token hashing"
+            pool.submit(read_other_project).result(timeout=5)
+            assert not inspect.done()
+        finally:
+            release.set()
+        status, result = inspect.result(timeout=5)
+        assert status == 200 and result["status"] == "current"
 
 
 def test_profile_recipe_applies_to_folder_projects_and_keeps_legacy_recipe_local(folder_api, tmp_path):
