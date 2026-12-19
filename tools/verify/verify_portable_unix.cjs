@@ -295,7 +295,7 @@ async function verifyPackagedColdNativeSeek({ page, api, origin, ffmpeg, out, en
     assert.ok(upload.ok, JSON.stringify(asset));
     await api(project + "/commands", { type: "clip.insert", commandId: crypto.randomUUID(),
       expectedRevision: (await api(project)).revision, payload: {
-        trackId: "video", createTrackKind: "video", clipId, assetId: asset.assetId,
+        trackId: "video", ...(start === 0 ? { createTrackKind: "video" } : {}), clipId, assetId: asset.assetId,
         timelineStart: time(start), timelineEnd: time(start + 8),
       } });
   }
