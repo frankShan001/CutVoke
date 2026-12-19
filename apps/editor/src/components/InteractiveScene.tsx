@@ -39,6 +39,11 @@ function syncNativeTarget(entry: Media, video: HTMLVideoElement) {
     confirmNativeFrame(entry, video);
   }
 }
+// Follow static preview frame selection when a floating-point product lands
+// just below an exact sequence frame; ordinary subframe positions still floor.
+function interactiveFrameTime(time: number, fps: number) {
+  return Math.floor(time * fps + 1e-7) / fps;
+}
 const IMAGE = /\.(png|jpe?g|webp|gif|bmp|svg|avif)(?:$|\?)/i;
 function fullScene(project: Project, time: number) {
   if (project.sequence.tracks.some(track => track.clips.some(clip => clip.compositing || clip.role === "adjustment" || clip.sequenceRef || clip.propertyLinks || clip.motionPath))) return true;
@@ -163,7 +168,7 @@ export function InteractiveScene({ playing, onReady }: { playing: boolean; onRea
     for (const [id, entry] of media.current) if (!retained.has(id)) { dispose(entry); media.current.delete(id); }
     let computing = false;
     if (whole) {
-      const at = Math.floor(state.playhead * rationalToSecs(preview.sequence.fps)) / rationalToSecs(preview.sequence.fps);
+      const at = interactiveFrameTime(state.playhead, rationalToSecs(preview.sequence.fps));
       let entry = media.current.get("$scene");
       if (!entry) { entry = { key: "$scene", processed: true, ready: false, abort: new AbortController() }; media.current.set("$scene", entry); }
       const scope = `${projectId}:${at}`;
@@ -204,7 +209,7 @@ export function InteractiveScene({ playing, onReady }: { playing: boolean; onRea
         if (playing && pendingCommands(projectId!).some(e => e.payload.clipId === clip.id))
           window.dispatchEvent(new Event("cutvoke:pause-for-edit"));
         if (playing) continue;
-        const at = Math.floor(state.playhead * rationalToSecs(preview.sequence.fps)) / rationalToSecs(preview.sequence.fps);
+        const at = interactiveFrameTime(state.playhead, rationalToSecs(preview.sequence.fps));
         const scope = `${projectId}:${clip.id}:${at}`;
         const signature = JSON.stringify([scope, clip.effects?.filter(e => e.effectId !== TRANSFORM && !AUDIO.has(e.effectId)), clip.assetRef, clip.sourceStart, clip.speed, clip.speedCurve, clip.keyframes, clip.timelineEnd]);
         if (entry.scope !== scope) entry.ready = false;
