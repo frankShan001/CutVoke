@@ -1,8 +1,12 @@
 """Folder ownership through real HTTP streaming, Agent tools, and export queues."""
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import threading
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlencode
@@ -39,6 +43,112 @@ def request(port, method, path, value=None):
     result = json.loads(payload) if "application/json" in response.getheader("Content-Type", "") else payload
     connection.close()
     return response.status, result
+
+
+def test_recent_format_inspection_keeps_live_db_handles_and_token(folder_api, tmp_path, monkeypatch):
+    _, port, store = folder_api
+    created, _ = request(port, "POST", "/api/v1/projects", {"projectId": "recent"})
+    assert created == 201
+    root = store.directory("recent")
+    route = "/api/v1/projects/recent/format/inspect"
+    source = tmp_path / "fixture.png"
+    Image.new("RGB", (16, 16), "blue").save(source)
+    status, _ = request(port, "POST", "/api/v1/projects/recent/commands", {
+        "type": "clip.insert", "expectedRevision": "0", "commandId": "one",
+        "payload": {"sourcePath": str(source), "trackId": "v", "createTrackKind": "video",
+                    "timelineStart": {"num": 0, "den": 1}, "timelineEnd": {"num": 1, "den": 1}},
+    })
+    assert status == 200
+    # Keep the unmodified cold format reader in a different process; its raw
+    # snapshot reads must never close a live DB descriptor in the HTTP server.
+    expected = json.loads(subprocess.check_output([sys.executable, "-c",
+        "import json,sys; from cutvoke.storage.project_format_migration import inspect_directory; "
+        "print(json.dumps(inspect_directory(sys.argv[1])))", str(root)], timeout=15))
+    read_bytes = Path.read_bytes
+
+    def prohibit_raw_database(path):
+        assert not (path.parent == root and path.name.startswith("project-v2.sqlite")), path
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", prohibit_raw_database)
+    assert request(port, "POST", route, {}) == (200, expected)
+    assert request(port, "POST", route, {}) == (200, expected)
+    assert store.db_revision("recent") == "1"
+
+
+@pytest.mark.parametrize("warm", [True, False], ids=["active", "cold"])
+def test_recent_format_token_does_not_block_other_projects(folder_api, monkeypatch, warm):
+    from cutvoke.storage import project_format_migration
+
+    _, port, store = folder_api
+    for pid in ("recent", "other"):
+        assert request(port, "POST", "/api/v1/projects", {"projectId": pid})[0] == 201
+    if not warm:
+        # Indexed on disk, but no currently-open directory connection.
+        with store._directory_lock:
+            store._directories.pop("recent").close()
+    entered, release = threading.Event(), threading.Event()
+    token = project_format_migration.database_token
+
+    def blocked_token(connection, pid, database):
+        if pid == "recent" and not entered.is_set():
+            entered.set()
+            assert release.wait(15), "test did not release the token computation"
+        return token(connection, pid, database)
+
+    def read_other_project():
+        status, project = request(port, "GET", "/api/v1/projects/other")
+        assert status == 200 and project["revision"] == "0"
+        status, listing = request(port, "GET", "/api/v1/projects")
+        assert status == 200 and {p["id"] for p in listing["projects"] if p["available"]} == {"recent", "other"}
+
+    monkeypatch.setattr(project_format_migration, "database_token", blocked_token)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        inspect = pool.submit(request, port, "POST", "/api/v1/projects/recent/format/inspect", {})
+        try:
+            assert entered.wait(5), "the active project inspector did not reach token hashing"
+            pool.submit(read_other_project).result(timeout=5)
+            assert not inspect.done()
+        finally:
+            release.set()
+        status, result = inspect.result(timeout=5)
+        assert status == 200 and result["status"] == "current"
+
+
+@pytest.mark.parametrize("replacement", ["manifest", "database-alias"])
+def test_cold_recent_inspection_rejects_wrong_identity_before_snapshot(folder_api, tmp_path, monkeypatch, replacement):
+    from cutvoke.storage import project_format_migration
+
+    _, port, store = folder_api
+    for pid in ("recent", "other"):
+        assert request(port, "POST", "/api/v1/projects", {"projectId": pid})[0] == 201
+    with store._directory_lock:
+        store._directories.pop("recent").close()
+    root = store.directory("recent")
+    route = "/api/v1/projects/recent/format/inspect"
+    if replacement == "manifest":
+        entry = root / "project.cutvoke"
+        manifest = json.loads(entry.read_text("utf-8"))
+        entry.write_text(json.dumps({**manifest, "projectId": "other"}), "utf-8")
+    else:
+        database = root / "project-v2.sqlite"
+        try:
+            # Extra hardlinks to a cold, unrelated inode are not rejected.
+            os.link(database, tmp_path / "unrelated.sqlite")
+            linked = root / "linked.sqlite"
+            os.link(store.directory("other") / "project-v2.sqlite", linked)
+        except OSError:
+            pytest.skip("filesystem does not support test hardlinks")
+        status, result = request(port, "POST", route, {})
+        assert status == 200 and result["projectId"] == "recent"
+        linked.replace(database)
+
+    def prohibit_raw_snapshot(_database):
+        raise AssertionError("the mismatched recent directory must not open a raw snapshot")
+
+    monkeypatch.setattr(project_format_migration, "readonly", prohibit_raw_snapshot)
+    status, result = request(port, "POST", route, {})
+    assert status == 409 and result["error"]["code"] == "PROJECT_CONVERSION_REQUIRED"
 
 
 def test_profile_recipe_applies_to_folder_projects_and_keeps_legacy_recipe_local(folder_api, tmp_path):
