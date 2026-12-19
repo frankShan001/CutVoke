@@ -278,6 +278,124 @@ async function verifyPackagedLeaseReview({ page, api, reviewer, projectId, datab
   return { afterHuman, agentCaption, agentText, humanText, playingFrame, stopSeconds: 2.5, staleLease: rejection.error.code };
 }
 
+async function verifyPackagedColdNativeSeek({ page, api, origin, ffmpeg, out, env }) {
+  const projectId = "native-cold-seek-" + crypto.randomUUID().slice(0, 8);
+  const project = "projects/" + projectId;
+  const time = num => ({ num, den: 1 });
+  await api("projects", { projectId, name: projectId, width: 160, height: 90, fps: 30 });
+  async function insert(clipId, filter, start) {
+    const source = path.join(out, projectId + "-" + clipId + ".mp4");
+    run(ffmpeg, ["-v", "error", "-nostdin", "-f", "lavfi", "-i", filter,
+      "-t", "8", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-y", source], env);
+    const upload = await fetch(origin + "/api/v1/assets?" + new URLSearchParams({ projectId, name: path.basename(source) }), {
+      method: "POST", headers: { "Content-Type": "application/octet-stream" },
+      body: fs.readFileSync(source), signal: AbortSignal.timeout(30_000),
+    });
+    const asset = await upload.json();
+    assert.ok(upload.ok, JSON.stringify(asset));
+    await api(project + "/commands", { type: "clip.insert", commandId: crypto.randomUUID(),
+      expectedRevision: (await api(project)).revision, payload: {
+        trackId: "video", createTrackKind: "video", clipId, assetId: asset.assetId,
+        timelineStart: time(start), timelineEnd: time(start + 8),
+      } });
+  }
+  await insert("a", "color=red:s=160x90:r=30", 0);
+  await insert("b", "color=lime:s=160x90:r=30,drawbox=c=blue:t=fill:enable='gte(t,1)'", 8);
+  const before = await api(project);
+  const coldPath = before.sequence.tracks.flatMap(track => track.clips).find(clip => clip.id === "b")?.assetRef.sourcePath;
+  assert.ok(coldPath, "Cold source must be backed by the persisted project asset");
+  const ruler = page.getByRole("slider", { name: "时间线播放头", exact: true });
+  const scene = page.locator(".player__interactive-scene");
+  let coldRequests = 0, trustedReleases = 0;
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  const matchesCold = url => url.origin === origin && url.pathname === "/api/v1/" + project + "/source-media"
+    && url.searchParams.get("path") === coldPath;
+  const holdCold = async route => {
+    coldRequests++;
+    await hold;
+    return route.fallback();
+  };
+  await page.route(matchesCold, holdCold);
+  const color = async () => {
+    if (!(await scene.isVisible()) || await scene.getAttribute("data-ready") !== "true") return null;
+    return scene.evaluate(canvas => {
+      if (!canvas.width || !canvas.height) return null;
+      const [r, g, b, a] = canvas.getContext("2d").getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data;
+      if (a < 250) return null;
+      return [["red", r, g, b], ["green", g, r, b], ["blue", b, r, g]]
+        .find(([, primary, minorA, minorB]) => primary > 180 && minorA < 65 && minorB < 65)?.[0] ?? null;
+    });
+  };
+  async function seek(seconds) {
+    const { x, y, scale } = await ruler.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      for (const label of element.querySelectorAll(".timeline-ruler__label")) {
+        const time = Number(label.textContent), left = Number.parseFloat(label.parentElement.style.left);
+        if (time > 0 && left > 0) return { x: bounds.left, y: bounds.top + bounds.height / 2, scale: left / time };
+      }
+      throw new Error("Cannot measure visible ruler scale");
+    });
+    await page.mouse.click(x + seconds * scale, y);
+    await expect.poll(async () => Math.abs(Number(await ruler.getAttribute("aria-valuenow")) - seconds),
+      { timeout: 5_000 }).toBeLessThan(0.12);
+  }
+  try {
+    await page.reload();
+    await page.getByRole("button", { name: `打开工程 ${projectId}`, exact: true }).click();
+    await expect.poll(color, { timeout: 20_000 }).toBe("red");
+    await page.getByRole("button", { name: "适应工程", exact: true }).click();
+    assert.equal(coldRequests, 0, "The second source must not already be present when the scrub starts");
+    await page.evaluate(() => {
+      window.__packagedColdSeekReleases = 0;
+      const record = event => {
+        if (event.isTrusted) ++window.__packagedColdSeekReleases;
+      };
+      window.__packagedColdSeekStop = () => window.removeEventListener("pointerup", record, true);
+      window.addEventListener("pointerup", record, true);
+    });
+    await seek(8.2);
+    await expect.poll(() => coldRequests, { timeout: 10_000 }).toBeGreaterThan(0);
+    await seek(9.5);
+    trustedReleases = await page.evaluate(() => window.__packagedColdSeekReleases);
+    assert.equal(trustedReleases, 2);
+    assert.notEqual(await color(), "blue", "Target paint cannot precede release of the cold source bytes");
+    release();
+    await expect.poll(color, { timeout: 15_000 }).toBe("blue");
+    await seek(8.2);
+    await expect.poll(color, { timeout: 5000 }).toBe("green");
+    await seek(9.5);
+    await expect.poll(color, { timeout: 5000 }).toBe("blue");
+    const start = Number(await ruler.getAttribute("aria-valuenow"));
+    const transport = page.locator(".player__play");
+    await page.getByRole("button", { name: "播放", exact: true }).click();
+    const playing = async () => ({
+      time: Number(await ruler.getAttribute("aria-valuenow")),
+      pressed: await transport.getAttribute("aria-pressed"),
+      color: await color(),
+    });
+    let continued;
+    await expect.poll(async () => {
+      continued = await playing();
+      return continued.pressed === "true" && continued.color === "blue"
+        && continued.time > start + 0.20 && continued.time < 15.75;
+    }, { timeout: 4_000 }).toBe(true);
+    await page.getByRole("button", { name: "暂停", exact: true }).click();
+    await expect(transport).toHaveAttribute("aria-pressed", "false");
+    assert.deepEqual(await api(project), before, "Preview must not edit the disposable project");
+    return { initial: "red", coldTargetSeconds: 9.5, coldFrame: "blue", warmFrames: ["green", "blue"],
+      playbackFromSeconds: start, playbackObservedSeconds: continued.time, playbackFrame: continued.color, coldRequests, trustedReleases };
+  } finally {
+    release();
+    await page.unroute(matchesCold, holdCold);
+    if (!page.isClosed()) await page.evaluate(() => {
+      window.__packagedColdSeekStop?.();
+      delete window.__packagedColdSeekStop;
+      delete window.__packagedColdSeekReleases;
+    });
+  }
+}
+
 async function main() {
   assert.ok(["darwin", "linux"].includes(process.platform));
   const download = JSON.parse(fs.readFileSync(path.join(root, "dist/portable/download-info.json")));
@@ -621,6 +739,9 @@ async function main() {
     assert.ok(cache.directory.startsWith(path.join(data, "data")));
     report.previewCache = cache;
     report.checks.restartPreservesProjectAndLanguage = true;
+    if (target === "linux-x64") {
+      report.checks.linuxPackagedColdNativeSeek = await verifyPackagedColdNativeSeek({ page, api, origin, ffmpeg, out, env });
+    }
     await close();
     report.checks.windowCloseStopsOwnedBackend = true;
     report.storage = { database: path.join(data, "data/projects.sqlite"), profile, cache: cache.directory };
