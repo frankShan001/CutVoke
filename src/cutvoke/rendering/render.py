@@ -2421,7 +2421,8 @@ class RenderService:
             raise RenderCancelled("preview cancelled before compilation")
         graph, inputs, expected, has_audio, _warnings, caption_cwd = self._compile(
             seq, (0, 0), render_modes=render_modes,
-            render_window=(start, start + actual_duration), frame_aligned_origin=True)
+            render_window=(start, start + actual_duration), frame_aligned_origin=True,
+            exact_video_bounds=True)
         temp_path = out_path + ".tmp.mp4"
         try:
             self._run_ffmpeg(

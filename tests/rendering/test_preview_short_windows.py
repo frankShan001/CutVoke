@@ -58,3 +58,70 @@ def test_two_second_boundary_matches_full_export_with_continuous_audio(tmp_path)
             assert np.sqrt(np.mean(pcm[48000:48000+4800]**2)) > 100
     finally:
         api.close()
+
+
+@pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="FFmpeg required")
+@pytest.mark.parametrize("numerator,denominator", [(30000, 1001), (30, 1)])
+def test_unsliced_window_keeps_last_frame_before_fractional_seam(tmp_path, numerator, denominator):
+    from cutvoke.domain.model import Keyframe
+
+    source = tmp_path / "seam-markers.mp4"
+    rate = f"{numerator}/{denominator}"
+    markers = ",".join(
+        f"drawbox=x=40:y=24:w=80:h=48:c={color}:t=fill:enable='eq(n,{frame})'"
+        for frame, color in [(59, "0x383838"), (60, "0x808080"), (538, "0x383838"),
+                             (539, "0x808080"), (540, "0xDDDDDD")]
+    )
+    subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                    f"color=black:s=160x96:r={rate}:d=20,{markers}", "-an",
+                    "-c:v", "libx264", "-threads", "2", "-pix_fmt", "yuv420p", str(source)],
+                   check=True, timeout=20, capture_output=True)
+
+    class TracedRenderer(RenderService):
+        def __init__(self):
+            super().__init__(gpu_effects=False)
+            self.windows = []
+
+        def render_preview_window(self, project, out_path, start, duration, *args, **kwargs):
+            clip = project.sequence.tracks[0].clips[0]
+            self.windows.append((start, duration, clip.timeline_start, clip.timeline_end))
+            return super().render_preview_window(project, out_path, start, duration, *args, **kwargs)
+
+    service = EditService()
+    project = service.create_project("late-seam", width=160, height=96, fps=R.of(numerator, denominator))
+    clip = Clip("picture", AssetReference("picture", str(source)), R.of(0), R.of(20), R.of(0))
+    # Keeping a neutral keyframe disables graph-local slicing without changing the picture.
+    clip.keyframes = {"x": [Keyframe("neutral", R.of(0), 0.0)]}
+    project.sequence.tracks = [Track("v", "video", [clip])]
+    renderer = TracedRenderer()
+    api = HttpApi(service, renderer, media_dir=str(tmp_path / "cache"))
+
+    def values(path):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", str(path),
+                              "-vf", "crop=2:2:80:48", "-pix_fmt", "gray", "-fps_mode",
+                              "passthrough", "-f", "rawvideo", "pipe:1"],
+                             check=True, timeout=20, capture_output=True).stdout
+        return list(raw[::4])
+
+    try:
+        full = tmp_path / "continuous.mp4"
+        renderer.render(project, str(full), quality="preview")
+        continuous = values(full)
+        for tested_pairs, seam in enumerate((1, 9), 1):
+            before, _, before_duration = api._preview_window_file(project, seam - 1)
+            after, after_digest, after_duration = api._preview_window_file(project, seam)
+            assert before_duration == after_duration == 2
+            assert renderer.windows[-2:] == [
+                (2.0 * (seam - 1), 2.0, R.of(0), R.of(20)),
+                (2.0 * seam, 2.0, R.of(0), R.of(20)),
+            ]
+            left, right = values(before), values(after)
+            assert len(left) == 60
+            n = 60 * seam
+            assert abs(left[-1] - continuous[n - 1]) <= 8
+            assert abs(right[0] - continuous[n]) <= 8
+            assert abs(left[-1] - right[0]) >= 40
+            assert api._preview_window_file(project, seam) == (after, after_digest, after_duration)
+            assert len(renderer.windows) == tested_pairs * 2
+    finally:
+        api.close()
