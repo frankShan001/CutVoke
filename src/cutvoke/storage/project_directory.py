@@ -412,22 +412,27 @@ class ProjectLibraryStore(ProjectStore):
         return Path(row[0]) if row else None
 
     def inspect_recent_project_directory(self, project_id, root):
-        from cutvoke.storage.project_format_migration import inspect_database, inspect_directory
+        from cutvoke.storage.project_format_migration import (
+            inspect_directory, inspect_snapshot, open_inspection_snapshot,
+        )
 
         def read_database(database, found_id):
             with ExitStack() as cleanup:
                 with self._directory_lock:
                     child = self._directories.get(project_id)
-                    if child is None:
-                        return inspect_database(database, found_id)
-                    if found_id != project_id:
-                        raise ProjectFormatError("The registered project directory or database changed.")
-                    temporary = cleanup.enter_context(tempfile.TemporaryDirectory(prefix="cutvoke-format-"))
-                    snapshot = Path(temporary) / "snapshot.sqlite"
-                    child._backup_live_format(database, project_id, snapshot)
-                # Token hashing may read large media files. The private snapshot
-                # no longer needs the project registry or connection lock.
-                return inspect_database(database, project_id, snapshot=snapshot)
+                    snapshot = None
+                    if child is not None:
+                        if found_id != project_id:
+                            raise ProjectFormatError("The registered project directory or database changed.")
+                        temporary = cleanup.enter_context(tempfile.TemporaryDirectory(prefix="cutvoke-format-"))
+                        snapshot = Path(temporary) / "snapshot.sqlite"
+                        child._backup_live_format(database, project_id, snapshot)
+                    # A cold raw snapshot must finish before another caller
+                    # can open this directory's live database in this process.
+                    conn = cleanup.enter_context(open_inspection_snapshot(database, snapshot=snapshot))
+                # Both paths now read only a private snapshot. Do not hold
+                # the project registry lock while hashing referenced media.
+                return inspect_snapshot(conn, database, found_id)
 
         return inspect_directory(root, read_database=read_database)
 

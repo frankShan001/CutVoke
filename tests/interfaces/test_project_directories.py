@@ -75,17 +75,22 @@ def test_recent_format_inspection_keeps_live_db_handles_and_token(folder_api, tm
     assert store.db_revision("recent") == "1"
 
 
-def test_recent_format_token_does_not_block_other_projects(folder_api, monkeypatch):
+@pytest.mark.parametrize("warm", [True, False], ids=["active", "cold"])
+def test_recent_format_token_does_not_block_other_projects(folder_api, monkeypatch, warm):
     from cutvoke.storage import project_format_migration
 
-    _, port, _ = folder_api
+    _, port, store = folder_api
     for pid in ("recent", "other"):
         assert request(port, "POST", "/api/v1/projects", {"projectId": pid})[0] == 201
+    if not warm:
+        # Indexed on disk, but no currently-open directory connection.
+        with store._directory_lock:
+            store._directories.pop("recent").close()
     entered, release = threading.Event(), threading.Event()
     token = project_format_migration.database_token
 
     def blocked_token(connection, pid, database):
-        if pid == "recent":
+        if pid == "recent" and not entered.is_set():
             entered.set()
             assert release.wait(15), "test did not release the token computation"
         return token(connection, pid, database)
