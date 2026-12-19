@@ -412,6 +412,9 @@ class ProjectLibraryStore(ProjectStore):
         return Path(row[0]) if row else None
 
     def inspect_recent_project_directory(self, project_id, root):
+        return self.inspect_project_directory_format(root, expected_project_id=project_id)
+
+    def inspect_project_directory_format(self, path, *, expected_project_id=None):
         from cutvoke.storage.project_format_migration import (
             inspect_directory, inspect_snapshot, open_inspection_snapshot,
         )
@@ -419,9 +422,15 @@ class ProjectLibraryStore(ProjectStore):
         def read_database(database, found_id):
             with ExitStack() as cleanup:
                 with self._directory_lock:
-                    if found_id != project_id:
-                        raise ProjectFormatError("The registered project directory or database changed.")
-                    child = self._directories.get(project_id)
+                    if expected_project_id is not None:
+                        if found_id != expected_project_id:
+                            raise ProjectFormatError("The registered project directory or database changed.")
+                        child = self._directories.get(expected_project_id)
+                    else:
+                        # Explicit inspection describes the selected directory, not
+                        # any different copy sharing its manifest project ID.
+                        child = next((live for live in self._directories.values()
+                                      if database.parent == live.root), None)
                     snapshot = None
                     if child is None:
                         if database.is_symlink() or not database.is_file():
@@ -430,9 +439,11 @@ class ProjectLibraryStore(ProjectStore):
                         if any(live._database_identity == identity for live in self._directories.values()):
                             raise ProjectFormatError("The registered project directory or database changed.")
                     else:
+                        if found_id != child.manifest["projectId"]:
+                            raise ProjectFormatError("The registered project directory or database changed.")
                         temporary = cleanup.enter_context(tempfile.TemporaryDirectory(prefix="cutvoke-format-"))
                         snapshot = Path(temporary) / "snapshot.sqlite"
-                        child._backup_live_format(database, project_id, snapshot)
+                        child._backup_live_format(database, found_id, snapshot)
                     # A cold raw snapshot must finish before another caller
                     # can open this directory's live database in this process.
                     conn = cleanup.enter_context(open_inspection_snapshot(database, snapshot=snapshot))
@@ -440,7 +451,7 @@ class ProjectLibraryStore(ProjectStore):
                 # the project registry lock while hashing referenced media.
                 return inspect_snapshot(conn, database, found_id)
 
-        return inspect_directory(root, read_database=read_database)
+        return inspect_directory(path, read_database=read_database)
 
     def _target(self, project_id):
         root = self.directory(project_id)

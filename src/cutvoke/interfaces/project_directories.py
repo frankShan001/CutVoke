@@ -15,9 +15,9 @@ def directory_endpoint(api, method, parts, body):
                                       ["api", "v1", "project-directories", "convert"]):
         if not isinstance(store, ProjectLibraryStore):
             raise ValueError("Open conversion from the project library")
-        probe = inspect_directory(body.get("path", ""))
         if parts[-1] == "inspect":
-            return 200, probe
+            return 200, store.inspect_project_directory_format(body.get("path", ""))
+        probe = inspect_directory(body.get("path", ""))
         target = store.projects_root / ("converted-" + uuid.uuid4().hex)
         result = convert_copy(probe['database'], probe['projectId'], body.get('token'), target, shared=store)
         store.open_directory(result['directory'])

@@ -1,5 +1,6 @@
 """Folder ownership through real HTTP streaming, Agent tools, and export queues."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import http.client
 import io
 import json
@@ -20,7 +21,7 @@ from cutvoke.editing.service import EditService
 from cutvoke.interfaces.httpapi import HttpApi, build_handler
 from cutvoke.interfaces.agent_tools import AgentTools
 from cutvoke.rendering.render import RenderService
-from cutvoke.storage.project_directory import ProjectLibraryStore
+from cutvoke.storage.project_directory import DirectoryProjectStore, ProjectLibraryStore
 
 
 @pytest.fixture
@@ -45,12 +46,15 @@ def request(port, method, path, value=None):
     return response.status, result
 
 
-def test_recent_format_inspection_keeps_live_db_handles_and_token(folder_api, tmp_path, monkeypatch):
+@pytest.mark.parametrize("directory_path", [None, "", "project.cutvoke", "project-v2.sqlite"],
+                         ids=["recent", "folder", "entry", "database"])
+def test_format_inspection_keeps_live_db_handles_and_token(folder_api, tmp_path, monkeypatch, directory_path):
     _, port, store = folder_api
     created, _ = request(port, "POST", "/api/v1/projects", {"projectId": "recent"})
     assert created == 201
     root = store.directory("recent")
-    route = "/api/v1/projects/recent/format/inspect"
+    route = "/api/v1/projects/recent/format/inspect" if directory_path is None else "/api/v1/project-directories/inspect"
+    body = {} if directory_path is None else {"path": str(root / directory_path)}
     source = tmp_path / "fixture.png"
     Image.new("RGB", (16, 16), "blue").save(source)
     status, _ = request(port, "POST", "/api/v1/projects/recent/commands", {
@@ -71,8 +75,8 @@ def test_recent_format_inspection_keeps_live_db_handles_and_token(folder_api, tm
         return read_bytes(path)
 
     monkeypatch.setattr(Path, "read_bytes", prohibit_raw_database)
-    assert request(port, "POST", route, {}) == (200, expected)
-    assert request(port, "POST", route, {}) == (200, expected)
+    assert request(port, "POST", route, body) == (200, expected)
+    assert request(port, "POST", route, body) == (200, expected)
     assert store.db_revision("recent") == "1"
 
 
@@ -148,6 +152,72 @@ def test_cold_recent_inspection_rejects_wrong_identity_before_snapshot(folder_ap
 
     monkeypatch.setattr(project_format_migration, "readonly", prohibit_raw_snapshot)
     status, result = request(port, "POST", route, {})
+    assert status == 409 and result["error"]["code"] == "PROJECT_CONVERSION_REQUIRED"
+
+
+@pytest.fixture
+def explicit_cold_copy(folder_api, tmp_path):
+    _, port, store = folder_api
+    assert request(port, "POST", "/api/v1/projects", {"projectId": "same", "name": "Active"})[0] == 201
+    location = tmp_path / "distinct-copy"
+    with closing(DirectoryProjectStore(location, create_id="same")) as directory:
+        service = EditService(store=directory)
+        try:
+            service.create_project("same")
+            assert service.rename_project("same", "Independent copy")
+        finally:
+            service.close()
+    return port, store, location
+
+
+def test_explicit_format_inspection_keeps_cold_copy_separate_with_same_id(explicit_cold_copy):
+    port, store, location = explicit_cold_copy
+    registered = store.directory("same")
+    cached = store._directories["same"]
+    status, result = request(port, "POST", "/api/v1/project-directories/inspect", {"path": str(location)})
+    assert status == 200 and result["name"] == "Independent copy"
+    assert result["directory"] == str(location)
+    assert store.directory("same") == registered and store._directories["same"] is cached
+    assert store.load("same").name == "Active"
+
+
+def test_explicit_format_inspection_rejects_hardlink_to_live_database(explicit_cold_copy, monkeypatch):
+    from cutvoke.storage import project_format_migration
+
+    port, store, location = explicit_cold_copy
+    registered = store.directory("same")
+    cached = store._directories["same"]
+    database = location / "project-v2.sqlite"
+    database.unlink()
+    try:
+        os.link(registered / "project-v2.sqlite", database)
+    except OSError:
+        pytest.skip("filesystem does not support test hardlinks")
+
+    def prohibit_raw_snapshot(_database):
+        raise AssertionError("an alias of the live DB must not open a raw snapshot")
+
+    monkeypatch.setattr(project_format_migration, "readonly", prohibit_raw_snapshot)
+    status, result = request(port, "POST", "/api/v1/project-directories/inspect", {"path": str(location)})
+    assert status == 409 and result["error"]["code"] == "PROJECT_CONVERSION_REQUIRED"
+    assert store.directory("same") == registered and store._directories["same"] is cached
+
+
+def test_explicit_format_inspection_rejects_changed_manifest_at_live_root(folder_api, monkeypatch):
+    from cutvoke.storage import project_format_migration
+
+    _, port, store = folder_api
+    assert request(port, "POST", "/api/v1/projects", {"projectId": "active"})[0] == 201
+    root = store.directory("active")
+    entry = root / "project.cutvoke"
+    manifest = json.loads(entry.read_text("utf-8"))
+    entry.write_text(json.dumps({**manifest, "projectId": "different"}), "utf-8")
+
+    def prohibit_raw_snapshot(_database):
+        raise AssertionError("a changed live manifest must not open a raw snapshot")
+
+    monkeypatch.setattr(project_format_migration, "readonly", prohibit_raw_snapshot)
+    status, result = request(port, "POST", "/api/v1/project-directories/inspect", {"path": str(root)})
     assert status == 409 and result["error"]["code"] == "PROJECT_CONVERSION_REQUIRED"
 
 
