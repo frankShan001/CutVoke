@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import http.client
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -112,6 +113,42 @@ def test_recent_format_token_does_not_block_other_projects(folder_api, monkeypat
             release.set()
         status, result = inspect.result(timeout=5)
         assert status == 200 and result["status"] == "current"
+
+
+@pytest.mark.parametrize("replacement", ["manifest", "database-alias"])
+def test_cold_recent_inspection_rejects_wrong_identity_before_snapshot(folder_api, tmp_path, monkeypatch, replacement):
+    from cutvoke.storage import project_format_migration
+
+    _, port, store = folder_api
+    for pid in ("recent", "other"):
+        assert request(port, "POST", "/api/v1/projects", {"projectId": pid})[0] == 201
+    with store._directory_lock:
+        store._directories.pop("recent").close()
+    root = store.directory("recent")
+    route = "/api/v1/projects/recent/format/inspect"
+    if replacement == "manifest":
+        entry = root / "project.cutvoke"
+        manifest = json.loads(entry.read_text("utf-8"))
+        entry.write_text(json.dumps({**manifest, "projectId": "other"}), "utf-8")
+    else:
+        database = root / "project-v2.sqlite"
+        try:
+            # Extra hardlinks to a cold, unrelated inode are not rejected.
+            os.link(database, tmp_path / "unrelated.sqlite")
+            linked = root / "linked.sqlite"
+            os.link(store.directory("other") / "project-v2.sqlite", linked)
+        except OSError:
+            pytest.skip("filesystem does not support test hardlinks")
+        status, result = request(port, "POST", route, {})
+        assert status == 200 and result["projectId"] == "recent"
+        linked.replace(database)
+
+    def prohibit_raw_snapshot(_database):
+        raise AssertionError("the mismatched recent directory must not open a raw snapshot")
+
+    monkeypatch.setattr(project_format_migration, "readonly", prohibit_raw_snapshot)
+    status, result = request(port, "POST", route, {})
+    assert status == 409 and result["error"]["code"] == "PROJECT_CONVERSION_REQUIRED"
 
 
 def test_profile_recipe_applies_to_folder_projects_and_keeps_legacy_recipe_local(folder_api, tmp_path):

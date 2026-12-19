@@ -419,11 +419,17 @@ class ProjectLibraryStore(ProjectStore):
         def read_database(database, found_id):
             with ExitStack() as cleanup:
                 with self._directory_lock:
+                    if found_id != project_id:
+                        raise ProjectFormatError("The registered project directory or database changed.")
                     child = self._directories.get(project_id)
                     snapshot = None
-                    if child is not None:
-                        if found_id != project_id:
+                    if child is None:
+                        if database.is_symlink() or not database.is_file():
+                            raise ProjectFormatError("Project database is missing or unsafe")
+                        identity = _database_identity(database)
+                        if any(live._database_identity == identity for live in self._directories.values()):
                             raise ProjectFormatError("The registered project directory or database changed.")
+                    else:
                         temporary = cleanup.enter_context(tempfile.TemporaryDirectory(prefix="cutvoke-format-"))
                         snapshot = Path(temporary) / "snapshot.sqlite"
                         child._backup_live_format(database, project_id, snapshot)
