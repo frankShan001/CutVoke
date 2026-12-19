@@ -197,6 +197,53 @@ def test_offline_directory_never_falls_back_to_old_snapshot(tmp_path):
     library.close()
 
 
+def test_list_projects_does_not_raw_read_a_live_database(tmp_path, monkeypatch):
+    with closing(ProjectLibraryStore(tmp_path / "library.sqlite")) as library:
+        service = EditService(store=library)
+        try:
+            service.create_project("open")
+            root = library.directory("open")
+            db_files = {"project-v2.sqlite", "project-v2.sqlite-wal", "project-v2.sqlite-journal"}
+            read_bytes = Path.read_bytes
+
+            def prohibit_raw_snapshot(path):
+                assert not (path.parent == root and path.name in db_files), "read via the live SQLite store"
+                return read_bytes(path)
+
+            monkeypatch.setattr(Path, "read_bytes", prohibit_raw_snapshot)
+            initial, = library.list_projects()
+            assert initial["available"] and initial["revision"] == "0"
+            service.execute(Command(type="track.add", project_id="open", expected_revision="0",
+                                    payload={"kind": "audio"}))
+            assert library.list_projects()[0]["revision"] == "1"
+
+            entry = root / ENTRY
+            manifest = json.loads(entry.read_text("utf-8"))
+            entry.write_text(json.dumps({**manifest, "projectId": "different"}), "utf-8")
+            assert not library.list_projects()[0]["available"]
+            entry.write_text(json.dumps(manifest), "utf-8")
+            assert library.list_projects()[0]["available"]
+        finally:
+            service.close()
+
+
+def test_list_projects_detects_replaced_open_database(tmp_path):
+    with closing(ProjectLibraryStore(tmp_path / "library.sqlite")) as library:
+        service = EditService(store=library)
+        try:
+            service.create_project("open")
+            database = Path(library._target("open").path)
+            replacement = database.with_suffix(".replacement")
+            library._target("open").backup_to(str(replacement))
+            try:
+                replacement.replace(database)
+            except PermissionError:
+                pytest.skip("platform does not allow replacing an open SQLite file")
+            assert not library.list_projects()[0]["available"]
+        finally:
+            service.close()
+
+
 def test_failed_copy_never_switches_and_blocks_opening_partial_folder(tmp_path,monkeypatch):
     library,_=legacy_library(tmp_path)
     original=Path(library.legacy_source).read_bytes()

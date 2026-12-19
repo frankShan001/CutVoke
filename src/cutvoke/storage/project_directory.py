@@ -103,6 +103,11 @@ def _entry(root, *, allow_preparing=False):
     return root, data
 
 
+def _database_identity(database):
+    stat = database.stat()
+    return stat.st_dev, stat.st_ino
+
+
 class DirectoryProjectStore(ProjectStore):
     """An ordinary ProjectStore whose complete durable state lives in one folder."""
 
@@ -121,8 +126,32 @@ class DirectoryProjectStore(ProjectStore):
             _atomic_json(self.root / ENTRY, self.manifest)
         else:
             self.root, self.manifest = _entry(self.root, allow_preparing=allow_preparing)
-        super().__init__(str(self.root / DATABASE), format_v2=True)
-        self._rebase()
+        database = self.root / DATABASE
+        before_open = _database_identity(database) if create_id is None else None
+        super().__init__(str(database), format_v2=True)
+        try:
+            self._database_identity = _database_identity(database)
+            if before_open is not None and self._database_identity != before_open:
+                raise ProjectFormatError("Project database changed while opening.")
+            self._rebase()
+        except BaseException:
+            self.close()
+            raise
+
+    def _live_catalogue_item(self, root, project_id):
+        with self._lock:
+            resolved, entry = _entry(root)
+            if (resolved != self.root or type(entry["version"]) is not int or
+                    entry["projectId"] != project_id or
+                    _database_identity(resolved / DATABASE) != self._database_identity):
+                raise ProjectFormatError("The registered project directory or database changed.")
+            with self._transaction(immediate=False):
+                row = self._conn.execute(
+                    "SELECT schema_version FROM projects WHERE project_id=?", (project_id,),
+                ).fetchone()
+                if row != ("2",):
+                    raise ProjectFormatError("Unsupported project schema.")
+                return next(item for item in super().list_projects() if item["id"] == project_id)
 
     def _rebase(self):
         old = str(self.manifest.get("rootPath", self.root)).replace("\\", "/").rstrip("/")
@@ -445,15 +474,23 @@ class ProjectLibraryStore(ProjectStore):
             directories = list(self._conn.execute("SELECT project_id,root FROM project_directories"))
         for pid, root in directories:
             try:
-                from cutvoke.storage.project_format_migration import inspect_directory
-                probe = inspect_directory(root)
-                if probe['status'] == 'legacy':
-                    rows[pid] = {'id':pid,'name':probe['name'],'revision':'', 'updatedAt':'',
-                                 'storageKind':'directory','directory':root,'available':True,
-                                 'conversionRequired':True}
-                    continue
-                child = self._target(pid)
-                item = next(p for p in child.list_projects() if p["id"] == pid)
+                with self._directory_lock:
+                    child = self._directories.get(pid)
+                    if child is not None:
+                        # On POSIX, closing a separate raw file handle to a live
+                        # SQLite database can drop this process's advisory lock.
+                        # Keep migration-only copies away from open databases.
+                        item = child._live_catalogue_item(root, pid)
+                    else:
+                        from cutvoke.storage.project_format_migration import inspect_directory
+                        probe = inspect_directory(root)
+                        if probe['status'] == 'legacy':
+                            rows[pid] = {'id':pid,'name':probe['name'],'revision':'', 'updatedAt':'',
+                                         'storageKind':'directory','directory':root,'available':True,
+                                         'conversionRequired':True}
+                            continue
+                        child = self._target(pid)
+                        item = next(p for p in child.list_projects() if p["id"] == pid)
                 rows[pid] = {**item, "storageKind": "directory", "directory": root, "available": True}
             except (OSError, ValueError, ProjectFormatError, StopIteration):
                 previous = rows.get(pid, {"id": pid, "name": pid, "revision": "", "updatedAt": ""})
