@@ -3145,15 +3145,18 @@ class RenderService:
 
         # Only the proven shape: one ordinary video lane, simple edits, a
         # later nonadjacent reuse of the same source interval, and a true
-        # transition graph (checked after compilation). Leave muxed A/V,
-        # retimes, materialized compounds and unknown effects on the old path.
+        # transition graph (checked after compilation). Keep audible muxed
+        # inputs, retimes, compounds and unknown effects on the old path.
         repeated_clip = None
         repeat_sources: list[int] = []
         if (isolate_repeated_video and isolate_transition_handles and render_window is None
                 and not multicam and len(track_clips) == 1
                 and not track_clips[0][0].role
                 and sum(t.kind == "video" and t.visible for t in seq.tracks) == 1):
-            repeated_clip = self._repeated_decoder_clip(track_clips[0][1], media_info)
+            owner, clips = track_clips[0]
+            mixer = getattr(self._render_ctx, "export_audio_sequence", None) or seq
+            repeated_clip = self._repeated_decoder_clip(clips, media_info, muted_owner=owner,
+                sequence_tracks=seq.tracks, mixer_tracks=mixer.tracks)
 
         def get_repeated_input(src: str) -> str:
             repeat_sources.append(get_input(src))
@@ -3718,7 +3721,35 @@ class RenderService:
     # 视频轨编译（F14/F18/F20）
     # ------------------------------------------------------------------
     @staticmethod
-    def _repeated_decoder_clip(clips: list[Clip], media_info) -> Optional[Clip]:
+    def _muxed_repeat_is_video_only(path: str, owner: Optional[Track],
+                                   tracks: Optional[list[Track]]) -> bool:
+        # The embedded-audio collector skips explicit track mutes. Do not
+        # infer silence from gain, buses, soloing, clip roles or mixer state.
+        if (owner is None or owner.kind != "video" or owner.muted is not True
+                or owner.role or tracks is None or not any(track is owner for track in tracks)
+                or sum(track.id == owner.id for track in tracks) != 1):
+            return False
+        owner_references_source = False
+        try:
+            identity = os.stat(path)
+            for track in tracks:
+                for clip in track.clips:
+                    other = clip.asset_ref.source_path
+                    if not other or not os.path.samestat(identity, os.stat(other)):
+                        continue
+                    if track is not owner or clip.role:
+                        return False
+                    owner_references_source = True
+        except (OSError, ValueError):
+            # An unresolved reference might alias the source. Keep sharing.
+            return False
+        return owner_references_source
+
+    @staticmethod
+    def _repeated_decoder_clip(clips: list[Clip], media_info, *,
+                               muted_owner: Optional[Track] = None,
+                               sequence_tracks: Optional[list[Track]] = None,
+                               mixer_tracks: Optional[list[Track]] = None) -> Optional[Clip]:
         if len(clips) < 3 or any(
                 clip.role or clip.compositing or clip.nested is not None or clip.sequence_ref
                 or clip.property_links or clip.property_overrides or clip.motion_path
@@ -3748,9 +3779,19 @@ class RenderService:
             if max(a, b) >= min(a + early.duration, b + later.duration):
                 continue
             path = early.asset_ref.source_path
-            if (_is_image_src(path) or not os.path.isfile(path)
-                    or media_info(path).get("has_audio")):
+            if _is_image_src(path) or not os.path.isfile(path):
                 continue
+            embedded_audio = media_info(path).get("has_audio")
+            if embedded_audio:
+                if (embedded_audio is not True or muted_owner is None
+                        or not RenderService._muxed_repeat_is_video_only(path, muted_owner, sequence_tracks)):
+                    continue
+                # Full exports retain the authored timeline for audio even when
+                # picture is compiled from a different prepared snapshot.
+                mixer_owners = [t for t in (mixer_tracks or []) if t.id == muted_owner.id]
+                if len(mixer_owners) != 1 or not RenderService._muxed_repeat_is_video_only(
+                        path, mixer_owners[0], mixer_tracks):
+                    continue
             matches.append(later)
         return matches[0] if len(matches) == 1 else None
 
