@@ -4,7 +4,7 @@ import { msg, tr, useLocale } from "../i18n";
  *  展示时长 / 响度 LUFS / BPM。BPM 未检出显示「未检出」。
  *  契约已定，按它写；analyze 端点待后端合并后联调（见汇报 blocking）。 */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AudioLines, Activity } from "lucide-react";
 import { Button, Field, Panel, Select, TextInput } from "./ui";
 import { useEditor, showError } from "../store/editor";
@@ -15,6 +15,23 @@ import { rationalToSecs } from "../lib/rational";
 import { curveElapsed, curvePoints } from "../lib/speedCurve";
 import { secsToFrameRatString } from "./timeline/util";
 import type { AudioAnalysis } from "../lib/api";
+import type { Marker, Rational } from "../types/api";
+
+function hasBeatMarker(markers: Marker[], beatId: string, time: Rational): boolean {
+  const prefix = `${beatId}_at_`;
+  return markers.some(marker => marker.time.num === time.num && marker.time.den === time.den &&
+    (marker.id === beatId || (marker.id.startsWith(prefix) && /^-?\d+_\d+(?:_\d+)?f$/.test(marker.id.slice(prefix.length)))));
+}
+
+function availableBeatMarkerId(markers: Marker[], beatId: string, time: Rational): string {
+  const stem = `${beatId}_at_${time.num}_${time.den}`;
+  const used = new Set(markers.map(marker => marker.id));
+  // Existing sequence marks may have moved independently (e.g. after a ripple edit).
+  // Do not reuse an occupied ID even if it no longer matches this frame.
+  let id = `${stem}f`;
+  for (let suffix = 1; used.has(id); suffix++) id = `${stem}_${suffix}f`;
+  return id;
+}
 
 export function AudioAnalyzePanel() {
   const locale = useLocale();
@@ -24,6 +41,7 @@ export function AudioAnalyzePanel() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<AudioAnalysis | null>(null);
   const [beatIndex, setBeatIndex] = useState(0);
+  const markingBeat = useRef(false);
 
   // 可选音频源：会话素材库里的 audio + 工程音频轨道上的 clip 源文件（去重）。
   const audioSources = useMemo(() => {
@@ -89,17 +107,36 @@ export function AudioAnalyzePanel() {
       id: `mk_beat_${selectedClip.id}_${Math.round(sourceTime * 1000)}` }];
   }) : [];
   const selectedBeat = beatsInClip[Math.min(beatIndex, beatsInClip.length - 1)];
-  const alreadyMarked = !!selectedBeat && (state.project?.sequence.markers || [])
-    .some((marker) => marker.id === selectedBeat.id);
+  const markerTime = selectedBeat && state.project
+    ? secsToFrameRatString(selectedBeat.timeline, state.project.sequence.fps) : null;
+  const alreadyMarked = !!selectedBeat && !!markerTime &&
+    hasBeatMarker(state.project?.sequence.markers || [], selectedBeat.id, markerTime);
 
   const markSelectedBeat = async () => {
-    if (!selectedClip || !selectedBeat || !state.project) return;
-    const res = await runCommand(dispatch, getLatestState() || state, "marker.add", {
-      markerId: selectedBeat.id,
-      name: `节拍 ${selectedBeat.index + 1} · ${assetDisplayName(path)}`,
-      time: secsToFrameRatString(selectedBeat.timeline, state.project.sequence.fps),
-    });
-    if (res.ok) dispatch({ type: "STATUS_SET", severity: "ok", text: msg("已在时间线标记节拍；拖动片段边缘可吸附") });
+    if (!selectedClip || !selectedBeat || !markerTime || !state.project || markingBeat.current) return;
+    const sequenceId = state.project.sequence.id;
+    const current = getLatestState() || state;
+    const isCurrent = () => {
+      const active = getLatestState() || state;
+      return active.currentId === state.currentId && active.project?.sequence.id === sequenceId;
+    };
+    // A concurrent project update can change the target's timeline frame.
+    // Never retry a write computed from the old clip position or sequence.
+    if (!isCurrent() || current.revision !== state.revision ||
+        current.selection?.clipId !== state.selection?.clipId || current.editLock) return;
+    const markers = current.project?.sequence.markers || [];
+    if (hasBeatMarker(markers, selectedBeat.id, markerTime)) return;
+    markingBeat.current = true;
+    try {
+      const res = await runCommand(dispatch, current, "marker.add", {
+        markerId: availableBeatMarkerId(markers, selectedBeat.id, markerTime),
+        name: `节拍 ${selectedBeat.index + 1} · ${assetDisplayName(path)}`,
+        time: markerTime,
+      }, { retryConflict: false, ignoreOlderRevision: true, isCurrent });
+      if (res.ok && isCurrent()) dispatch({ type: "STATUS_SET", severity: "ok", text: msg("已在时间线标记节拍；拖动片段边缘可吸附") });
+    } finally {
+      markingBeat.current = false;
+    }
   };
 
   return (
