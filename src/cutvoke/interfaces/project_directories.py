@@ -41,9 +41,13 @@ def directory_endpoint(api, method, parts, body):
         if not isinstance(store, ProjectLibraryStore):
             raise ValueError("请从工程列表打开独立工程目录")
         project = store.open_directory(body.get("path", ""))
-        previous = api._directory_apis.pop(project.project_id, None)
-        if previous:
-            previous.close()
+        detached = None
+        with api._directory_api_lock:
+            previous = api._directory_apis.get(project.project_id)
+            if previous and previous.service.store is not store._target(project.project_id):
+                detached = api._directory_apis.pop(project.project_id)
+        if detached:
+            detached.close()
         return 200, {"projectId": project.project_id, "name": project.name,
                      "directory": str(store.directory(project.project_id))}
     if len(parts) < 5 or parts[:3] != ["api", "v1", "projects"] or parts[4] != "directory":

@@ -200,6 +200,8 @@ def test_explicit_format_inspection_rejects_hardlink_to_live_database(explicit_c
     monkeypatch.setattr(project_format_migration, "readonly", prohibit_raw_snapshot)
     status, result = request(port, "POST", "/api/v1/project-directories/inspect", {"path": str(location)})
     assert status == 409 and result["error"]["code"] == "PROJECT_CONVERSION_REQUIRED"
+    status, result = request(port, "POST", "/api/v1/project-directories/open", {"path": str(location)})
+    assert status == 409 and "Close CutVoke" in result["error"]["message"]
     assert store.directory("same") == registered and store._directories["same"] is cached
 
 
@@ -219,6 +221,92 @@ def test_explicit_format_inspection_rejects_changed_manifest_at_live_root(folder
     monkeypatch.setattr(project_format_migration, "readonly", prohibit_raw_snapshot)
     status, result = request(port, "POST", "/api/v1/project-directories/inspect", {"path": str(root)})
     assert status == 409 and result["error"]["code"] == "PROJECT_CONVERSION_REQUIRED"
+
+
+def test_open_live_project_directory_keeps_existing_store_and_workers(folder_api, monkeypatch):
+    from cutvoke.storage import project_format_migration
+
+    api, port, store = folder_api
+    assert request(port, "POST", "/api/v1/projects", {"projectId": "active"})[0] == 201
+    route = "/api/v1/projects/active"
+    assert request(port, "GET", route)[0] == 200
+    root = store.directory("active")
+    live_api = api._directory_apis["active"]
+    live_store = live_api.service.store
+
+    def prohibit(_database=None):
+        raise AssertionError("opening the same live directory must not copy raw files or stop workers")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(project_format_migration, "readonly", prohibit)
+        scoped.setattr(live_api, "close", prohibit)
+        scoped.setattr(live_store, "close", prohibit)
+        for path in (root, root / "project.cutvoke", root / "project-v2.sqlite"):
+            status, opened = request(port, "POST", "/api/v1/project-directories/open", {"path": str(path)})
+            assert status == 200 and opened["projectId"] == "active" and opened["directory"] == str(root)
+            assert api._directory_apis["active"] is live_api
+            assert store._directories["active"] is live_store
+        entry = root / "project.cutvoke"
+        manifest = json.loads(entry.read_text("utf-8"))
+        entry.write_text(json.dumps({**manifest, "projectId": "different"}), "utf-8")
+        try:
+            status, rejected = request(port, "POST", "/api/v1/project-directories/open", {"path": str(root)})
+            assert status == 409 and rejected["error"]["code"] == "PROJECT_CONVERSION_REQUIRED"
+            assert api._directory_apis["active"] is live_api
+            assert store._directories["active"] is live_store
+        finally:
+            entry.write_text(json.dumps(manifest), "utf-8")
+    assert request(port, "GET", route)[1]["revision"] == "0"
+
+
+@pytest.mark.parametrize("conflict", ["sql-schema", "json-project-id"])
+def test_open_live_directory_rejects_inconsistent_database_identity(folder_api, monkeypatch, conflict):
+    from cutvoke.storage import project_format_migration
+
+    api, port, store = folder_api
+    assert request(port, "POST", "/api/v1/projects", {"projectId": "active"})[0] == 201
+    assert request(port, "GET", "/api/v1/projects/active")[0] == 200
+    active = api._directory_apis["active"]
+    child = active.service.store
+    with child._lock:
+        row = child._conn.execute(
+            "SELECT schema_version,project_json FROM projects WHERE project_id=?", ("active",),
+        ).fetchone()
+        if conflict == "sql-schema":
+            version, document = "1", row[1]
+        else:
+            version, document = row[0], json.dumps({**json.loads(row[1]), "projectId": "different"})
+        child._conn.execute("UPDATE projects SET schema_version=?,project_json=? WHERE project_id=?",
+                            (version, document, "active"))
+
+    def prohibit_raw_snapshot(_database):
+        raise AssertionError("a corrupted live row must fail closed without a raw snapshot")
+
+    monkeypatch.setattr(project_format_migration, "readonly", prohibit_raw_snapshot)
+    status, result = request(port, "POST", "/api/v1/project-directories/open", {"path": str(store.directory("active"))})
+    assert status == 409 and result["error"]["code"] == "PROJECT_CONVERSION_REQUIRED"
+    assert api._directory_apis["active"] is active and store._directories["active"] is child
+
+
+def test_open_project_directory_rejects_distinct_duplicate(explicit_cold_copy):
+    port, store, location = explicit_cold_copy
+    registered = store.directory("same")
+    status, result = request(port, "POST", "/api/v1/project-directories/open", {"path": str(location)})
+    assert status == 400 and "另一个副本" in result["error"]["message"]
+    assert store.directory("same") == registered
+
+
+def test_open_project_directory_accepts_cold_relocation(folder_api, tmp_path):
+    _, port, store = folder_api
+    assert request(port, "POST", "/api/v1/projects", {"projectId": "move"})[0] == 201
+    original = store.directory("move")
+    with store._directory_lock:
+        store._directories.pop("move").close()
+    moved = original.rename(tmp_path / "new-location")
+    status, result = request(port, "POST", "/api/v1/project-directories/open", {"path": str(moved)})
+    assert status == 200 and result["projectId"] == "move" and result["directory"] == str(moved)
+    assert store.directory("move") == moved
+    assert request(port, "GET", "/api/v1/projects/move")[1]["revision"] == "0"
 
 
 def test_profile_recipe_applies_to_folder_projects_and_keeps_legacy_recipe_local(folder_api, tmp_path):

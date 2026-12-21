@@ -437,7 +437,10 @@ class ProjectLibraryStore(ProjectStore):
                             raise ProjectFormatError("Project database is missing or unsafe")
                         identity = _database_identity(database)
                         if any(live._database_identity == identity for live in self._directories.values()):
-                            raise ProjectFormatError("The registered project directory or database changed.")
+                            raise ProjectFormatError(
+                                "This database is already open at another path. Close CutVoke and any Agent "
+                                "using this project before reopening it."
+                            )
                     else:
                         if found_id != child.manifest["projectId"]:
                             raise ProjectFormatError("The registered project directory or database changed.")
@@ -553,14 +556,39 @@ class ProjectLibraryStore(ProjectStore):
                 rows[pid] = {**previous, "storageKind": "directory", "directory": root, "available": False}
         return sorted(rows.values(), key=lambda p: p["updatedAt"], reverse=True)
 
+    def _load_live_directory(self, root):
+        # The caller holds the registry lock throughout live identity checks.
+        child = next((live for live in self._directories.values() if live.root == root), None)
+        if child is None:
+            return None
+        pid = child.manifest["projectId"]
+        registered = self.directory(pid)
+        if registered is None or registered.resolve() != root:
+            raise ProjectFormatError("The registered project directory or database changed.")
+        with child._lock:
+            child._checked_live_database(root, pid)
+            snapshot = child.load_for_sync(pid)
+            project = snapshot[2] if snapshot is not None else None
+            if project is None or project.schema_version != "2" or project.project_id != pid:
+                raise ProjectFormatError("The registered project directory or database changed.")
+            return project
+
     def open_directory(self, path):
-        from cutvoke.storage.project_format_migration import inspect_directory
-        from cutvoke.storage.project_format import ProjectFormatError
-        if inspect_directory(path)['status'] != 'current':
+        root = Path(path).expanduser().resolve()
+        if root.name in (ENTRY, DATABASE):
+            root = root.parent
+        with self._directory_lock:
+            live = self._load_live_directory(root)
+            if live is not None:
+                return live
+        if self.inspect_project_directory_format(path)['status'] != 'current':
             raise ProjectFormatError('PROJECT_CONVERSION_REQUIRED: convert a copy or close')
         root, manifest = _entry(path)
         pid = manifest["projectId"]
         with self._directory_lock:
+            live = self._load_live_directory(root)
+            if live is not None:
+                return live
             previous = self.directory(pid)
             if previous and previous.resolve() != root and (previous / ENTRY).is_file():
                 raise ValueError("此工程的另一个副本仍在工程列表中，请先关闭原副本后再移动")
