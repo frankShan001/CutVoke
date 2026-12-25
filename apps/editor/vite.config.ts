@@ -17,8 +17,10 @@ export default defineConfig({
     emptyOutDir: true,
     assetsDir: "assets",
     sourcemap: false,
+    // Preserve the Vite 6 browser syntax target across the toolchain migration.
+    target: ["es2020", "edge88", "firefox78", "chrome87", "safari14"],
     // 结构与后端静态服务匹配：单入口 + 纯静态资源
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         entryFileNames: "assets/[name]-[hash].js",
         chunkFileNames: "assets/[name]-[hash].js",

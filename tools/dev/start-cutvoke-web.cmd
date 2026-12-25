@@ -31,7 +31,7 @@ if errorlevel 1 (
 if not exist "%CUTVOKE_ROOT%\.artifacts\web\index.html" (
     where npm >nul 2>&1
     if errorlevel 1 (
-        echo The Web editor is not built. Install Node.js 20 or newer.
+        echo The Web editor is not built. Install Node.js 20.19 or newer in 20.x, or 22.12 or newer.
         goto :failed
     )
     pushd "%CUTVOKE_ROOT%\apps\editor"

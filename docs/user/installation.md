@@ -177,7 +177,7 @@ Data uses **`${XDG_DATA_HOME:-~/.local/share}/CutVoke/`** with the same `data/` 
 
 ## Install from source (developers)
 
-Use Python **3.10+**, Node.js **20+**, and `ffmpeg` plus `ffprobe` on PATH. FFmpeg must include `libx264`, AAC, overlay, drawtext and subtitles/libass. Optional ASR/person features need their own dependencies and model preparation; they are not required for the basic editor/demo.
+Use Python **3.10+**, Node.js **20.19+ within 20.x or 22.12+** (desktop packaging requires **22.12+**), and `ffmpeg` plus `ffprobe` on PATH. FFmpeg must include `libx264`, AAC, overlay, drawtext and subtitles/libass. Optional ASR/person features need their own dependencies and model preparation; they are not required for the basic editor/demo.
 
 ```bash
 git clone https://github.com/frankShan001/CutVoke.git
@@ -238,6 +238,6 @@ The editor opens after the current composed frame is ready and prepares continuo
 
 ## 简体中文
 
-源码安装需 Python 3.10+、Node.js 20+ 和具备所需编解码器/滤镜的 FFmpeg、ffprobe。先激活虚拟环境，再安装 Python 包、运行 Web 的 `npm ci` 和构建，最后执行 `cutvoke doctor --json`。
+源码安装需 Python 3.10+、Node.js 20.19+（20.x）或 22.12+（桌面打包需要 22.12+）和具备所需编解码器/滤镜的 FFmpeg、ffprobe。先激活虚拟环境，再安装 Python 包、运行 Web 的 `npm ci` 和构建，最后执行 `cutvoke doctor --json`。
 
 云端已分别完成 Windows Server 2022、macOS 15（arm64/Intel）和 Ubuntu 22.04 x64 发行包真实解压后的自动验收；用户设备的人工体验仍需各自验收。Mac 签名和 Linux 沙箱边界见上方专节。源码版默认个人数据目录只读时，给 Web 和 MCP 指定同一个可写 `--data`；Windows 便携版使用 exe 旁的数据目录，Mac/Linux 使用上方系统数据位置。更新程序时保留数据。上表列明准确范围。

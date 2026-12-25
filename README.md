@@ -229,7 +229,7 @@ Use the values from your own file rather than this sketch. Per-client steps: [Cl
 
 The default clone follows development `main`. For source matching a published package, check out `v0.3.7-preview.1` for Windows/Linux or `v0.3.6` for macOS before installing dependencies. Do not assume projects converted by newer builds remain readable by older versions.
 
-**Prerequisites**: Python `3.10+`, Node.js `20+` (CI uses Node.js `24`), and `ffmpeg` / `ffprobe` installed in system `PATH`. See [installation and tested environments](docs/user/installation.md) for required codecs and platform details.
+**Prerequisites**: Python `3.10+`, Node.js `20.19+` within 20.x or `22.12+` (desktop packaging requires `22.12+`; CI uses `24`), and `ffmpeg` / `ffprobe` installed in system `PATH`. See [installation and tested environments](docs/user/installation.md) for required codecs and platform details.
 
 ```bash
 # 1. Clone the repository
