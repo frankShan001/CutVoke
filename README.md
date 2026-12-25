@@ -201,6 +201,8 @@ Windows/Linux v0.3.7 Preview 1: [SHA-256](https://github.com/frankShan001/CutVok
 
 ### Option 2: Connect Your AI Agent (Claude Desktop / Cursor / MCP Clients)
 
+[CutVoke on the TensorBlock MCP Index](https://www.tensorblock.co/mcp/servers/github-frankshan001-cutvoke-137b1b53)
+
 For a visual dry-run, call `preview_compare` with `projectId`, current `expectedRevision`, command `type`/`payload`, and 1–3 `times` (seconds). It returns before/after PNG pairs from the same snapshot, including captions, without committing the edit. Times must fit both timelines; `imageIndex` maps each nonempty side to its image block (zero-based, excluding the JSON text block). Check the pairs, then apply with the latest revision. Local preview-cache files are created; export/audio side-effect commands are rejected. This is a same-timestamp comparison, not source-time alignment after ripple edits.
 
 Async exports return a `jobId`; poll `export_job` after its `pollAfterSeconds` delay (currently 1 second while queued/running). A null hint means the job is terminal; stop polling and inspect its result or error. Use a bounded timeout.
