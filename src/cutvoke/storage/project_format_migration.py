@@ -1,5 +1,6 @@
 """Read-only discovery and explicit copy-only v1 to v2 migration."""
 from __future__ import annotations
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
@@ -175,26 +176,39 @@ def asset_refs(value):
             yield from asset_refs(item)
 
 
-def inspect_database(database, pid):
-    conn = readonly(database)
+@contextmanager
+def open_inspection_snapshot(database, *, snapshot=None):
+    """Stage or open an owned snapshot without computing the inspection token."""
+    conn = readonly(database) if snapshot is None else sqlite3.connect(str(snapshot), isolation_level=None)
     try:
+        conn.execute('PRAGMA query_only=ON')
         conn.execute('BEGIN')
-        current = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2_projects'").fetchone()
-        table = 'cv2_projects' if current else 'projects'
-        row = conn.execute(f'SELECT schema_version,project_id,name FROM {table} WHERE project_id=?', (pid,)).fetchone()
-        if row is None:
-            raise ProjectFormatError('Project not found')
-        expected = '2' if current else '1'
-        if row[0] not in (('2',) if current else LEGACY_PROJECT_SCHEMAS):
-            raise ProjectFormatError('Unsupported project schema')
-        return {'status': 'current' if current else 'legacy', 'sourceVersion': int(expected),
-                'sourceSchemaVersion': row[0], 'targetVersion': 2, 'projectId': row[1], 'name': row[2] or row[1],
-                'token': database_token(conn, pid, database)}
+        yield conn
     finally:
         conn.close()
 
 
-def inspect_directory(path):
+def inspect_snapshot(conn, database, pid):
+    # Use the original source path for resolving project media, not the backup path.
+    current = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cv2_projects'").fetchone()
+    table = 'cv2_projects' if current else 'projects'
+    row = conn.execute(f'SELECT schema_version,project_id,name FROM {table} WHERE project_id=?', (pid,)).fetchone()
+    if row is None:
+        raise ProjectFormatError('Project not found')
+    expected = '2' if current else '1'
+    if row[0] not in (('2',) if current else LEGACY_PROJECT_SCHEMAS):
+        raise ProjectFormatError('Unsupported project schema')
+    return {'status': 'current' if current else 'legacy', 'sourceVersion': int(expected),
+            'sourceSchemaVersion': row[0], 'targetVersion': 2, 'projectId': row[1], 'name': row[2] or row[1],
+            'token': database_token(conn, pid, database)}
+
+
+def inspect_database(database, pid):
+    with open_inspection_snapshot(database) as conn:
+        return inspect_snapshot(conn, database, pid)
+
+
+def inspect_directory(path, *, read_database=None):
     root = Path(path).expanduser().resolve()
     if root.name in (ENTRY, 'project.sqlite', V2_DATABASE):
         root = root.parent
@@ -208,7 +222,7 @@ def inspect_directory(path):
     database = 'project.sqlite' if version == 1 else V2_DATABASE
     if manifest.get('database') != database or manifest.get('state', 'ready') != 'ready':
         raise ProjectFormatError('Project directory is not ready')
-    result = inspect_database(root / database, manifest.get('projectId', ''))
+    result = (read_database or inspect_database)(root / database, manifest.get('projectId', ''))
     if result['sourceVersion'] != version:
         raise ProjectFormatError('Project entry/database version mismatch')
     return result | {'directory': str(root), 'database': str(root / database)}

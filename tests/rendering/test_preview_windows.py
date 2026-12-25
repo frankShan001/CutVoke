@@ -767,6 +767,39 @@ class InteractiveDraftPreviewTests(unittest.TestCase):
                 api.close()
 
 
+    def test_interactive_frame_cache_keeps_adjacent_frames_distinct_in_both_orders(self):
+        import io
+        from PIL import Image
+
+        previous, boundary = 122 / 30, 4.1
+        self.assertEqual(int(previous * 30), int(boundary * 30))
+        for order in ((previous, boundary), (boundary, previous)):
+            with self.subTest(order=order), tempfile.TemporaryDirectory() as root:
+                source = os.path.join(root, "boundary.mp4")
+                markers = ("color=black:s=160x90:r=30:d=6,"
+                           "drawbox=x=40:y=25:w=80:h=40:c=0x333333:t=fill:enable='eq(n,122)',"
+                           "drawbox=x=40:y=25:w=80:h=40:c=0x808080:t=fill:enable='eq(n,123)'")
+                subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-y", "-f", "lavfi", "-i", markers,
+                                "-an", "-c:v", "libx264", "-threads", "2", "-crf", "12", "-pix_fmt", "yuv420p", source],
+                               check=True, timeout=15, capture_output=True)
+                service = EditService()
+                project = service.create_project("boundary", width=160, height=90, fps=r(30))
+                project.sequence.tracks = [Track("v1", "video", [
+                    Clip("shot", AssetReference("source", source), r(0), r(6), r(0))])]
+                before = copy.deepcopy(project.to_dict())
+                api = HttpApi(service, RenderService(), media_dir=root)
+                try:
+                    for timestamp in (*order, *order):
+                        status, result = api._dispatch("POST", "/api/v1/projects/boundary/interactive-frame", {"t": timestamp})
+                        self.assertEqual(status, 200)
+                        with Image.open(io.BytesIO(result["__png__"])) as image:
+                            value = image.convert("RGB").getpixel((80, 45))[0]
+                        low, high = (25, 80) if timestamp == previous else (95, 155)
+                        self.assertTrue(low <= value <= high, (timestamp, value))
+                    self.assertEqual(service.get_project("boundary").to_dict(), before)
+                finally:
+                    api.close()
+
     def test_newer_interactive_request_cancels_old_work_and_rejects_reordered_requests(self):
         from PIL import Image
         with tempfile.TemporaryDirectory() as root:

@@ -81,7 +81,7 @@ from cutvoke.storage.media_uploads import (receive_upload, relative_path as medi
 
 # Bump when preview rendering changes so neither disk cache nor browser ETag can
 # treat media produced by an older renderer as current for the same project data.
-PREVIEW_RENDER_CACHE_VERSION = 40
+PREVIEW_RENDER_CACHE_VERSION = 41
 # Keep first playback and local edits bounded even on dense effect timelines.
 PREVIEW_WINDOW_SECONDS = 2
 ASSET_MEDIA_TYPES = {
@@ -1791,6 +1791,11 @@ class HttpApi:
                 # can differ from the legacy integer bucket near a boundary.
                 frame_key.extend(["reviewed-frame-v2", parts[3], project.revision, project.sequence.id,
                                   at, baked, captions])
+            else:
+                # A quantized frame bucket can straddle the renderer's frame
+                # boundary and the unrounded time used for clip coverage.
+                # Version the entry so older mismatched pixels cannot be reused.
+                frame_key.extend(["interactive-frame-exact-v1", at])
             digest = hashlib.sha256(json.dumps(frame_key, sort_keys=guarded).encode()).hexdigest()[:32]
             name = f"frame_{digest}.png"
             metadata = {"size": size, "alpha": bool(clip_id)}

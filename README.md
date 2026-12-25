@@ -15,8 +15,6 @@
 [![frankShan001/CutVoke MCP server](https://glama.ai/mcp/servers/frankShan001/CutVoke/badges/score.svg)](https://glama.ai/mcp/servers/frankShan001/CutVoke)
 [![FFmpeg](https://img.shields.io/badge/Engine-FFmpeg-007808?logo=ffmpeg&logoColor=white)](https://ffmpeg.org/)
 
-[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-frankshan001-cutvoke-137b1b53/badge.svg)](https://www.tensorblock.co/mcp/servers/github-frankshan001-cutvoke-137b1b53)
-
 [**English**](README.md) | [**简体中文**](README.zh-CN.md)
 
 [Download Desktop App](https://github.com/frankShan001/CutVoke/releases) · [What's New in v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) · [Editing Toolkit](#the-editing-toolkit) · [Watch Showcases](examples/showcases/) · [Connect AI Agents](docs/user/LOCAL_DELIVERY_MCP.md) · [Contribute Effects](CONTRIBUTING.md) · [Save your own effect preset](effects/README.md#create-while-editing-no-development-setup) · [Docs](https://frankshan001.github.io/CutVoke/) · [FAQ](#faq)
@@ -202,6 +200,8 @@ Windows/Linux v0.3.7 Preview 1: [SHA-256](https://github.com/frankShan001/CutVok
 > **Note**: Desktop packages include FFmpeg and ffprobe; no system FFmpeg setup is needed. Only source installs (Option 3) require [`ffmpeg` and `ffprobe`](https://ffmpeg.org/download.html) on PATH. See [Pre-release Notes](docs/development/prerelease.md) for platform launch details.
 
 ### Option 2: Connect Your AI Agent (Claude Desktop / Cursor / MCP Clients)
+
+[CutVoke on the TensorBlock MCP Index](https://www.tensorblock.co/mcp/servers/github-frankshan001-cutvoke-137b1b53)
 
 For a visual dry-run, call `preview_compare` with `projectId`, current `expectedRevision`, command `type`/`payload`, and 1–3 `times` (seconds). It returns before/after PNG pairs from the same snapshot, including captions, without committing the edit. Times must fit both timelines; `imageIndex` maps each nonempty side to its image block (zero-based, excluding the JSON text block). Check the pairs, then apply with the latest revision. Local preview-cache files are created; export/audio side-effect commands are rejected. This is a same-timestamp comparison, not source-time alignment after ripple edits.
 

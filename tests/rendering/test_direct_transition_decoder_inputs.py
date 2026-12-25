@@ -203,7 +203,14 @@ def repeated_video(project, tmp_path):
     return project
 
 
-def test_repeated_decoder_direct_product_preserves_picture_and_pcm(repeated_video, tmp_path):
+@pytest.mark.parametrize("muxed", [False, True])
+def test_repeated_decoder_direct_product_preserves_picture_and_pcm(repeated_video, tmp_path, muxed):
+    a_name = "picture with audio.mkv" if muxed else "repeat-a.mkv"
+    if muxed:
+        picture = repeated_video.sequence.tracks[0]
+        picture.muted = True
+        for clip in (picture.clips[0], picture.clips[-1]):
+            clip.asset_ref = AssetReference("repeated-mux", str(tmp_path / a_name))
     class Baseline(RenderService):
         def _compile(self, *args, **kwargs):
             kwargs["isolate_repeated_video"] = False
@@ -223,9 +230,10 @@ def test_repeated_decoder_direct_product_preserves_picture_and_pcm(repeated_vide
     candidate.render(repeated_video, str(b), quality="low")
     graph, slots, unseeked = seen[0]
     assert [Path(path).name for path in slots] == [
-        "repeat-a.mkv", "cutaway-b.mkv", "separate.wav",
-        "repeat-a.mkv", "cutaway-b.mkv", "repeat-a.mkv"]
+        a_name, "cutaway-b.mkv", "separate.wav", a_name, "cutaway-b.mkv", a_name]
     assert unseeked == 3 and graph.count("[5:v]trim=start=1.0:duration=1.0") == 1
+    if muxed:
+        assert set(re.findall(r"\[(\d+):a\]", graph)) == {"2"}
     assert graph.count("xfade=") == 2 and "[-repeat:v]" not in graph
     for opts, length in [
         (("-map", "0:v:0", "-pix_fmt", "yuv420p", "-f", "rawvideo"), 30 * 96 * 64 * 3 // 2),
@@ -275,3 +283,46 @@ def test_repeated_decoder_does_not_change_other_plans(variant, repeated_video):
     before = r._compile(seq, (0, 0), **kwargs)
     after = r._compile(seq, (0, 0), isolate_repeated_video=True, **kwargs)
     assert after[:4] == before[:4]
+
+
+@pytest.mark.parametrize("variant", ["unmuted", "zero-gain", "audible-other", "hardlink-other",
+                                    "nonoverlap", "mixer-unmuted", "mixer-alias", "mixer-replaced"])
+def test_muted_mux_repeat_fails_closed_for_other_audio_or_shape(variant, repeated_video, tmp_path):
+    from copy import deepcopy
+
+    seq = repeated_video.sequence
+    owner = seq.tracks[0]
+    muxed_path = tmp_path / "picture with audio.mkv"
+    owner.muted = variant not in {"unmuted", "zero-gain"}
+    for clip in (owner.clips[0], owner.clips[-1]):
+        clip.asset_ref = AssetReference("muxed", str(muxed_path))
+    if variant == "zero-gain":
+        for clip in owner.clips:
+            clip.volume = Rational.of(0)
+
+    mixer = deepcopy(seq)
+    if variant in {"audible-other", "hardlink-other", "mixer-alias"}:
+        audio_path = muxed_path
+        if variant == "hardlink-other":
+            from os import link
+            audio_path = tmp_path / "camera audio alias.mkv"
+            try:
+                link(muxed_path, audio_path)
+            except OSError as error:
+                pytest.skip(f"cannot create a hardlink in the fixture: {error}")
+        target = mixer if variant == "mixer-alias" else seq
+        target.tracks[1].clips[0].asset_ref = AssetReference("camera-audio", str(audio_path))
+    elif variant == "nonoverlap":
+        owner.clips[-1].source_start = Rational.of(2)
+    elif variant == "mixer-unmuted":
+        mixer.tracks[0].muted = False
+    elif variant == "mixer-replaced":
+        for clip in mixer.tracks[0].clips:
+            clip.asset_ref = AssetReference("replacement", mixer.tracks[0].clips[1].asset_ref.source_path)
+    service = _render_service()
+    if variant in {"mixer-unmuted", "mixer-alias", "mixer-replaced"}:
+        service._render_ctx.export_audio_sequence = mixer
+    shared = service._compile(seq, (0, 0), isolate_transition_handles=True)
+    candidate = service._compile(seq, (0, 0), isolate_transition_handles=True,
+                                 isolate_repeated_video=True)
+    assert candidate[:4] == shared[:4]

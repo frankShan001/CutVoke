@@ -15,9 +15,9 @@ def directory_endpoint(api, method, parts, body):
                                       ["api", "v1", "project-directories", "convert"]):
         if not isinstance(store, ProjectLibraryStore):
             raise ValueError("Open conversion from the project library")
-        probe = inspect_directory(body.get("path", ""))
         if parts[-1] == "inspect":
-            return 200, probe
+            return 200, store.inspect_project_directory_format(body.get("path", ""))
+        probe = inspect_directory(body.get("path", ""))
         target = store.projects_root / ("converted-" + uuid.uuid4().hex)
         result = convert_copy(probe['database'], probe['projectId'], body.get('token'), target, shared=store)
         store.open_directory(result['directory'])
@@ -27,6 +27,8 @@ def directory_endpoint(api, method, parts, body):
             raise ValueError("Open conversion from the project library")
         pid = parts[3]
         root = store.directory(pid)
+        if root is not None and parts[5] == "inspect":
+            return 200, store.inspect_recent_project_directory(pid, root)
         probe = inspect_directory(root) if root else inspect_database(store.legacy_source or store.path, pid)
         if parts[5] == "inspect":
             return 200, probe
@@ -39,9 +41,13 @@ def directory_endpoint(api, method, parts, body):
         if not isinstance(store, ProjectLibraryStore):
             raise ValueError("请从工程列表打开独立工程目录")
         project = store.open_directory(body.get("path", ""))
-        previous = api._directory_apis.pop(project.project_id, None)
-        if previous:
-            previous.close()
+        detached = None
+        with api._directory_api_lock:
+            previous = api._directory_apis.get(project.project_id)
+            if previous and previous.service.store is not store._target(project.project_id):
+                detached = api._directory_apis.pop(project.project_id)
+        if detached:
+            detached.close()
         return 200, {"projectId": project.project_id, "name": project.name,
                      "directory": str(store.directory(project.project_id))}
     if len(parts) < 5 or parts[:3] != ["api", "v1", "projects"] or parts[4] != "directory":

@@ -7,6 +7,7 @@ snapshot when a registered directory is disconnected.
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
 from functools import wraps
 import hashlib
 import json
@@ -14,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import tempfile
 import threading
 import time
 import uuid
@@ -103,6 +105,11 @@ def _entry(root, *, allow_preparing=False):
     return root, data
 
 
+def _database_identity(database):
+    stat = database.stat()
+    return stat.st_dev, stat.st_ino
+
+
 class DirectoryProjectStore(ProjectStore):
     """An ordinary ProjectStore whose complete durable state lives in one folder."""
 
@@ -121,8 +128,44 @@ class DirectoryProjectStore(ProjectStore):
             _atomic_json(self.root / ENTRY, self.manifest)
         else:
             self.root, self.manifest = _entry(self.root, allow_preparing=allow_preparing)
-        super().__init__(str(self.root / DATABASE), format_v2=True)
-        self._rebase()
+        database = self.root / DATABASE
+        before_open = _database_identity(database) if create_id is None else None
+        super().__init__(str(database), format_v2=True)
+        try:
+            self._database_identity = _database_identity(database)
+            if before_open is not None and self._database_identity != before_open:
+                raise ProjectFormatError("Project database changed while opening.")
+            self._rebase()
+        except BaseException:
+            self.close()
+            raise
+
+    def _checked_live_database(self, root, project_id):
+        resolved, entry = _entry(root)
+        database = resolved / DATABASE
+        if (resolved != self.root or type(entry["version"]) is not int or
+                entry["projectId"] != project_id or
+                _database_identity(database) != self._database_identity):
+            raise ProjectFormatError("The registered project directory or database changed.")
+        return database
+
+    def _live_catalogue_item(self, root, project_id):
+        with self._lock:
+            self._checked_live_database(root, project_id)
+            with self._transaction(immediate=False):
+                row = self._conn.execute(
+                    "SELECT schema_version FROM projects WHERE project_id=?", (project_id,),
+                ).fetchone()
+                if row != ("2",):
+                    raise ProjectFormatError("Unsupported project schema.")
+                return next(item for item in super().list_projects() if item["id"] == project_id)
+
+    def _backup_live_format(self, database, project_id, snapshot):
+        with self._lock:
+            if database != self._checked_live_database(database.parent, project_id):
+                raise ProjectFormatError("The registered project directory or database changed.")
+            # Keep all I/O to the live DB inside SQLite's own VFS.
+            self.backup_to(str(snapshot))
 
     def _rebase(self):
         old = str(self.manifest.get("rootPath", self.root)).replace("\\", "/").rstrip("/")
@@ -368,6 +411,51 @@ class ProjectLibraryStore(ProjectStore):
             row = self._conn.execute("SELECT root FROM project_directories WHERE project_id=?", (project_id,)).fetchone()
         return Path(row[0]) if row else None
 
+    def inspect_recent_project_directory(self, project_id, root):
+        return self.inspect_project_directory_format(root, expected_project_id=project_id)
+
+    def inspect_project_directory_format(self, path, *, expected_project_id=None):
+        from cutvoke.storage.project_format_migration import (
+            inspect_directory, inspect_snapshot, open_inspection_snapshot,
+        )
+
+        def read_database(database, found_id):
+            with ExitStack() as cleanup:
+                with self._directory_lock:
+                    if expected_project_id is not None:
+                        if found_id != expected_project_id:
+                            raise ProjectFormatError("The registered project directory or database changed.")
+                        child = self._directories.get(expected_project_id)
+                    else:
+                        # Explicit inspection describes the selected directory, not
+                        # any different copy sharing its manifest project ID.
+                        child = next((live for live in self._directories.values()
+                                      if database.parent == live.root), None)
+                    snapshot = None
+                    if child is None:
+                        if database.is_symlink() or not database.is_file():
+                            raise ProjectFormatError("Project database is missing or unsafe")
+                        identity = _database_identity(database)
+                        if any(live._database_identity == identity for live in self._directories.values()):
+                            raise ProjectFormatError(
+                                "This database is already open at another path. Close CutVoke and any Agent "
+                                "using this project before reopening it."
+                            )
+                    else:
+                        if found_id != child.manifest["projectId"]:
+                            raise ProjectFormatError("The registered project directory or database changed.")
+                        temporary = cleanup.enter_context(tempfile.TemporaryDirectory(prefix="cutvoke-format-"))
+                        snapshot = Path(temporary) / "snapshot.sqlite"
+                        child._backup_live_format(database, found_id, snapshot)
+                    # A cold raw snapshot must finish before another caller
+                    # can open this directory's live database in this process.
+                    conn = cleanup.enter_context(open_inspection_snapshot(database, snapshot=snapshot))
+                # Both paths now read only a private snapshot. Do not hold
+                # the project registry lock while hashing referenced media.
+                return inspect_snapshot(conn, database, found_id)
+
+        return inspect_directory(path, read_database=read_database)
+
     def _target(self, project_id):
         root = self.directory(project_id)
         if root is None:
@@ -445,29 +533,62 @@ class ProjectLibraryStore(ProjectStore):
             directories = list(self._conn.execute("SELECT project_id,root FROM project_directories"))
         for pid, root in directories:
             try:
-                from cutvoke.storage.project_format_migration import inspect_directory
-                probe = inspect_directory(root)
-                if probe['status'] == 'legacy':
-                    rows[pid] = {'id':pid,'name':probe['name'],'revision':'', 'updatedAt':'',
-                                 'storageKind':'directory','directory':root,'available':True,
-                                 'conversionRequired':True}
-                    continue
-                child = self._target(pid)
-                item = next(p for p in child.list_projects() if p["id"] == pid)
+                with self._directory_lock:
+                    child = self._directories.get(pid)
+                    if child is not None:
+                        # On POSIX, closing a separate raw file handle to a live
+                        # SQLite database can drop this process's advisory lock.
+                        # Keep migration-only copies away from open databases.
+                        item = child._live_catalogue_item(root, pid)
+                    else:
+                        from cutvoke.storage.project_format_migration import inspect_directory
+                        probe = inspect_directory(root)
+                        if probe['status'] == 'legacy':
+                            rows[pid] = {'id':pid,'name':probe['name'],'revision':'', 'updatedAt':'',
+                                         'storageKind':'directory','directory':root,'available':True,
+                                         'conversionRequired':True}
+                            continue
+                        child = self._target(pid)
+                        item = next(p for p in child.list_projects() if p["id"] == pid)
                 rows[pid] = {**item, "storageKind": "directory", "directory": root, "available": True}
             except (OSError, ValueError, ProjectFormatError, StopIteration):
                 previous = rows.get(pid, {"id": pid, "name": pid, "revision": "", "updatedAt": ""})
                 rows[pid] = {**previous, "storageKind": "directory", "directory": root, "available": False}
         return sorted(rows.values(), key=lambda p: p["updatedAt"], reverse=True)
 
+    def _load_live_directory(self, root):
+        # The caller holds the registry lock throughout live identity checks.
+        child = next((live for live in self._directories.values() if live.root == root), None)
+        if child is None:
+            return None
+        pid = child.manifest["projectId"]
+        registered = self.directory(pid)
+        if registered is None or registered.resolve() != root:
+            raise ProjectFormatError("The registered project directory or database changed.")
+        with child._lock:
+            child._checked_live_database(root, pid)
+            snapshot = child.load_for_sync(pid)
+            project = snapshot[2] if snapshot is not None else None
+            if project is None or project.schema_version != "2" or project.project_id != pid:
+                raise ProjectFormatError("The registered project directory or database changed.")
+            return project
+
     def open_directory(self, path):
-        from cutvoke.storage.project_format_migration import inspect_directory
-        from cutvoke.storage.project_format import ProjectFormatError
-        if inspect_directory(path)['status'] != 'current':
+        root = Path(path).expanduser().resolve()
+        if root.name in (ENTRY, DATABASE):
+            root = root.parent
+        with self._directory_lock:
+            live = self._load_live_directory(root)
+            if live is not None:
+                return live
+        if self.inspect_project_directory_format(path)['status'] != 'current':
             raise ProjectFormatError('PROJECT_CONVERSION_REQUIRED: convert a copy or close')
         root, manifest = _entry(path)
         pid = manifest["projectId"]
         with self._directory_lock:
+            live = self._load_live_directory(root)
+            if live is not None:
+                return live
             previous = self.directory(pid)
             if previous and previous.resolve() != root and (previous / ENTRY).is_file():
                 raise ValueError("此工程的另一个副本仍在工程列表中，请先关闭原副本后再移动")

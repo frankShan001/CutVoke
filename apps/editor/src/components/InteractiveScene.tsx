@@ -10,11 +10,40 @@ import { previewContentKey } from "../lib/previewPreparation";
 import { tr } from "../i18n";
 
 type Layer = { clip: Clip; track: Track; x: number; y: number; scale: number; rotation: number; opacity: number; sticker: boolean };
+type NativeTarget = { time: number; playing: boolean; sourcePath: string };
 type Media = { key: string; source?: HTMLImageElement | HTMLVideoElement; processed: boolean; ready: boolean;
   request?: AbortController; timer?: number; activeSignature?: string; completed?: string; pending?: { signature: string; scope: string; body: object }; busy?: boolean;
-  scope?: string; url?: string; abort: AbortController; disposed?: boolean; error?: string };
+  nativeTarget?: NativeTarget; scope?: string; url?: string; abort: AbortController; disposed?: boolean; error?: string };
 const TRANSFORM = "cutvoke.transform";
 const AUDIO = new Set(["cutvoke.fx.equalizer", "cutvoke.fx.compressor", "cutvoke.fx.loudnorm", "cutvoke.fx.pan", "cutvoke.fx.sidechainDuck"]);
+// A newly created decoder can still be HAVE_NOTHING when the final scrub
+// update arrives. Keep its latest target and reapply it when metadata arrives.
+const nativeTolerance = (playing: boolean) => playing ? .18 : .015;
+function nativeSeekTime(video: HTMLVideoElement, target: NativeTarget): number {
+  return Number.isFinite(video.duration) ? Math.min(Math.max(0, video.duration - .001), target.time) : target.time;
+}
+function confirmNativeFrame(entry: Media, video: HTMLVideoElement) {
+  if (entry.disposed) return;
+  const target = entry.nativeTarget;
+  entry.ready = !!target && video.readyState >= 2 && !video.seeking &&
+    Math.abs(video.currentTime - nativeSeekTime(video, target)) <= nativeTolerance(target.playing);
+}
+function syncNativeTarget(entry: Media, video: HTMLVideoElement) {
+  const target = entry.nativeTarget;
+  if (entry.disposed || !target || video.readyState < 1) return;
+  const at = nativeSeekTime(video, target);
+  if (Math.abs(video.currentTime - at) > nativeTolerance(target.playing)) {
+    entry.ready = false;
+    video.currentTime = at;
+  } else if (!target.playing || !entry.ready) {
+    confirmNativeFrame(entry, video);
+  }
+}
+// Follow static preview frame selection when a floating-point product lands
+// just below an exact sequence frame; ordinary subframe positions still floor.
+function interactiveFrameTime(time: number, fps: number) {
+  return Math.floor(time * fps + 1e-7) / fps;
+}
 const IMAGE = /\.(png|jpe?g|webp|gif|bmp|svg|avif)(?:$|\?)/i;
 function fullScene(project: Project, time: number) {
   if (project.sequence.tracks.some(track => track.clips.some(clip => clip.compositing || clip.role === "adjustment" || clip.sequenceRef || clip.propertyLinks || clip.motionPath))) return true;
@@ -139,7 +168,7 @@ export function InteractiveScene({ playing, onReady }: { playing: boolean; onRea
     for (const [id, entry] of media.current) if (!retained.has(id)) { dispose(entry); media.current.delete(id); }
     let computing = false;
     if (whole) {
-      const at = Math.floor(state.playhead * rationalToSecs(preview.sequence.fps)) / rationalToSecs(preview.sequence.fps);
+      const at = interactiveFrameTime(state.playhead, rationalToSecs(preview.sequence.fps));
       let entry = media.current.get("$scene");
       if (!entry) { entry = { key: "$scene", processed: true, ready: false, abort: new AbortController() }; media.current.set("$scene", entry); }
       const scope = `${projectId}:${at}`;
@@ -169,7 +198,9 @@ export function InteractiveScene({ playing, onReady }: { playing: boolean; onRea
           } else {
             const video = document.createElement("video"); video.muted = true; video.playsInline = true; video.preload = "auto";
             entry.source = video; video.src = url;
-            const owned = entry; video.onloadeddata = video.onseeked = () => { owned.ready = true; };
+            const owned = entry;
+            video.onloadedmetadata = () => syncNativeTarget(owned, video);
+            video.onloadeddata = video.onseeked = () => confirmNativeFrame(owned, video);
             video.onerror = () => { if (owned.disposed) return; owned.error = "source"; unsupported.current.add(clip.assetRef.sourcePath); if (mounted.current) setRetry(v => v + 1); }; video.load();
           }
         }
@@ -178,7 +209,7 @@ export function InteractiveScene({ playing, onReady }: { playing: boolean; onRea
         if (playing && pendingCommands(projectId!).some(e => e.payload.clipId === clip.id))
           window.dispatchEvent(new Event("cutvoke:pause-for-edit"));
         if (playing) continue;
-        const at = Math.floor(state.playhead * rationalToSecs(preview.sequence.fps)) / rationalToSecs(preview.sequence.fps);
+        const at = interactiveFrameTime(state.playhead, rationalToSecs(preview.sequence.fps));
         const scope = `${projectId}:${clip.id}:${at}`;
         const signature = JSON.stringify([scope, clip.effects?.filter(e => e.effectId !== TRANSFORM && !AUDIO.has(e.effectId)), clip.assetRef, clip.sourceStart, clip.speed, clip.speedCurve, clip.keyframes, clip.timelineEnd]);
         if (entry.scope !== scope) entry.ready = false;
@@ -187,10 +218,9 @@ export function InteractiveScene({ playing, onReady }: { playing: boolean; onRea
           commands: pendingCommands(projectId!).filter(edit => edit.payload.clipId === clip.id) } };
         if (signature !== entry.completed) { computing = true; schedule(entry); }
       } else if (entry.source instanceof HTMLVideoElement) {
-        const video = entry.source, target = sourceTime(clip, state.playhead);
-        if (video.readyState >= 1 && Math.abs(video.currentTime - target) > (playing ? .18 : .015)) {
-          entry.ready = false; video.currentTime = Math.min(Math.max(0, video.duration - .001), target);
-        }
+        const video = entry.source;
+        entry.nativeTarget = { time: sourceTime(clip, state.playhead), playing, sourcePath: clip.assetRef.sourcePath };
+        syncNativeTarget(entry, video);
         video.playbackRate = Math.min(16, Math.max(.0625, sourceRate(clip, state.playhead)));
         if (playing && video.paused) void video.play().catch(() => {});
         else if (!playing) video.pause();
@@ -208,7 +238,15 @@ export function InteractiveScene({ playing, onReady }: { playing: boolean; onRea
         const whole = fullScene(project, time), wholeEntry = media.current.get("$scene");
         const complete = whole ? !!wholeEntry?.ready && !wholeEntry.error && !moving : layers.every(layer => {
           const entry = media.current.get(layer.clip.id);
-          return entry?.ready && !entry.error && !(moving && entry.processed);
+          if (!entry?.ready || entry.error || (moving && entry.processed)) return false;
+          // A RAF can observe the new playhead before the React seek effect
+          // runs. Never publish a previous paused target as the new frame.
+          if (!moving && entry.source instanceof HTMLVideoElement) {
+            const target = entry.nativeTarget;
+            return !!target && !target.playing && !entry.source.seeking &&
+              target.sourcePath === layer.clip.assetRef.sourcePath && target.time === sourceTime(layer.clip, time);
+          }
+          return true;
         });
         const busy = [...media.current.values()].some(e => e.busy || e.pending && e.pending.signature !== e.completed);
         setCalculating(previous => previous === busy ? previous : busy);
