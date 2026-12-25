@@ -20,7 +20,7 @@
     "package:unix": "electron-builder --config unix-builder.cjs --dir --config.directories.output=../../.artifacts/desktop"
   },
   "devDependencies": {
-    "electron": "44.5.1",
+    "electron": "45.8.2",
     "electron-builder": "26.15.3"
   },
   "build": {
