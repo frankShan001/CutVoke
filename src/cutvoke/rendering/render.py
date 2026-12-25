@@ -2335,7 +2335,16 @@ class RenderService:
         audio_seq.width = audio_seq.height = 16
         audio_seq.captions = []
         audio_seq.tracks = [track for track in audio_seq.tracks if track.kind in {'audio', 'video'}]
+        multicam = getattr(audio_seq, 'multicam', None)
         for track in audio_seq.tracks:
+            # The direct video mixer uses the fixed multicam audio camera,
+            # not the picture cut. Remember that before erasing track kind.
+            # Keep the muted track in the copy: its solo/bus topology still
+            # participates in the same global mixer decisions as direct export.
+            if (track.kind == 'video' and isinstance(multicam, dict)
+                    and track.id in multicam.get('trackIds', [])
+                    and track.id != multicam.get('audioTrackId', multicam.get('activeTrackId'))):
+                track.muted = True
             track.kind = 'audio'
         if not any(track.visible and not track.muted and any(not clip.hidden for clip in track.clips)
                    for track in audio_seq.tracks):
