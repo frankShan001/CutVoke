@@ -229,7 +229,7 @@ Windows/Linux v0.3.7 Preview 1：[SHA-256](https://github.com/frankShan001/CutVo
 
 默认克隆开发中的 `main`。如需运行与下载包一致的源码，请在安装依赖前切换到相应标签：Windows/Linux 用 `git checkout v0.3.7-preview.1`；macOS 用 `git checkout v0.3.6`。不要假定经新版转换的工程仍能被旧版读取。
 
-**前置环境**：Python `3.10+`、Node.js `20+`（CI 使用 Node.js `24`），且系统 `PATH` 中已配置好 `ffmpeg` 与 `ffprobe`。所需编解码器及各平台说明见 [安装与已验证环境](docs/user/installation.md)。
+**前置环境**：Python `3.10+`、Node.js `20.19+`（20.x）或 `22.12+`（桌面打包要求 `22.12+`，CI 使用 `24`），且系统 `PATH` 中已配置好 `ffmpeg` 与 `ffprobe`。所需编解码器及各平台说明见 [安装与已验证环境](docs/user/installation.md)。
 
 ```bash
 # 1. 克隆仓库
