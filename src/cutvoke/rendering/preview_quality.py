@@ -10,10 +10,14 @@ SUPPORTED_FX={'gblur','grayscale','chromatic','rgbsplit','invert','sepia','vinta
 
 
 def dimensions(sequence, maximum=MAX_DIMENSION):
-    scale=min(1.0,maximum/max(sequence.width,sequence.height)) if maximum else 1.0
-    if scale==1:
-        return sequence.width,sequence.height
-    return max(2,int(sequence.width*scale)//2*2),max(2,int(sequence.height*scale)//2*2)
+    longest = max(sequence.width, sequence.height)
+    if not maximum or maximum >= longest:
+        return sequence.width, sequence.height
+    # Floor to an even pixel count before multiplying by two. For integer
+    # bounds this avoids a rounded scale turning an exact edge into cap - 2.
+    def even_dimension(value):
+        return max(2, 2 * int(value * maximum // (2 * longest)))
+    return even_dimension(sequence.width), even_dimension(sequence.height)
 
 
 def snapshot(project,maximum=MAX_DIMENSION):
