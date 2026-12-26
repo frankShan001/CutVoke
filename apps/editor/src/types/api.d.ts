@@ -131,7 +131,7 @@ export interface Sequence {
   audioSampleRate?: number;
   audioBuses?: { id: string; name: string; mix: AudioMix }[];
   masterAudio?: AudioMix;
-  multicam?: { activeTrackId?: string; trackIds?: string[]; audioTrackId?: string;
+  multicam?: { activeTrackId?: string; trackIds?: string[]; audioTrackId?: string | null;
     cuts?: { time: Rational; trackId: string }[] } | null;
   tracks: Track[];
   captions?: Caption[];

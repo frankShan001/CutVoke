@@ -11,13 +11,21 @@ import { playbackEndSecs } from "./playerUtils";
 import { sourceTime } from "./InteractiveScene";
 
 const AUDIO_FX = new Set(["cutvoke.fx.equalizer", "cutvoke.fx.compressor", "cutvoke.fx.loudnorm", "cutvoke.fx.pan", "cutvoke.fx.sidechainDuck"]);
+// Picture cuts are independent of the fixed audio camera. Match the
+// renderer's missing-field fallback without treating an explicit null as absent.
+function multicamAudioEligible(project: Project | null, track: Project["sequence"]["tracks"][number]) {
+  const group = project?.sequence.multicam;
+  if (track.kind !== "video" || !group?.trackIds?.includes(track.id)) return true;
+  const selected = group.audioTrackId === undefined ? group.activeTrackId : group.audioTrackId;
+  return track.id === selected;
+}
 /** Only source/timing/mix changes invalidate startup. Live gain envelopes and
  * unrelated project revisions must not interrupt healthy native playback. */
 export function nativeAudioGeneration(project: Project | null) {
   if (!project) return null;
   return JSON.stringify([project.projectId, project.sequence.id, project.sequence.masterAudio, project.sequence.audioBuses,
     project.sequence.tracks.filter(track => ['audio', 'video'].includes(track.kind)).map(track =>
-      [track.id, track.kind, track.role, track.visible, track.muted, track.audioMix, track.clips.map(clip =>
+      [track.id, track.kind, track.role, track.visible, track.muted, multicamAudioEligible(project, track), track.audioMix, track.clips.map(clip =>
         [clip.id, clip.assetRef, clip.hidden, clip.nested, clip.freezeAt, clip.role, clip.sourceStart, clip.timelineStart,
           clip.timelineEnd, clip.speed, clip.speedCurve, (clip as typeof clip & { pitch?: typeof clip.speed }).pitch,
           clip.preservePitch, clip.audioFadeDuration, clip.audioFadeOffset, clip.keyframes?.volume,
@@ -116,7 +124,7 @@ export function InteractiveAudio({ playing, transportMode, onReady, playbackCloc
       const unsupportedMix = snapshot?.sequence.tracks.some(track => track.visible !== false && !track.muted &&
         track.clips.some(clip => !clip.hidden && (clip.nested || clip.freezeAt) && rationalToSecs(clip.timelineStart) <= time && time < rationalToSecs(clip.timelineEnd)));
       for (const track of sidechainMix || unsupportedMix ? [] : snapshot?.sequence.tracks || []) {
-        if (!['audio', 'video'].includes(track.kind) || track.role === "sticker" || track.visible === false || track.muted) continue;
+        if (!['audio', 'video'].includes(track.kind) || track.role === "sticker" || track.visible === false || track.muted || !multicamAudioEligible(snapshot, track)) continue;
         for (const clip of track.clips) {
           if (clip.hidden || clip.nested || clip.freezeAt || clip.role === "sticker" || /\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(clip.assetRef.sourcePath)) continue;
           const start = rationalToSecs(clip.timelineStart), end = rationalToSecs(clip.timelineEnd);

@@ -172,8 +172,9 @@ test('commit refusal leaves no audible native voice',async()=>{
 function updateHarness(imageMode = false) {
   const host = harness(), source = readFileSync(new URL('../src/components/InteractiveAudio.tsx',import.meta.url),'utf8');
   const file=ts.createSourceFile('InteractiveAudio.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
-  let update,generation;
+  let update,generation,multicamEligible;
   const visit=node=>{if(ts.isVariableDeclaration(node)&&node.name.getText(file)==='update')update=node.initializer.getText(file);
+    if(ts.isFunctionDeclaration(node)&&node.name?.text==='multicamAudioEligible')multicamEligible=node.getText(file);
     if(ts.isFunctionDeclaration(node)&&node.name?.text==='nativeAudioGeneration')generation=node.getText(file).replace('export ','');ts.forEachChild(node,visit);};visit(file);
   const stats={pause:0,play:0,reset:0,commit:0,seek:0,gains:[]};let active=false;
   const clip={id:'a',assetRef:{sourcePath:'a.wav'},timelineStart:0,timelineEnd:6,sourceStart:0,speed:1,volume:1};
@@ -187,7 +188,7 @@ function updateHarness(imageMode = false) {
     onReady:()=>{}, playbackClock:(initialize,reset)=>{if(reset){stats.reset++;active=false;}if(initialize){stats.commit++;active=true;}return imageMode?null:{time:3,playing:active};}}};
   const live={exports:{},positionGeneration:{current:null},latest,voices:{current:voices},startup:{current:host.start},context:{current:{state:'running',currentTime:10,resume:()=>Promise.resolve()}},
     playbackEndSecs:tracks=>Math.max(...tracks.flatMap(t=>t.clips.map(c=>c.timelineEnd))),meter:{current:null},disposed:false,frame:0,requestAnimationFrame:()=>1,AUDIO_FX:new Set(['audio-effect']),rationalToSecs:v=>v||0,sourceTime:(_clip,time)=>time};
-  runInNewContext(ts.transpileModule(`${generation}\nconst update=${update}; exports.update=update; exports.generation=nativeAudioGeneration`,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,live);
+  runInNewContext(ts.transpileModule(`${multicamEligible || ""}\n${generation}\nconst update=${update}; exports.update=update; exports.generation=nativeAudioGeneration`,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,live);
   let positionSource;
   const findPosition=node=>{if(ts.isCallExpression(node)&&node.expression.getText(file)==='latest.current.onPositionSource'&&ts.isArrowFunction(node.arguments[0]))positionSource=node.arguments[0].getText(file);ts.forEachChild(node,findPosition);};findPosition(file);
   live.nativeAudioPosition=()=>element.currentTime;
@@ -211,6 +212,24 @@ test('semantic audio generation ignores visual edits but invalidates source mapp
     p=>p.sequence.tracks[0].clips[0].speed=2,p=>p.sequence.tracks[0].clips[0].assetRef.sourcePath='b.wav',p=>p.sequence.masterAudio={volume:2}]){
     const p=structuredClone(original);mutate(p);assert.notEqual(h.generation(p),base);
   }
+});
+test('effective multicam audio membership fences startup but picture-only cuts do not',()=>{
+  const h=updateHarness(), p=structuredClone(h.latest.current.project);
+  const original=p.sequence.tracks[0];
+  p.sequence.tracks=[{...original,id:'A',kind:'video'},{...original,id:'B',kind:'video'},
+    {...original,id:'C',kind:'audio'},{...original,id:'D',kind:'video'}];
+  p.sequence.multicam={trackIds:['A','B'],activeTrackId:'A',audioTrackId:'A',cuts:[]};
+  const a=h.generation(p);
+  p.sequence.multicam.activeTrackId='B';
+  p.sequence.multicam.cuts=[{time:2,trackId:'B'}];
+  assert.equal(h.generation(p),a,'picture-only edits keep fixed A');
+  p.sequence.multicam.audioTrackId='B'; const b=h.generation(p);assert.notEqual(b,a);
+  delete p.sequence.multicam.audioTrackId;assert.equal(h.generation(p),b,'legacy fallback uses active B');
+  p.sequence.multicam.activeTrackId='A';assert.equal(h.generation(p),a);
+  p.sequence.multicam.audioTrackId=null; const none=h.generation(p);assert.notEqual(none,a);assert.notEqual(none,b);
+  p.sequence.multicam.trackIds=['C'];const audioOnly=h.generation(p);p.sequence.multicam.audioTrackId='C';
+  assert.equal(h.generation(p),audioOnly,'audio-only group untouched');
+  p.sequence.multicam=null;assert.equal(h.generation(p),audioOnly,'independent video not filtered');
 });
 test('image fallback with no native transport clock can still start audio',async()=>{
   const h=updateHarness(true);h.update();await flush();assert.equal(h.stats.commit,1);assert.equal(h.element.paused,false);assert.equal(h.element.muted,false);
