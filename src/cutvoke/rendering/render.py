@@ -1775,6 +1775,10 @@ class RenderService:
                     path=Path(source_directory.name)/f'reused-{index}.mkv'
                     path.write_bytes(media)
                     params['_renderedLightPath']=str(path)
+                if effect.get('effectId') in PROCEDURAL:
+                    # The internal FFV1 movie contains exactly one generated
+                    # sample per sequence tick, regardless of its container TB.
+                    params['_renderedOperatorFrameRate'] = str(project.sequence.fps.to_fraction())
                 return metrics
             except InterruptedError as exc:
                 raise RenderCancelled(str(exc)) from exc
