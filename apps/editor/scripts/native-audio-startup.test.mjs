@@ -14,11 +14,14 @@ function bindPlayerSeek(context) {
     { exports, window: {} });
   context.seekPreviewVideo = exports.seekPreviewVideo;
   context.previewLoadSeekSite = exports.previewLoadSeekSite;
+  context.loopRef ??= { current: { enabled: false } };
   context.qaSeekReads = 0;
   context.readSeekEvidence = () => { context.qaSeekReads++; return {}; };
   return context;
 }
 function bindPlayerAudioClockReset(context, file, enabled = false) {
+  context.pendingNativeEnd ??= { current: null };
+  context.recoverNativeEnd ??= { current: () => {} };
   let reset;
   const visit = node => {
     if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'resetAudioClock')
@@ -516,7 +519,7 @@ function playerVideoLoaded({ seeking = true, active = true, playing = true, scru
   runInNewContext(ts.transpileModule(`exports.loaded = ${callback}`, {
     compilerOptions: { target: ts.ScriptTarget.ES2022 },
   }).outputText, context);
-  return { video, writes, modes, times, frames, plays, reported: context.reportedVideoTimeRef,
+  return { video, writes, modes, times, frames, plays, loop: context.loopRef, reported: context.reportedVideoTimeRef,
     load: (type, currentTarget = video) => context.exports.loaded({ type, currentTarget }) };
 }
 
@@ -557,6 +560,20 @@ test('metadata/data, settled seeks, and non-audio-owned editing still use Player
   assert.equal(h.plays.length, 1);
 });
 
+test('queued native-owned seeked cannot replay a composed decoder at its actual end', () => {
+  for (const ended of [true, false]) {
+    const h = playerVideoLoaded({ requested: 2, decode: 2, paused: true, seeking: false });
+    h.video.ended = ended;
+    h.load('seeked');
+    assert.deepEqual([h.writes, h.times, h.modes, h.frames, h.plays], [[], [], [], [], []]);
+  }
+  const loop = playerVideoLoaded({ requested: 2, decode: 2, paused: true, seeking: false });
+  loop.video.ended = true;
+  loop.loop.current = { enabled: true, in: 0, out: 2 };
+  loop.load('seeked');
+  assert.equal(loop.plays.length, 1, 'valid loop retains its original resume path');
+});
+
 function playerAudioPublication(evidence = false) {
   const player = readFileSync(new URL('../src/components/Player.tsx', import.meta.url), 'utf8');
   const store = readFileSync(new URL('../src/store/editor.tsx', import.meta.url), 'utf8');
@@ -583,7 +600,7 @@ function playerAudioPublication(evidence = false) {
 
   // Keep React commits and media/RAF timing at the host boundary. The
   // reducer, RAF producer, both effects and video setter helper are real.
-  const writes = [], frames = [], pending = [];
+  const writes = [], frames = [], pending = [], plays = [];
   let cursor = 1.161066, sample = { time: 0, playing: true };
   const video = { dataset: { previewSource: 'raw' }, currentSrc: 'cached-raw', paused: false,
     seeking: true, readyState: 4, get currentTime() { return cursor; }, set currentTime(t) { writes.push(t); cursor = t; } };
@@ -598,7 +615,7 @@ function playerAudioPublication(evidence = false) {
     audioTransportRef: { current: { active: true, time: 0, clock, epoch: {} } }, nativeAudioClockRef: { current: clock },
     playheadSeekVersionRef: { current: 19 }, lastAudioPublication: { current: null }, publicationScope: { current: {} }, reportedVideoTimeRef: { current: 0 },
     audioPlaybackClock: () => sample, requestAnimationFrame: fn => frames.push(fn), cancelAnimationFrame: () => {},
-    setVideoTime: () => {}, requestVideoPlay: () => {}, loopRef: { current: { enabled: false } },
+    setVideoTime: () => {}, requestVideoPlay: v => plays.push(v), loopRef: { current: { enabled: false } },
     dispatchRef: { current: action => pending.push(action) },
   });
   const resetEvents = bindPlayerAudioClockReset(context, playerFile, evidence);
@@ -610,7 +627,7 @@ function playerAudioPublication(evidence = false) {
     exports.startTick = ${callbacks.startTick};`, types).outputText, context);
   const { reduce, layout, external, startTick } = context.exports;
   startTick();
-  return { context, video, writes, layout, external, resetEvents, tick(time, now, playing = true) {
+  return { context, video, writes, plays, layout, external, resetEvents, tick(time, now, playing = true) {
     sample = { time, playing }; frames.shift()(now);
   }, commit() {
     for (const action of pending.splice(0)) context.state = reduce(context.state, action);
@@ -707,12 +724,107 @@ test('loop creates a new publication epoch, and later same-epoch ordering is not
   const h = playerAudioPublication();
   h.tick(nextAudioTime, 100); h.commit();
   h.context.loopRef.current = { enabled: true, in: .2, out: 1.2 };
+  h.context.pendingNativeEnd.current = {};
   h.setCursor(1.3);
   h.tick(1.3, 600);
+  assert.equal(h.context.pendingNativeEnd.current, null, 'loop discards the prior end observation');
   assert.deepEqual(h.writes, [.2]); // Genuine backward loop seek before its render.
   assert.notEqual(h.context.lastAudioPublication.current.stamp.epoch, h.context.state.audioPlayheadPublication.epoch);
   h.commit(); h.video.seeking = true; h.tick(.52, 950);
   h.setCursor(.52); h.layout(); h.external();
   assert.equal(h.context.audioTransportRef.current.active, true);
   assert.deepEqual(h.writes, [.2]);
+});
+
+
+test('normal native audio tick leaves an exhausted composed decoder alone until its window ends', () => {
+  for (const ended of [true, false]) {
+    const h = playerAudioPublication();
+    h.video.duration = 2; h.video.ended = ended; h.video.paused = true; h.setCursor(2);
+    h.tick(1.8, 100);
+    assert.deepEqual(h.writes, []);
+    assert.deepEqual(h.plays, []);
+  }
+  const loop = playerAudioPublication();
+  loop.video.duration = 2; loop.video.ended = true; loop.video.paused = true; loop.setCursor(2);
+  loop.context.loopRef.current = { enabled: true, in: 0, out: 2 };
+  loop.tick(1.8, 100);
+  assert.deepEqual(loop.writes, [1.8]);
+  assert.equal(loop.plays.length, 1, 'valid loop retains its prior decoder path');
+});
+
+function nativeEndedHandoff() {
+  const source = readFileSync(new URL('../src/components/Player.tsx', import.meta.url), 'utf8');
+  const file = ts.createSourceFile('Player.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let ended, recover;
+  const visit = node => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'onVideoEnded')
+      ended = node.initializer.arguments[0].getText(file);
+    if (ts.isBinaryExpression(node) && node.left.getText(file) === 'recoverNativeEnd.current' &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken) recover = node.right.getText(file);
+    ts.forEachChild(node, visit);
+  }; visit(file);
+  assert.ok(ended && recover);
+  const video = { ended: true, seeking: false, currentTime: 1.8, currentSrc: 'cached-window', dataset: { previewSource: 'window-0' } };
+  const calls = [];
+  const context = {
+    exports: {}, videoRef: { current: video }, pendingNativeEnd: { current: null },
+    recoverNativeEnd: { current: () => {} }, audioTransportRef: { current: { active: true, epoch: {} } },
+    publicationScope: { current: {} }, playheadSeekVersionRef: { current: 10 },
+    windowBoundsRef: { current: { source: 'window-0', start: 0, end: 2 } },
+    playingRef: { current: true }, scrubbingRef: { current: false }, nativeAudioRef: { current: true },
+    mode: 'video', playheadRef: { current: 1.8 }, reportedVideoTimeRef: { current: 1.8 },
+    completeVideoEnd: v => calls.push(v),
+  };
+  runInNewContext(ts.transpileModule(`exports.ended = ${ended}; recoverNativeEnd.current = ${recover};`, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022 },
+  }).outputText, context);
+  bindPlayerAudioClockReset(context, file);
+  return { context, video, calls, end: () => context.exports.ended({ currentTarget: video }),
+    reset: reason => context.resetAudioClock(reason) };
+}
+
+test('consumed native-owned end is handed back once at actual mixer failure before a stale video clock', () => {
+  const h = nativeEndedHandoff();
+  h.end();
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.context.pendingNativeEnd.current.video, h.video);
+  // The existing native tick may already have restarted the old decoder.
+  // Only the witnessed logical boundary owns the fallback, not that cursor.
+  h.video.ended = false; h.video.currentTime = .1;
+  h.reset('mixer-disabled');
+  assert.equal(h.context.playheadRef.current, 2);
+  assert.equal(h.context.reportedVideoTimeRef.current, 2);
+  assert.deepEqual(h.calls, [h.video]);
+  assert.equal(h.context.pendingNativeEnd.current, null);
+  h.reset('mixer-disabled');
+  assert.equal(h.calls.length, 1);
+});
+
+test('native-ended fallback refuses changed video, source, scope, seek or clock ownership', () => {
+  for (const stale of [
+    h => h.context.videoRef.current = { ...h.video },
+    h => h.video.currentSrc = 'other-cache',
+    h => h.video.dataset.previewSource = 'other-window',
+    h => h.context.windowBoundsRef.current = { source: 'other-window', start: 2, end: 4 },
+    h => h.context.windowBoundsRef.current.end = 1.9,
+    h => h.context.publicationScope.current = {},
+    h => h.context.playheadSeekVersionRef.current++,
+    h => h.context.audioTransportRef.current.epoch = {},
+    h => h.context.playingRef.current = false,
+    h => h.context.scrubbingRef.current = true,
+    h => h.context.mode = 'image',
+  ]) {
+    const h = nativeEndedHandoff(); h.end(); stale(h); h.reset('startup-failed');
+    assert.equal(h.calls.length, 0);
+    assert.equal(h.context.pendingNativeEnd.current, null);
+    assert.equal(h.context.playheadRef.current, 1.8);
+  }
+  const h = nativeEndedHandoff(); h.end(); h.reset('playhead-layout');
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.context.pendingNativeEnd.current, null);
+  for (const changed of [{ ended: false }, { seeking: true }]) {
+    const queued = nativeEndedHandoff(); Object.assign(queued.video, changed); queued.end();
+    assert.equal(queued.context.pendingNativeEnd.current, null);
+  }
 });
