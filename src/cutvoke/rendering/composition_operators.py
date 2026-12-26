@@ -197,7 +197,20 @@ def build(renderer, key, params, source, parts, counter):
     if not path:
         raise ValueError(f"{key} requires the prepared procedural source")
     escaped = str(path).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-    parts.append(f"movie=filename='{escaped}':dec_threads=2,setpts=PTS-STARTPTS+{renderer._fx_offset_ticks()},fps={fps}[{stem}map]")
+    offset = getattr(renderer._render_ctx, 'fx_offset', 0.)
+    offset_frames = getattr(renderer._render_ctx, 'fx_aligned_offset_frames', None)
+    if (params.get('_renderedOperatorFrameRate') == str(fps)
+            and (offset == 0 or offset_frames is not None)):
+        # Each decoded frame of this generated map is already an authored
+        # sequence sample. Container timestamps use millisecond ticks, and
+        # fps can discard the last real sample on EOF. Restore its native
+        # frame lattice from the decoded index, not by extending or resampling.
+        frame_offset = offset_frames if offset else 0
+        clock = f"settb=expr={fps.denominator}/{fps.numerator},setpts=N+{frame_offset}"
+    else:
+        # Do not change legacy/off-grid or unverified source clocks.
+        clock = f"setpts=PTS-STARTPTS+{renderer._fx_offset_ticks()},fps={fps}"
+    parts.append(f"movie=filename='{escaped}':dec_threads=2,{clock}[{stem}map]")
     parts.append(f'[{source}]format=gbrap,split=2[{stem}picture][{stem}reference]')
     parts.append(f'[{stem}map]format=gbrap[{stem}mapformat]')
     parts.append(f'[{stem}mapformat][{stem}reference]scale2ref=w=iw:h=ih[{stem}resized][{stem}unused]')
@@ -212,7 +225,7 @@ def build(renderer, key, params, source, parts, counter):
         # outside a small source. Give alpha the same displacement as RGB.
         for label,plane in (('x','r'),('y','g')):
             input_label=stem+('mx' if label=='x' else 'my')
-            parts.append(f"[{input_label}]extractplanes={plane},format=gbrap,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='r(X,Y)'[{stem}{label}]")
+            parts.append(f"[{input_label}]extractplanes={plane},format=gbrap,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='r(X,Y)':interpolation=nearest[{stem}{label}]")
         parts.append(f"[{source}]format=gbrap[{stem}src]")
         parts.append(f"[{stem}src][{stem}x][{stem}y]displace=edge=smear[{stem}out]")
     elif key == "fractalNoise":
