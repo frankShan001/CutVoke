@@ -57,11 +57,12 @@ module.exports = async ({ window, app, request }) => {
     await window.webContents.executeJavaScript(`{const s=document.querySelector('dialog select');s.value='en';s.dispatchEvent(new Event('change',{bubbles:true}));}`);
     await until(window, "document.documentElement.lang === 'en'");
     await window.webContents.executeJavaScript(`{const s=document.querySelector('dialog select');s.value='zh-CN';s.dispatchEvent(new Event('change',{bubbles:true}));}`);
-    await input(window, "dialog input[type=number]", "0");
+    const capacity = 'dialog input[type=number][min="0.25"][max="1024"]';
+    await input(window, capacity, "0");
     await clickText(window, "保存并开始使用");
     await until(window, "document.querySelector('dialog [role=alert]')?.textContent.includes('0.25')");
     assert.equal((await window.webContents.executeJavaScript("window.cutvokeDesktop.settings()")).setupComplete, false);
-    await input(window, "dialog input[type=number]", "2");
+    await input(window, capacity, "2");
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path.join(profile, "自定义 缓存")] });
     await window.webContents.executeJavaScript("document.querySelectorAll('dialog .cache-settings__directory button')[1].click()");
     await until(window, "document.querySelectorAll('dialog .cache-settings__directory input')[1].value.includes('自定义')");

@@ -178,22 +178,24 @@ def main():
         assert preflight['changedEntities'][0]['report']['readyToRender'], preflight
         assert client.call('project_summary', {'projectId': pid})['revision'] == restored['revision']
         checks['readOnlyPreflightReady'] = True
-        exported = client.call('export', {'projectId': pid, 'outPath': str(output / 'edited.mp4'), 'quality': 'medium'})
+        exported = client.call('export', {'projectId': pid, 'outPath': 'exports/edited.mp4', 'quality': 'medium'})
+        video = Path(exported['output_path']).resolve()
+        assert video.is_relative_to(output) and video.parent.name == 'exports', video
         checks['realExport'] = True
     finally:
         records.extend(client.transcript)
         client.close()
     probe = json.loads(subprocess.run(['ffprobe', '-v', 'error', '-show_streams', '-show_format',
-        '-of', 'json', str(output / 'edited.mp4')], capture_output=True, text=True, check=True).stdout)
-    subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-i', str(output / 'edited.mp4'),
+        '-of', 'json', str(video)], capture_output=True, text=True, check=True).stdout)
+    subprocess.run(['ffmpeg', '-v', 'error', '-nostdin', '-i', str(video),
                     '-f', 'null', 'NUL'], capture_output=True, check=True, timeout=120)
     checks['fullDecode'] = True
     STAGE = 'complete'
     report = {'ok': all(checks.values()), 'checks': checks, 'runtime': identity, 'entry': args.entry,
               'serverInfo': info, 'toolCount': len(tools), 'commandCount': len(caps['commands']),
               'projectPath': str(output / 'project.json'), 'databasePath': str(data),
-              'outputPath': str(output / 'edited.mp4'), 'export': exported, 'ffprobe': probe,
-              'outputSha256': hashlib.sha256((output / 'edited.mp4').read_bytes()).hexdigest()}
+              'outputPath': str(video), 'export': exported, 'ffprobe': probe,
+              'outputSha256': hashlib.sha256(video.read_bytes()).hexdigest()}
     for name, value in (('project.json', restored), ('stdio-transcript.json', records), ('result.json', report)):
         (output / name).write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print(json.dumps({'ok': report['ok'], 'checks': checks, 'toolCount': len(tools),
