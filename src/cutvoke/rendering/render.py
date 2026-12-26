@@ -1370,6 +1370,8 @@ def _prepare_static_masks(method):
         previous_audio_sequence=getattr(self._render_ctx,'export_audio_sequence',None)
         previous_audio_delta=getattr(self._render_ctx,'audio_origin_delta',0.)
         previous_preview_history=getattr(self._render_ctx,'preview_audio_history',False)
+        previous_paused_cut=getattr(self._render_ctx,'paused_cut_pair',None)
+        self._render_ctx.paused_cut_pair=None
         previous_verified=getattr(self._render_ctx,'verified_input_paths',set())
         from cutvoke.rendering.travel_fx import needs_sidechain_history
         preview_history = (method.__name__ == 'render_preview_window'
@@ -1390,7 +1392,15 @@ def _prepare_static_masks(method):
         if (method.__name__ in {'extract_frame','render_preview_window'} or
                 (method.__name__=='render' and window is not None and window[1]-window[0] <= 8)):
             from cutvoke.rendering.preview_window import bounded
+            paused_cut = (self._paused_exact_cut_pair(project.sequence, window[0])
+                          if method.__name__ == 'extract_frame' and window is not None else None)
             project,clocks,origin=bounded(project,window,self)
+            # Only a bounded, no-history first sample may omit the next
+            # independent shot. Keep the original preparation window and
+            # all effect clocks; select it below only for the paused graph.
+            if (paused_cut is not None and origin == window[0]
+                    and all(clip_id in clocks for clip_id in paused_cut[1:])):
+                self._render_ctx.paused_cut_pair=paused_cut
             self._render_ctx.clip_clocks=clocks
             self._render_ctx.bounded_origin=origin
             self._render_ctx.verified_input_paths={os.path.normcase(os.path.abspath(c.asset_ref.source_path))
@@ -1466,6 +1476,7 @@ def _prepare_static_masks(method):
             self._render_ctx.export_audio_sequence=previous_audio_sequence
             self._render_ctx.audio_origin_delta=previous_audio_delta
             self._render_ctx.preview_audio_history=previous_preview_history
+            self._render_ctx.paused_cut_pair=previous_paused_cut
             self._render_ctx.verified_input_paths=previous_verified
             self._render_ctx.light_metrics=previous_metrics
             self._render_ctx.procedural_cache_dir=previous_cache
@@ -2715,9 +2726,11 @@ class RenderService:
             if track.kind=='audio':
                 track.visible=False
         frame_time, frame_duration = self._static_frame_time(seq, timeline_time)
+        paused_cut = getattr(self._render_ctx, 'paused_cut_pair', None)
         graph, input_paths, _expected, has_audio, _warnings, caption_cwd = (
             self._compile(seq, (0, 0), alpha=alpha, render_window=(frame_time,
-                frame_time + 2 * frame_duration)))
+                frame_time + 2 * frame_duration),
+                **({'paused_cut_pair': paused_cut} if paused_cut is not None else {})))
         frame_offset = frame_time - self._render_ctx.compile_origin
         first_frame=round(frame_offset*float(seq.fps.to_fraction()))
         graph += f";[outv]trim=start_frame={first_frame},setpts=PTS-STARTPTS[previewbase]"
@@ -2787,6 +2800,47 @@ class RenderService:
         if r.returncode != 0 or not os.path.isfile(out_png):
             raise RenderError(f"preview frame failed: {r.stderr[-400:]}")
         return out_png
+
+    def _paused_exact_cut_pair(self, seq: Sequence, frame_time: float):
+        """Prove a single-lane hard cut exactly after the requested frame.
+
+        FFmpeg concat can assign both one-frame canvas segments PTS=0.
+        A paused frame does not need the independent next shot. Do not
+        change concat timing or source clocks, and retain the existing
+        two-frame preparation/lookahead for other timelines.
+        """
+        if seq.multicam:
+            return None
+        tracks = [t for t in seq.tracks if t.kind == 'video' and t.visible
+                  and any(not c.hidden for c in t.clips)]
+        if len(tracks) != 1 or tracks[0].role:
+            return None
+        fps = seq.fps.to_fraction()
+        at = Fraction(round(frame_time * float(fps))) / fps
+        cut = at + 1 / fps
+        after = cut + 1 / fps
+        # Match exact authored rationals before bounded() converts timeline
+        # positions into temporary float-derived rationals.
+        selected = sorted((c for c in tracks[0].clips if not c.hidden
+                           and c.timeline_start.to_fraction() < after
+                           and c.timeline_end.to_fraction() > at),
+                          key=lambda c: c.timeline_start)
+        if len(selected) != 2:
+            return None
+        a, b = selected
+        if not (a.timeline_start.to_fraction() <= at
+                and a.timeline_end.to_fraction() == cut == b.timeline_start.to_fraction()
+                and b.timeline_end.to_fraction() >= after):
+            return None
+        if any((t * fps).denominator != 1 for c in selected
+               for t in (c.timeline_start.to_fraction(), c.timeline_end.to_fraction())):
+            return None
+        for clip in selected:
+            if (clip.nested is not None or clip.role or clip.compositing
+                    or find_transition(clip, self.effects) is not None
+                    or any(self._fx_key_params(e)[0] == 'trail' for e in self._enabled_fx(clip))):
+                return None
+        return tracks[0].id, a.id, b.id
 
     @staticmethod
     def _static_frame_time(seq: Sequence, timeline_time: float) -> tuple[float, float]:
@@ -3068,6 +3122,7 @@ class RenderService:
                  exact_video_bounds: bool = False,
                  isolate_transition_handles: bool = False,
                  isolate_repeated_video: bool = False,
+                 paused_cut_pair: Optional[tuple[str, str, str]] = None,
                  ) -> tuple[str, list[str], float, bool, list[str], Optional[str]]:
         warnings: list[str] = []
         # 渲染期标志（见 __init__ 注释）：供深层画布构建读取，避免层层传参漏传
@@ -3213,6 +3268,11 @@ class RenderService:
                             float(incoming.duration.to_fraction()) / 2)
                     if float(incoming.timeline_start.to_fraction()) + d > render_window[0]:
                         selected.add(i - 1)
+                if (paused_cut_pair is not None and t.id == paused_cut_pair[0]
+                        and {clips[i].id for i in selected} == set(paused_cut_pair[1:])):
+                    # Only this outgoing picture is sampled. A future
+                    # one-frame shot must not replace it at collapsed PTS 0.
+                    selected = {i for i in selected if clips[i].id == paused_cut_pair[1]}
                 clips = [c for i,c in enumerate(clips) if i in selected]
             renderable: list[Clip] = []
             for clip in clips:

@@ -78,7 +78,7 @@ def authored(effect, params, base, t):
 
 
 @contextmanager
-def project_case(effect, params, base, fps, start_frame, count, speed):
+def project_case(effect, params, base, fps, start_frame, count, speed, following=None):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         store = ProjectStore(str(root / "projects.sqlite"))
@@ -94,6 +94,12 @@ def project_case(effect, params, base, fps, start_frame, count, speed):
             Clip("clip", AssetReference("asset", str(source)), start, start + duration,
                  R.of(0), speed=speed, effects=[dict(effectId="cutvoke.fx." + effect,
                                               instanceId="map", params=params)])])]
+        if following is not None:
+            second = root / "following.png"
+            Image.fromarray(following).save(second)
+            end = start + duration
+            project.sequence.tracks[0].clips.append(Clip("following", AssetReference("following", str(second)),
+                end, end + R.of(2 * rate.denominator, rate.numerator), R.of(0)))
         store.save(project)
         project = service.get_project(project.project_id)
         api = HttpApi(service, renderer, media_dir=str(root / "media"))
@@ -178,6 +184,55 @@ class GeneratedMapEofTests(unittest.TestCase):
                           trimFrames=[dict(at=0, end=.10), dict(at=duration * 1.4, end=1.)])
             self.check_case("vectorPath", params, base, fps=fps, start_frame=start,
                             count=20, speed=speed, window=False)
+
+    def test_fractional_vector_eof_does_not_leak_across_same_track_cut(self):
+        fps, start_frame, count = R.of(30000, 1001), 2, 20
+        rate = fps.to_fraction()
+        base = np.zeros((HEIGHT, WIDTH, 3), np.uint8)
+        solid = np.broadcast_to(np.array([0, 255, 0], np.uint8), base.shape).copy()
+        params = dict(points=[dict(x=.08, y=.2), dict(x=.94, y=.2),
+                              dict(x=.94, y=.9)], closed=False, strokeColor="#0000ff",
+                      strokeWidth=.13, trimFrames=[dict(at=0, end=.10),
+                         dict(at=float(count / rate) * 1.4, end=1.)])
+        expected = np.zeros((24, HEIGHT, WIDTH, 3), np.uint8)
+        for i in range(count):
+            expected[start_frame+i] = authored("vectorPath", params, base, float(i / rate))
+        expected[22:] = solid
+        self.assertFalse(np.array_equal(expected[20], expected[21]))
+        with project_case("vectorPath", params, base, fps, start_frame, count, R.of(1),
+                          following=solid) as (root, service, renderer, project, api):
+            authority = copy.deepcopy(project.to_dict())
+            output = root / "full.mp4"
+            result = renderer.render(project, str(output), quality="low")
+            self.assertEqual(decoded(output).shape, expected.shape)
+            self.assertAlmostEqual(result["duration"], 24 / float(rate), delta=.5 / float(rate))
+            lossless = decoded(root / "lossless.mkv")
+            self.assertEqual(lossless.shape, expected.shape)
+            for i in (20, 21, 22, 23):
+                with self.subTest(route="full lossless", frame=i):
+                    np.testing.assert_array_equal(lossless[i], expected[i])
+                with self.subTest(route="paused HTTP", frame=i):
+                    status, body = api.handle("POST", f"/api/v1/projects/{project.project_id}/interactive-frame", {
+                        "t": float(i / rate), "maximum": 640, "bakedTitles": True,
+                        "expectedRevision": project.revision, "expectedSequenceId": project.sequence.id})
+                    self.assertEqual(status, 200, body)
+                    np.testing.assert_array_equal(rgb(body["__png__"]), expected[i])
+            path = root / "cut-window.mp4"
+            ordinary = RenderService(gpu_effects=False)
+            ordinary.gpu_acceleration = False
+            ordinary.render_preview_window(project, str(path), float(20 / rate), float(4 / rate))
+            pixels = decoded(path)
+            self.assertEqual(pixels.shape, (4, HEIGHT, WIDTH, 3))
+            for i in (0, 1):
+                with self.subTest(route="prepared cut", frame=20+i):
+                    self.assertLess(mae(pixels[i], expected[20+i]), mae(pixels[i], expected[21-i]))
+                    self.assertGreater(int(np.ptp(pixels[i], axis=(0, 1)).max()), 20)
+            for i in (2, 3):
+                with self.subTest(route="prepared cut", frame=20+i):
+                    self.assertLess(mae(pixels[i], solid), 5)
+                    self.assertGreater(float(pixels[i, ..., 1].mean()), 240)
+                    self.assertLess(float(pixels[i, ..., (0, 2)].mean()), 5)
+            self.assertEqual(service.get_project(project.project_id).to_dict(), authority)
 
     def test_other_generated_maps_preserve_final_sample_and_real_one_frame_window(self):
         y, x = np.mgrid[:HEIGHT, :WIDTH]
