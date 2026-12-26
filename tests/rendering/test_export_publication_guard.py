@@ -147,6 +147,22 @@ class ExclusiveRenameTests(unittest.TestCase):
         self.assertEqual(self.staged.read_bytes(),b"stage")
         self.assertFalse(self.target.exists())
 
+    @unittest.skipUnless(os.name=="nt" or sys.platform.startswith("linux") or sys.platform=="darwin",
+                         "actual native primitive on Windows, Linux or macOS")
+    def test_actual_native_wrapper_moves_without_hardlink_and_rejects_existing(self):
+        from cutvoke.rendering.render import _publish_verified_video, RenderError
+        # Require the documented native primitive on these CI platforms. This
+        # is not a fallback test and must not silently succeed through a link.
+        with patch("cutvoke.rendering.render.os.link",side_effect=AssertionError("native path must not link")):
+            _publish_verified_video(self.staged,self.target,overwrite=False)
+            self.assertEqual(self.target.read_bytes(),b"stage")
+            self.assertFalse(self.staged.exists())
+            self.staged.write_bytes(b"next")
+            with self.assertRaisesRegex(RenderError,"output appeared before publication"):
+                _publish_verified_video(self.staged,self.target,overwrite=False)
+        self.assertEqual(self.target.read_bytes(),b"stage")
+        self.assertEqual(self.staged.read_bytes(),b"next")
+
     @unittest.skipUnless(sys.platform.startswith("linux"),"actual Linux primitive")
     def test_actual_linux_native_moves_without_hardlink_and_rejects_existing(self):
         from cutvoke.rendering.render import _try_exclusive_rename, _publish_verified_video, RenderError
