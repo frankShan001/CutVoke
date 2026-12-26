@@ -1,5 +1,5 @@
 const { app, BrowserWindow, dialog, ipcMain, shell, session, Menu } = require("electron");
-const { spawn } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 const net = require("node:net");
@@ -101,8 +101,16 @@ async function start() {
     CUTVOKE_HOME: storage.base || path.dirname(dataPath), CUTVOKE_FONT_CACHE: fontCache,
     PYTHONIOENCODING: "utf-8", PYTHONUTF8: "1" };
   if (!engineExists) env.PYTHONPATH = [path.join(root, "src"), ...(qaPython ? [path.join(root, ".venv", "Lib", "site-packages")] : [])].join(path.delimiter);
+  let serverExecutable = executable;
+  if (!engineExists && !qaPython && process.platform === "win32") {
+    // The Windows venv launcher starts a second process. Launch CPython directly
+    // with the same venv so the runtime PID matches the child we own.
+    serverExecutable = execFileSync(executable, ["-IS", "-X", "utf8", "-c", "import sys; print(sys._base_executable)"],
+      { encoding: "utf8", windowsHide: true, env }).trim();
+    env.__PYVENV_LAUNCHER__ = executable;
+  }
   // Packaged FFmpeg is selected by the engine entry point, independent of PATH.
-  child = spawn(executable, [...prefix, "serve", "--host", "127.0.0.1", "--port", String(port), "--data", dataPath],
+  child = spawn(serverExecutable, [...prefix, "serve", "--host", "127.0.0.1", "--port", String(port), "--data", dataPath],
     { env, cwd: path.dirname(executable), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   let failure;
   if (process.env.CUTVOKE_DESKTOP_QA === "1" && process.platform !== "win32") {
