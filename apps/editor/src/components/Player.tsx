@@ -863,6 +863,12 @@ export function Player() {
       dispatch({ type: "STATUS_SET", severity: "ok", text: msg("已暂停") });
       return;
     }
+    // A known failed fallback with no usable frame is not a pending decode.
+    // Keep the explicit retry available; it must not inherit a play request.
+    if (mode === "image" && frameState === "error" && !frameUrl) {
+      dispatch({ type: "STATUS_SET", severity: "warn", text: msg("预览不可用") });
+      return;
+    }
     if (mode === "video" && v) {
       if (v.paused) {
         if (mediaEndSecs <= 0) return;
