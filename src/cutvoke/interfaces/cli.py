@@ -585,7 +585,7 @@ def cmd_export(args) -> int:
         except Exception:  # noqa: BLE001 — 账本写入失败不应阻断导出本身
             job_id = None
     try:
-        result = render.render(proj, out, quality=args.quality, overwrite=True,
+        result = render.render(proj, out, quality=args.quality, overwrite=not versioned,
                                allow_unknown_effects=bool(getattr(args, "allow_unknown_effects", False)))
         if job_id is not None:
             store.finish_export_job(job_id, status="succeeded",
