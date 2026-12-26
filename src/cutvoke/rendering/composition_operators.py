@@ -197,8 +197,7 @@ def build(renderer, key, params, source, parts, counter):
     if not path:
         raise ValueError(f"{key} requires the prepared procedural source")
     escaped = str(path).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
-    offset = getattr(renderer._render_ctx, "fx_offset", 0.)
-    parts.append(f"movie=filename='{escaped}':dec_threads=2,setpts=PTS-STARTPTS+{offset:.12f}/TB,fps={fps}[{stem}map]")
+    parts.append(f"movie=filename='{escaped}':dec_threads=2,setpts=PTS-STARTPTS+{renderer._fx_offset_ticks()},fps={fps}[{stem}map]")
     parts.append(f'[{source}]format=gbrap,split=2[{stem}picture][{stem}reference]')
     parts.append(f'[{stem}map]format=gbrap[{stem}mapformat]')
     parts.append(f'[{stem}mapformat][{stem}reference]scale2ref=w=iw:h=ih[{stem}resized][{stem}unused]')

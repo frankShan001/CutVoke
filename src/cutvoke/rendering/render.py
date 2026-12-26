@@ -5581,6 +5581,21 @@ class RenderService:
                 previous=sigma
         return f"fps={fps.numerator}/{fps.denominator},sendcmd=c='{';'.join(commands)}',{target}=sigma={initial:.12g}"
 
+    def _fx_offset_ticks(self) -> str:
+        """Express an aligned bounded-clip offset in each stream's own TB.
+
+        setpts converts to integer PTS, truncating e.g. 0.3/(1/10)
+        just below 3. Use the exact frame count and round only offsets
+        known to be on the sequence lattice. Off-grid clocks retain their
+        previous conversion.
+        """
+        offset = getattr(self._render_ctx, 'fx_offset', 0.)
+        frames = getattr(self._render_ctx, 'fx_aligned_offset_frames', None)
+        if frames is not None and frames > 0:
+            fps = self._render_ctx.sequence_fps
+            return f'round({frames}*{fps.denominator}/({fps.numerator}*TB))'
+        return f'{offset:.12f}/TB'
+
     def _apply_fx(self, clip: Clip, cur: str, parts: list[str],
                   vseg: list[int], time_offset: float = 0.0) -> str:
         """按效果栈顺序把片段上的 fx 滤镜接到标签 cur 上，返回末标签。"""
@@ -5589,14 +5604,16 @@ class RenderService:
                    any(self._gpu_candidate(effect) for effect in self._enabled_fx(clip)))
         self._render_ctx.pixel_gpu=(gpu if clip.id in getattr(self._render_ctx,'clip_clocks',{})
                                     else self._gpu_clip(clip,gpu.fps)) if gpu and candidate else None
-        local_offset,original_duration=getattr(self._render_ctx,'clip_clocks',{}).get(clip.id,(0.,clip.duration))
+        clock = getattr(self._render_ctx,'clip_clocks',{}).get(clip.id,(0.,clip.duration))
+        local_offset, original_duration = clock[:2]
+        self._render_ctx.fx_offset = local_offset
+        self._render_ctx.fx_aligned_offset_frames = clock[2] if len(clock) > 2 else None
         if self._render_ctx.pixel_gpu is not None:
             self._render_ctx.pixel_gpu.time_offset=local_offset
         if local_offset:
             shifted=f'fxclock{vseg[0]}';vseg[0]+=1
-            parts.append(f'[{cur}]setpts=PTS+{local_offset:.12f}/TB[{shifted}]')
+            parts.append(f'[{cur}]setpts=PTS+{self._fx_offset_ticks()}[{shifted}]')
             cur=shifted
-        self._render_ctx.fx_offset=local_offset
         for i, e in enumerate(self._enabled_fx(clip)):
             compositing = e.get("compositing")
             if compositing and compositing.get("opacity", 1) == 0:
@@ -5729,8 +5746,7 @@ class RenderService:
             stem = f'ink{vseg[0]}'
             vseg[0] += 1
             time_base = params['_renderedInkMatteTimeBase']
-            offset=getattr(self._render_ctx,'fx_offset',0.)
-            clock=f'N+{offset:.12f}/TB'
+            clock=f'N+{self._fx_offset_ticks()}'
             parts.extend([
                 f"[{cur}]format=rgba,split=2[{stem}_rgb][{stem}_src]",
                 f"[{stem}_src]alphaextract,format=gray16le[{stem}_alpha]",
@@ -5784,8 +5800,7 @@ class RenderService:
                     float(params.get('start',0))+float(params.get('duration',1.7))+.35,self.ffmpeg,**extra)
             escaped=str(path).replace('\\','/').replace(':','\\:').replace("'", "\\'")
             stem=f'lightweave{vseg[0]}';vseg[0]+=1
-            offset=getattr(self._render_ctx,'fx_offset',0.)
-            parts.append(f"movie=filename='{escaped}':dec_threads=2,setpts=PTS-STARTPTS+{offset:.12f}/TB[{stem}_light]")
+            parts.append(f"movie=filename='{escaped}':dec_threads=2,setpts=PTS-STARTPTS+{self._fx_offset_ticks()}[{stem}_light]")
             from cutvoke.rendering.vfx_fusion import composite
             return composite(cur,f'{stem}_light',f'{stem}_out',params,parts)
         if key == "person_halo":
