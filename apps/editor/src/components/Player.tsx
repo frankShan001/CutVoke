@@ -406,7 +406,27 @@ export function Player() {
     setReadyVideoUrl(null);
     setBuffering(false);
   }, [videoUrl]);
+  // A ready native mixer owns the selected start even while its voices
+  // are committing. Keep a decoded, paused video at that anchor rather
+  // than playing and repeatedly seeking it back while the audio is pending.
+  const nativeStartupHoldIntent = useRef<{
+    video: HTMLVideoElement; source: string; mediaSource: string;
+  } | null>(null);
+  const startupHeldVideo = useRef<{
+    video: HTMLVideoElement; source: string; mediaSource: string; seekVersion: number;
+  } | null>(null);
   const requestVideoPlay = useCallback((video: HTMLVideoElement) => {
+    const source = windowBoundsRef.current.source, intent = nativeStartupHoldIntent.current;
+    if (video === videoRef.current && video.dataset.previewSource === source && video.currentSrc &&
+        video.paused && video.readyState >= 2 && playingRef.current && !scrubbingRef.current &&
+        intent?.video === video && intent.source === source && intent.mediaSource === video.currentSrc &&
+        nativeAudioRef.current && !audioTransportRef.current.active) {
+      startupHeldVideo.current = { video, source, mediaSource: video.currentSrc,
+        seekVersion: playheadSeekVersionRef.current };
+      return;
+    }
+    if (video === videoRef.current) nativeStartupHoldIntent.current = null;
+    if (startupHeldVideo.current?.video === video) startupHeldVideo.current = null;
     void video.play().catch((error: unknown) => {
       // Pause/source changes abort pending play; decode failures use the image fallback.
       if (video !== videoRef.current || !(error instanceof DOMException) || error.name !== "NotAllowedError") return;
@@ -416,7 +436,26 @@ export function Player() {
         text: msg("浏览器尚未开始播放，请再点击播放") });
     });
   }, []);
+  useEffect(() => {
+    const held = startupHeldVideo.current, video = videoRef.current;
+    if (!held) return;
+    // A failed mixer must return the still-requested play to the decoder,
+    // but never resurrect an obsolete request after source/seek/pause.
+    if (!playingRef.current || scrubbingRef.current || mode !== "video" ||
+        !video || video !== held.video || video.dataset.previewSource !== held.source ||
+        windowBoundsRef.current.source !== held.source || video.currentSrc !== held.mediaSource ||
+        held.seekVersion !== playheadSeekVersionRef.current) {
+      startupHeldVideo.current = null;
+      if (!playingRef.current || mode !== "video" || video !== held.video ||
+          video.dataset.previewSource !== held.source || windowBoundsRef.current.source !== held.source ||
+          video.currentSrc !== held.mediaSource) nativeStartupHoldIntent.current = null;
+      return;
+    }
+    if (!nativeAudioReady && !audioTransportRef.current.active) requestVideoPlay(video);
+  }, [playing, nativeAudioReady, mode, state.scrubbing, state.playheadSeekVersion, videoUrl, mediaUrl, requestVideoPlay]);
   const endPlay = useCallback(() => {
+    nativeStartupHoldIntent.current = null;
+    startupHeldVideo.current = null;
     playingRef.current = false;
     setPlaying(false);
     setBuffering(false);
@@ -868,6 +907,8 @@ export function Player() {
 
   // 切工程：重置状态与 video
   useEffect(() => {
+    nativeStartupHoldIntent.current = null;
+    startupHeldVideo.current = null;
     setMode("video");
     setShowColorBefore(false);
     resetFrames();
@@ -898,7 +939,7 @@ export function Player() {
     return () => video.removeEventListener("error", handleError);
   }, [onVideoError, videoUrl, mode]);
 
-  const togglePlay = () => {
+  const togglePlay = (holdNativeStartup = false) => {
     if (!currentId || !project) return;
     if (!hasRenderable) {
       dispatch({
@@ -909,6 +950,8 @@ export function Player() {
       return;
     }
     const v = videoRef.current;
+    nativeStartupHoldIntent.current = null;
+    startupHeldVideo.current = null;
     if (playingRef.current) {
       playingRef.current = false;
       audioTransportRef.current.active = false;
@@ -938,6 +981,11 @@ export function Player() {
             return;
           }
         }
+        if (holdNativeStartup && v.readyState >= 2 && v.currentSrc &&
+            v.dataset.previewSource === windowBoundsRef.current.source && nativeAudioRef.current &&
+            !audioTransportRef.current.active) nativeStartupHoldIntent.current = {
+          video: v, source: windowBoundsRef.current.source, mediaSource: v.currentSrc,
+        };
         playingRef.current = true;
         setPlaying(true);
         requestVideoPlay(v);
@@ -967,7 +1015,7 @@ export function Player() {
       dispatch({ type: "STATUS_SET", severity: "ok", text: msg("已暂停") });
       return;
     }
-    togglePlay();
+    togglePlay(true);
   };
 
   auditionBoundary.current = useTranscriptAudition({
