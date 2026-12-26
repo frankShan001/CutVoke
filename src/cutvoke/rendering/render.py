@@ -1369,8 +1369,15 @@ def _prepare_static_masks(method):
         previous_origin=getattr(self._render_ctx,'bounded_origin',None)
         previous_audio_sequence=getattr(self._render_ctx,'export_audio_sequence',None)
         previous_audio_delta=getattr(self._render_ctx,'audio_origin_delta',0.)
+        previous_preview_history=getattr(self._render_ctx,'preview_audio_history',False)
         previous_verified=getattr(self._render_ctx,'verified_input_paths',set())
-        self._render_ctx.export_audio_sequence=project.sequence if method.__name__=='render' else None
+        from cutvoke.rendering.travel_fx import needs_sidechain_history
+        preview_history = (method.__name__ == 'render_preview_window'
+                           and needs_sidechain_history(project.sequence))
+        self._render_ctx.preview_audio_history = preview_history
+        # The bounded visual snapshot may trim an embedded key's source clock.
+        # Keep the same authoritative audio sequence as the exporter.
+        self._render_ctx.export_audio_sequence=project.sequence if method.__name__=='render' or preview_history else None
         self._render_ctx.audio_origin_delta=0.
         self._render_ctx.verified_input_paths=set()
         self._render_ctx.clip_clocks={}
@@ -1458,6 +1465,7 @@ def _prepare_static_masks(method):
             self._render_ctx.bounded_origin=previous_origin
             self._render_ctx.export_audio_sequence=previous_audio_sequence
             self._render_ctx.audio_origin_delta=previous_audio_delta
+            self._render_ctx.preview_audio_history=previous_preview_history
             self._render_ctx.verified_input_paths=previous_verified
             self._render_ctx.light_metrics=previous_metrics
             self._render_ctx.procedural_cache_dir=previous_cache
@@ -3142,7 +3150,10 @@ class RenderService:
             return min(declared, avail)
 
         # 音频轨是否存在可见片段（用于「无可用音轨」warning 判定）
-        audio_tracks = [t for t in seq.tracks if t.kind == "audio"]
+        audio_sequence=getattr(self._render_ctx,'export_audio_sequence',None)
+        preview_history=bool(getattr(self._render_ctx,'preview_audio_history',False) and audio_sequence is not None
+                             and render_window is not None)
+        audio_tracks = [t for t in (audio_sequence if preview_history else seq).tracks if t.kind == "audio"]
         audio_track_present = any(t.visible and not t.muted and
             any(not c.hidden for c in t.clips) for t in audio_tracks)
 
@@ -3253,9 +3264,12 @@ class RenderService:
             rate = float(seq.fps.to_fraction())
             origin = math.floor(origin * rate + 1e-7) / rate
         self._render_ctx.compile_origin = origin
-        audio_sequence=getattr(self._render_ctx,'export_audio_sequence',None)
         audio_origin=origin
-        if audio_sequence is not None and bounded_origin is not None:
+        if preview_history:
+            # Replay samples on the original timeline before cutting the
+            # requested range. Compressor release is not a clip-local effect.
+            audio_origin=0.
+        elif audio_sequence is not None and bounded_origin is not None:
             active_ids={c.id for _track, clips in track_clips for c in clips}
             audio_origin=min(render_window[0], min((float(c.timeline_start.to_fraction())
                 for t in audio_sequence.tracks for c in t.clips if c.id in active_ids),
@@ -3463,9 +3477,18 @@ class RenderService:
         def _collect_audio_segs(clips: list[Clip]) -> list[tuple]:
             segs: list[tuple] = []
             for c in sorted(clips, key=lambda c: c.timeline_start):
-                if not in_window(c):
+                if not preview_history and not in_window(c):
+                    continue
+                if preview_history and c.role == "adjustment":
                     continue
                 src = c.asset_ref.source_path
+                # Window preflight excludes past clips. A missing eligible
+                # historical audio source must not silently become silence.
+                if (preview_history and not in_window(c)
+                        and float(c.timeline_end.to_fraction()) <= render_window[0]
+                        and not _is_image_src(src)
+                        and (not os.path.isfile(src) or os.path.getsize(src) == 0)):
+                    raise RenderError(f"historical audio source missing or empty for clip {c.id}: {src}")
                 if not has_audio(src):
                     continue
                 ss = float(c.source_start.to_fraction())
@@ -3632,8 +3655,15 @@ class RenderService:
                         for s in segs))
 
             from cutvoke.rendering.travel_fx import build_sidechain_ducks
+            duck_duration = canvas_dur + origin - audio_origin
+            if preview_history:
+                # Avoid ending the sidechain/limiter branch at the preview
+                # boundary; its graph and drain remain on the full timeline.
+                duck_duration = max(duck_duration, max(
+                    (float(c.timeline_end.to_fraction()) for t in audio_sequence.tracks
+                     if t.visible for c in t.clips if not c.hidden), default=0.))
             has_ducking = build_sidechain_ducks(audio_group_labels, audio_labels_by_clip,
-                                               duck_requests, parts, canvas_dur + origin - audio_origin)
+                                               duck_requests, parts, duck_duration)
             def mixer_effect_filter(effect):
                 key, params = self._fx_key_params(effect)
                 fn = _AUDIO_FX_STEPS.get(key)
@@ -3651,7 +3681,7 @@ class RenderService:
                 "audio track(s) present but no decodable audio stream found in "
                 "their source files; output is silent (no audio mixed)")
 
-        if audio_expected - (origin-audio_origin) > video_expected + 1e-6:
+        if not preview_history and audio_expected - (origin-audio_origin) > video_expected + 1e-6:
             # Keep a real black picture stream while audio continues after the
             # last visual clip. A frozen last frame would imply a clip still
             # exists, and short preview windows need decodable video here.

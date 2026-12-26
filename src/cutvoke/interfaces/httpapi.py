@@ -57,6 +57,7 @@ from cutvoke.rendering.effects import find_transition
 from cutvoke.rendering.render import RenderService, _TRANSITION_HANDLE_STATIC_FX
 from cutvoke.rendering.preview_prepare import PreviewPreparation, preview_effect_definitions
 from cutvoke.rendering.editor_preview import browser_titles
+from cutvoke.rendering.travel_fx import needs_sidechain_history
 from cutvoke.storage.preview_cache import PreviewDiskCache, PreviewRenderScheduler
 from cutvoke.storage.store import RevisionConflict
 from cutvoke.storage.projectpack import (
@@ -81,7 +82,7 @@ from cutvoke.storage.media_uploads import (receive_upload, relative_path as medi
 
 # Bump when preview rendering changes so neither disk cache nor browser ETag can
 # treat media produced by an older renderer as current for the same project data.
-PREVIEW_RENDER_CACHE_VERSION = 43
+PREVIEW_RENDER_CACHE_VERSION = 44
 # Keep first playback and local edits bounded even on dense effect timelines.
 PREVIEW_WINDOW_SECONDS = 2
 ASSET_MEDIA_TYPES = {
@@ -298,7 +299,8 @@ class HttpApi:
                 raise
             return out_path, digest, result.get("duration")
 
-    def _slice_preview_window_project(self, project, start: Rational, stop: Rational):
+    def _slice_preview_window_project(self, project, start: Rational, stop: Rational,
+                                      *, preserve_sidechain_history: bool = True):
         """Build a bounded render-only project for timeline-safe clip features.
 
         Timeline edits remain untouched. Keyframed, animated, attached, or
@@ -308,7 +310,7 @@ class HttpApi:
         # Multicam cuts are absolute timeline events and fixed audio can come
         # from a different camera. Until the slicer preserves both, use the
         # normal full-context window compiler (still bounded to the window).
-        if seq.multicam:
+        if seq.multicam or (preserve_sidechain_history and needs_sidechain_history(seq)):
             return None
         if any(c.compositing or c.property_links or c.motion_path or c.sequence_ref or c.role == "adjustment"
                for t in seq.tracks for c in t.clips):
@@ -524,8 +526,9 @@ class HttpApi:
                                       effect.get("params", {}).get("content")
                                       for effect in clip.effects) for clip in track.clips)]
         local = False
+        history = needs_sidechain_history(seq)
         if (len(active_video_tracks) == 1 and not active_audio_tracks and
-                not active_text_tracks and not seq.multicam):
+                not active_text_tracks and not seq.multicam and not history):
             covering = [clip for clip in active_video_tracks[0].clips
                         if not clip.hidden and clip.timeline_start <= start and clip.timeline_end >= stop]
             if len(covering) == 1:
@@ -548,7 +551,8 @@ class HttpApi:
         window_render_modes: list[dict[str, Any]] = []
         # Match the full-context render above: all camera and nonmember
         # dependencies are needed until multicam-local slicing is supported.
-        if not local and not seq.multicam:
+        # A key before this interval can still alter the detector/limiter.
+        if not local and not seq.multicam and not history:
             # Hash only material that can contribute pixels or samples to this
             # window. Rendering still uses the full project above; this copy is
             # solely the cache identity, so an edit in another interval reuses
@@ -671,6 +675,9 @@ class HttpApi:
             "sequence": digest_sequence.to_dict(),
             "windowRenderModes": window_render_modes,
         }
+        if history:
+            # Include nested source metadata as well as prior clip parameters.
+            snapshot['audioHistoryDependencies'] = self._preview_preparation.identity(project)
         if linked_composition:
             # Linked controls/mattes can sample an otherwise distant or hidden
             # clip, and sequenceRef points outside the active timeline. Keep
@@ -854,7 +861,9 @@ class HttpApi:
         at = frame / fps
         start = Rational.of(int((frame / fps // PREVIEW_WINDOW_SECONDS) * PREVIEW_WINDOW_SECONDS))
         stop = start + Rational.of(PREVIEW_WINDOW_SECONDS)
-        sliced = self._slice_preview_window_project(project, start, stop)
+        # Poster pixels do not depend on the preceding audio detector state.
+        sliced = self._slice_preview_window_project(project, start, stop,
+                                                   preserve_sidechain_history=False)
         dependencies = sliced[0] if sliced else project
         identity = self._preview_preparation.identity(dependencies)
         visual_identity = visual_identity or self._preview_preparation.identity(project)

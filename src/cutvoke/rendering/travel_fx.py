@@ -59,6 +59,16 @@ def builtin_travel_effects():
         keywords=("侧链","下压","ASMR","ducking"),applies_to=("audio","video")))
     return result
 
+def needs_sidechain_history(sequence):
+    """A compressor's detector/release and the limiter depend on earlier samples."""
+    return any(effect.get("effectId") == "cutvoke.fx.sidechainDuck"
+               and effect.get("enabled", True) is not False
+               for track in sequence.tracks if track.kind in {"audio", "video"}
+               and track.visible and not track.muted
+               for clip in track.clips if not clip.hidden
+               for effect in clip.effects)
+
+
 def build_sidechain_ducks(groups, labels_by_clip, requests, parts, duration):
     """Wire real audio key streams without consuming audible originals."""
     active=[]
