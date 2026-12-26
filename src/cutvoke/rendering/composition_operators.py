@@ -225,7 +225,7 @@ def build(renderer, key, params, source, parts, counter):
         # outside a small source. Give alpha the same displacement as RGB.
         for label,plane in (('x','r'),('y','g')):
             input_label=stem+('mx' if label=='x' else 'my')
-            parts.append(f"[{input_label}]extractplanes={plane},format=gbrap,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='r(X,Y)'[{stem}{label}]")
+            parts.append(f"[{input_label}]extractplanes={plane},format=gbrap,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='r(X,Y)':interpolation=nearest[{stem}{label}]")
         parts.append(f"[{source}]format=gbrap[{stem}src]")
         parts.append(f"[{stem}src][{stem}x][{stem}y]displace=edge=smear[{stem}out]")
     elif key == "fractalNoise":
