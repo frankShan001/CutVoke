@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import ctypes
+import errno
 import inspect
 import json
 import math
@@ -30,6 +31,7 @@ import re
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -1202,6 +1204,64 @@ class RenderError(Exception):
     """渲染失败（工程不合法、ffmpeg 非零、ffprobe 验证不通过等）。"""
 
 
+def _try_exclusive_rename(source, destination) -> bool:
+    """Use an OS no-replace rename; return False only for unavailable support."""
+    if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+        return False
+    old, new = os.fsencode(source), os.fsencode(destination)
+    if b"\0" in old or b"\0" in new:
+        # ctypes otherwise passes a truncated C pathname, unlike os.rename.
+        raise ValueError("embedded null byte")
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        if sys.platform.startswith("linux"):
+            rename = libc.renameat2
+            rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                               ctypes.c_char_p, ctypes.c_uint]
+            # Linux UAPI: AT_FDCWD = -100; RENAME_NOREPLACE = 1.
+            args = (-100, old, -100, new, 1)
+        else:
+            rename = libc.renamex_np
+            rename.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]
+            # Darwin sys/stdio.h: RENAME_EXCL = 4.
+            args = (old, new, 4)
+    except (AttributeError, OSError):
+        return False
+    rename.restype = ctypes.c_int
+    ctypes.set_errno(0)
+    if rename(*args) == 0:
+        return True
+    code = ctypes.get_errno()
+    # Unavailable syscall / filesystem flag only. Never retry an uncertain
+    # I/O result, a permission denial, or a destination collision.
+    if code in {errno.ENOSYS, errno.EINVAL,
+                getattr(errno, "ENOTSUP", errno.EINVAL),
+                getattr(errno, "EOPNOTSUPP", errno.EINVAL)}:
+        return False
+    raise OSError(code, os.strerror(code), os.fspath(destination))
+
+
+def _publish_verified_video(source, destination, *, overwrite: bool) -> None:
+    """Publish a complete staged video without a late check/replace race."""
+    if overwrite:
+        os.replace(source, destination)
+        return
+    try:
+        if os.name == "nt":
+            # Unlike POSIX rename, Windows rename refuses an existing target.
+            os.rename(source, destination)
+        elif not _try_exclusive_rename(source, destination):
+            # Older kernels or volumes may not implement exclusive rename.
+            # A same-volume hard link is also atomic and cannot replace.
+            os.link(source, destination)
+    except FileExistsError as error:
+        raise RenderError(
+            f"output appeared before publication; choose another path or explicitly allow overwrite: {destination}") from error
+    except OSError as error:
+        # Do not fall back to a racy existence check or partial file copy.
+        raise RenderError(f"cannot safely publish without overwriting output {destination}: {error}") from error
+
+
 @lru_cache(maxsize=8)
 def _setpts_clears_frame_rate(ffmpeg_path: str) -> bool:
     """Probe link metadata rather than guessing from a distributor's version.
@@ -1954,7 +2014,8 @@ class RenderService:
                     video_bitrate_kbps, audio_bitrate_kbps, start, duration,
                     preflight_warnings,
                     **({"caption_sidecar": True} if caption_sidecar else {}),
-                    **({"progress_callback": progress_callback} if progress_callback else {}))
+                    **({"progress_callback": progress_callback} if progress_callback else {}),
+                    **({"overwrite": True} if overwrite else {}))
 
         # 2. 编译 filter_complex 图 + 输入列表（有理数→float 仅在此层）
         #    _compile 在含字幕时会生成 ASS 临时目录（caption_cwd），需调用方清理。
@@ -2023,7 +2084,7 @@ class RenderService:
             # Publish only the verified file; staging and destination share a volume.
             if cancel_event is not None and cancel_event.is_set():
                 raise RenderCancelled("render cancelled before publication")
-            os.replace(tmp_path, out_path)
+            _publish_verified_video(tmp_path, out_path, overwrite=overwrite)
         finally:
             if stage is not None:
                 stage.cleanup()
@@ -2057,7 +2118,8 @@ class RenderService:
             alpha: bool, color_chain: str, expected_primaries: Optional[str],
             video_bitrate_kbps: Optional[int], audio_bitrate_kbps: Optional[int],
             start: float, duration: float, preflight_warnings: list[str],
-            progress_callback=None, caption_sidecar: bool = False) -> dict[str, Any]:
+            progress_callback=None, caption_sidecar: bool = False,
+            overwrite: bool = False) -> dict[str, Any]:
         """Render dense long timelines with at most one window's inputs alive.
 
         FFV1/PCM intermediates avoid repeated lossy video/AAC encoding and AAC
@@ -2260,7 +2322,7 @@ class RenderService:
                 except InterruptedError as error:
                     raise RenderCancelled(str(error)) from error
             check_cancel()
-            os.replace(final, out_path)
+            _publish_verified_video(final, out_path, overwrite=overwrite)
         return {"output_path":out_path, "duration":probe["duration"],
                 "width":probe["width"], "height":probe["height"],
                 "has_audio":has_audio, "has_alpha":_pix_fmt_has_alpha(probe.get("pix_fmt")),
