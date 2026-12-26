@@ -109,7 +109,13 @@ def bounded(project, window, renderer):
             if clip.hidden or clip.id in retained or not a < end or not b > trim_origin:
                 continue
             offset = max(0., trim_origin - a)
-            clocks[clip.id] = (offset, clip.duration)
+            # Keep exact frame-lattice evidence separate from the legacy
+            # floating seconds used by effect evaluation. Never infer an
+            # aligned offset from an approximation of the authored start.
+            exact_offset = max(0, origin_frame / fps - clip.timeline_start.to_fraction())
+            offset_frames = exact_offset * fps
+            clocks[clip.id] = (offset, clip.duration,
+                offset_frames.numerator if offset_frames.denominator == 1 else None)
             # A static picture has no source clock to advance. Advancing it
             # makes image2 repeatedly decode identical PNGs before trim starts.
             clip.source_start = (Rational.of(0) if clip.id in pictures else
