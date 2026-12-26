@@ -81,7 +81,7 @@ from cutvoke.storage.media_uploads import (receive_upload, relative_path as medi
 
 # Bump when preview rendering changes so neither disk cache nor browser ETag can
 # treat media produced by an older renderer as current for the same project data.
-PREVIEW_RENDER_CACHE_VERSION = 41
+PREVIEW_RENDER_CACHE_VERSION = 42
 # Keep first playback and local edits bounded even on dense effect timelines.
 PREVIEW_WINDOW_SECONDS = 2
 ASSET_MEDIA_TYPES = {
@@ -305,6 +305,11 @@ class HttpApi:
         time-dependent clip features fall back to full-project compilation.
         """
         seq = project.sequence
+        # Multicam cuts are absolute timeline events and fixed audio can come
+        # from a different camera. Until the slicer preserves both, use the
+        # normal full-context window compiler (still bounded to the window).
+        if seq.multicam:
+            return None
         if any(c.compositing or c.property_links or c.motion_path or c.sequence_ref or c.role == "adjustment"
                for t in seq.tracks for c in t.clips):
             return None
@@ -541,7 +546,9 @@ class HttpApi:
 
         digest_project = preview_project
         window_render_modes: list[dict[str, Any]] = []
-        if not local:
+        # Match the full-context render above: all camera and nonmember
+        # dependencies are needed until multicam-local slicing is supported.
+        if not local and not seq.multicam:
             # Hash only material that can contribute pixels or samples to this
             # window. Rendering still uses the full project above; this copy is
             # solely the cache identity, so an edit in another interval reuses
