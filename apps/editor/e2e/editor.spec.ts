@@ -3661,7 +3661,7 @@ test("export stage progress is measured and cancellation is distinct from failur
   const job = { jobId: `cancel-${id}`, projectId: id, revision: "0", quality: "medium",
     outPath: "cancel.mp4", status: "queued", result: null, error: null,
     request: { videoBitrateKbps: 1800, audioBitrateKbps: 128, range: { start: 1, end: 3 } },
-    progress: { phase: "encoding", fraction: .4, processedSeconds: .8, totalSeconds: 2, etaSeconds: 9, updatedAt: Date.now()/1000 },
+    progress: { phase: "encoding", fraction: .4, processedSeconds: .8, totalSeconds: 2, etaSeconds: null as number | null, updatedAt: Date.now()/1000 },
     createdAt: Date.now()/1000 - 10 };
   await page.route(`**/projects/${id}/exports`, route => route.fulfill({ json: { jobs: [job] } }));
   await page.route(`**/jobs/${job.jobId}/cancel`, route => {
@@ -3675,6 +3675,14 @@ test("export stage progress is measured and cancellation is distinct from failur
   job.status = "running";
   await expect(dialog.getByRole("progressbar", { name: "当前阶段进度" })).toHaveAttribute("value", "0.4");
   await expect(dialog.getByText(/当前阶段 40%/)).toBeVisible();
+  await expect(dialog.getByText(/预计剩余/)).toHaveCount(0);
+  job.progress.etaSeconds = 9;
+  job.progress.updatedAt = Date.now()/1000;
+  await expect(dialog.getByText(/预计剩余/)).toBeVisible();
+  await expect(dialog.getByText(/当前阶段 40%/)).toBeVisible();
+  job.progress.updatedAt = Date.now()/1000 - 10;
+  await expect(dialog.getByText(/预计剩余/)).toHaveCount(0);
+  await expect(dialog.getByRole("progressbar", { name: "当前阶段进度" })).toHaveAttribute("value", "0.4");
   await dialog.screenshot({ path: "../../.artifacts/editor-shortboard-fixes-20261023/export-progress.png" });
   await expect(dialog.getByLabel("画质")).toHaveValue("medium");
   await expect(dialog.getByLabel("视频码率（kbps）")).toHaveValue("1800");

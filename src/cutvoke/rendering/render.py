@@ -53,6 +53,7 @@ from cutvoke.rendering.caption_render import (prepare_caption_render, CaptionFon
 from cutvoke.rendering import gpu_effects
 from cutvoke.rendering.gpu_effects import acceleration_enabled
 from cutvoke.rendering.render_memo import RenderMemo, file_identity
+from cutvoke.rendering.export_eta import EncodingEta
 
 # Default names use validated PATH discovery when first used. Deployments that
 # need a fixed binary can pass an explicit path to RenderService.
@@ -6400,6 +6401,7 @@ class RenderService:
                                "fraction": 0.0 if total else None})
             def watch_progress() -> None:
                 values = {}
+                eta = EncodingEta()
                 with open(progress_path, "r", encoding="utf-8", errors="replace") as stream:
                     while True:
                         line = stream.readline()
@@ -6422,7 +6424,8 @@ class RenderService:
                                 "totalSeconds": total, "fraction": min(1.0, processed/total) if total else None,
                                 "complete": value == "end",
                                 "speed": speed,
-                                "etaSeconds": max(0.0, total-processed)/speed if total and speed else None}
+                                "etaSeconds": eta.estimate(processed, total, speed, time.monotonic(),
+                                                           complete=value == "end")}
                             progress_callback(payload)
                         except (ValueError, TypeError):
                             pass
