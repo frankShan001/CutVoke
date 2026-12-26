@@ -141,6 +141,13 @@ jobs:
         if: matrix.target != 'macos-x64'
         run: |
           .artifacts/venv-portable/bin/python -m pip install --require-hashes --only-binary=:all: -r apps/desktop/requirements-build.lock
+      - name: Verify no-overwrite export publication on native Python
+        timeout-minutes: 5
+        run: |
+          export PYTHONPATH=src
+          export PATH="$GITHUB_WORKSPACE/.artifacts/portable-ffmpeg/bin:$PATH"
+          .artifacts/venv-portable/bin/python -c "import shutil; assert shutil.which('ffmpeg') and shutil.which('ffprobe')"
+          .artifacts/venv-portable/bin/python tests/rendering/test_export_publication_guard.py -v
       - name: Verify native macOS export owner identity and restart ledger
         if: runner.os == 'macOS'
         timeout-minutes: 3
