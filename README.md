@@ -42,6 +42,8 @@
 
 [Windows x64 and Linux x64: v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1), with audio detachment and variable-speed export fixes and selected-range SRT. [macOS Apple Silicon and Intel: v0.3.6 Preview](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6); these publicly downloadable Mac packages are ad-hoc signed and not notarized. Newer Mac packages are not yet published.
 
+**Editable project handoff:** Windows/Linux v0.3.7 Preview 1 exports all `.cvkpkg` files as format 5, which the publicly downloadable macOS v0.3.6 cannot open. Check the recipient's version before handing over an editable project. For review only, send an MP4 and optional SRT instead. See [installation and compatibility](docs/user/installation.md).
+
 ## What's New in v0.3.6 Preview (Historical)
 
 - **More Reliable Media Handling**: Transparent VP8/VP9 WebM compositing, corrupt thumbnail/waveform cache rebuilding, short-audio export tails, and export-path editing fixes.
@@ -180,7 +182,7 @@ Hands-on editing does not require AI. The same CutVoke timeline can also use opt
 - **Pre-Built Agent Skills (`skills/cutvoke-editor/`)**: Includes specialized editing guides for **Music Videos** ([`music-video.md`](skills/cutvoke-editor/references/workflows/music-video.md)), **Documentaries & Vlogs** ([`documentary.md`](skills/cutvoke-editor/references/workflows/documentary.md)), **Narrative Films** ([`narrative.md`](skills/cutvoke-editor/references/workflows/narrative.md)), **Explainers & Tutorials** ([`explainer.md`](skills/cutvoke-editor/references/workflows/explainer.md)), and **Product Showcases** ([`showcase.md`](skills/cutvoke-editor/references/workflows/showcase.md)).
 - **CLI, HTTP API & Code-Video Automation**: Batch-render videos, import verified code-generated animations, or integrate CutVoke into custom media pipelines.
 
-For code-video handoffs, editable packages carry verified source ZIPs for referenced media. `generated_source` lists and inspects these archives and explicitly restores inputs into a new directory without executing code or certifying artistic quality. Render-cache indexes stay outside the package; keep the full project directory to retain them. See the [code-video bridge and source recovery example](examples/generated-media/README.md) and [cached rendering](docs/user/generated-render.md).
+For code-video handoffs, check the [recipient's app version](docs/user/installation.md) before sending an editable package. Editable packages carry verified source ZIPs for referenced media. `generated_source` lists and inspects these archives and explicitly restores inputs into a new directory without executing code or certifying artistic quality. Render-cache indexes stay outside the package; keep the full project directory to retain them. See the [code-video bridge and source recovery example](examples/generated-media/README.md) and [cached rendering](docs/user/generated-render.md).
 
 ## Get Started
 
