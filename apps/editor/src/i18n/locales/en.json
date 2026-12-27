@@ -2268,5 +2268,9 @@
   "未发现音画变化。": "No picture or audio changes found.",
   "仅能定位部分变化，请同时查看详情。": "Only some changes could be located. Check the details too.",
   "预计影响范围": "Estimated affected ranges",
-  "超出当前片尾的部分无法回放。": "Portions beyond the current end cannot be played."
+  "超出当前片尾的部分无法回放。": "Portions beyond the current end cannot be played.",
+  "字幕草稿未保存，请核对最新字幕。": "The caption draft was not saved. Check the latest caption.",
+  "草稿仅在本次会话中保留。如需使用，请先复制，再放弃草稿并编辑最新字幕。": "The draft is kept only for this session. To reuse it, copy it before discarding, then edit the latest caption.",
+  "未保存的字幕草稿": "Unsaved caption draft",
+  "放弃本地草稿": "Discard local draft"
 }

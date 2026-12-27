@@ -2268,5 +2268,9 @@
   "未发现音画变化。": "Aucun changement d’image ou de son détecté.",
   "仅能定位部分变化，请同时查看详情。": "Seuls certains changements ont pu être localisés. Consultez aussi les détails.",
   "预计影响范围": "Plages affectées estimées",
-  "超出当前片尾的部分无法回放。": "La partie au-delà de la fin actuelle ne peut pas être lue."
+  "超出当前片尾的部分无法回放。": "La partie au-delà de la fin actuelle ne peut pas être lue.",
+  "字幕草稿未保存，请核对最新字幕。": "Le brouillon de sous-titre n’a pas été enregistré. Vérifiez le dernier sous-titre.",
+  "草稿仅在本次会话中保留。如需使用，请先复制，再放弃草稿并编辑最新字幕。": "Le brouillon est conservé uniquement pour cette session. Pour le réutiliser, copiez-le avant de l’abandonner, puis modifiez le sous-titre le plus récent.",
+  "未保存的字幕草稿": "Brouillon de sous-titre non enregistré",
+  "放弃本地草稿": "Abandonner le brouillon local"
 }

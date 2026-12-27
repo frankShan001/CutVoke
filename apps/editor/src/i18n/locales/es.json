@@ -2268,5 +2268,9 @@
   "未发现音画变化。": "No se detectaron cambios de imagen ni de audio.",
   "仅能定位部分变化，请同时查看详情。": "Solo se han localizado algunos cambios. Consulta también los detalles.",
   "预计影响范围": "Intervalos afectados estimados",
-  "超出当前片尾的部分无法回放。": "No se puede reproducir lo que queda después del final actual."
+  "超出当前片尾的部分无法回放。": "No se puede reproducir lo que queda después del final actual.",
+  "字幕草稿未保存，请核对最新字幕。": "El borrador de subtítulos no se guardó. Comprueba el subtítulo más reciente.",
+  "草稿仅在本次会话中保留。如需使用，请先复制，再放弃草稿并编辑最新字幕。": "El borrador se conserva solo durante esta sesión. Para reutilizarlo, cópialo antes de descartarlo y luego edita el subtítulo más reciente.",
+  "未保存的字幕草稿": "Borrador de subtítulos sin guardar",
+  "放弃本地草稿": "Descartar borrador local"
 }
