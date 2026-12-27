@@ -175,8 +175,8 @@ export function InteractiveScene({ playing, onReady }: { playing: boolean; onRea
       const signature = JSON.stringify([scope, previewContentKey(preview)]);
       if (entry.scope !== scope) entry.ready = false;
       entry.scope = scope;
-      entry.pending = { scope, signature, body: { t: at, maximum: 1920, commands: pendingCommands(projectId!) } };
-      if (playing && pendingCommands(projectId!).length) window.dispatchEvent(new Event("cutvoke:pause-for-edit"));
+      entry.pending = { scope, signature, body: { t: at, maximum: 1920, commands: pendingCommands(projectId!, preview.sequence.id) } };
+      if (playing && pendingCommands(projectId!, preview.sequence.id).length) window.dispatchEvent(new Event("cutvoke:pause-for-edit"));
       if (!playing && signature !== entry.completed) { computing = true; schedule(entry); }
     }
     for (const layer of whole ? [] : layers) {
@@ -206,7 +206,7 @@ export function InteractiveScene({ playing, onReady }: { playing: boolean; onRea
         }
       }
       if (processed) {
-        if (playing && pendingCommands(projectId!).some(e => e.payload.clipId === clip.id))
+        if (playing && pendingCommands(projectId!, preview.sequence.id).some(e => e.payload.clipId === clip.id))
           window.dispatchEvent(new Event("cutvoke:pause-for-edit"));
         if (playing) continue;
         const at = interactiveFrameTime(state.playhead, rationalToSecs(preview.sequence.fps));
@@ -215,7 +215,7 @@ export function InteractiveScene({ playing, onReady }: { playing: boolean; onRea
         if (entry.scope !== scope) entry.ready = false;
         entry.scope = scope;
         entry.pending = { signature, scope, body: { clipId: clip.id, t: at, maximum: 1920,
-          commands: pendingCommands(projectId!).filter(edit => edit.payload.clipId === clip.id) } };
+          commands: pendingCommands(projectId!, preview.sequence.id).filter(edit => edit.payload.clipId === clip.id) } };
         if (signature !== entry.completed) { computing = true; schedule(entry); }
       } else if (entry.source instanceof HTMLVideoElement) {
         const video = entry.source;

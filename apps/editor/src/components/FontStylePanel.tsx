@@ -6,7 +6,7 @@ import { tr, useLocale } from "../i18n";
 import { Sparkles, Eraser } from "lucide-react";
 import { Button, Row } from "./ui";
 import { useEditor } from "../store/editor";
-import { stageCaption, releaseEdit } from "../store/interactive";
+import { stageCaption, releaseCaptionEdit } from "../store/interactive";
 import {
   FONT_STYLE_PRESETS,
   CLEAR_CAPTION_STYLE,
@@ -15,16 +15,16 @@ import {
 
 export function FontStylePanel({ captionId, disabled = false }: { captionId: string | null; disabled?: boolean }) {
   useLocale();
-  const { dispatch } = useEditor();
+  const { state, dispatch } = useEditor({ subscribeToClock: false });
 
   const applyPreset = (preset: FontStylePreset) => {
     if (!captionId) return;
-    stageCaption(dispatch, captionId, { ...preset.style }); releaseEdit(`caption:${captionId}`);
+    stageCaption(dispatch, captionId, { ...preset.style }, false, state.project); releaseCaptionEdit(captionId, state.project);
   };
 
   const clearStyle = () => {
     if (!captionId) return;
-    stageCaption(dispatch, captionId, { ...CLEAR_CAPTION_STYLE }); releaseEdit(`caption:${captionId}`);
+    stageCaption(dispatch, captionId, { ...CLEAR_CAPTION_STYLE }, false, state.project); releaseCaptionEdit(captionId, state.project);
   };
 
   if (!captionId) {

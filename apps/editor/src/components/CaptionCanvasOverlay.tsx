@@ -1,4 +1,4 @@
-import { useInteractionProject, stageCaption, releaseEdit } from "../store/interactive";
+import { useInteractionProject, stageCaption, releaseCaptionEdit } from "../store/interactive";
 import { tr, useLocale } from "../i18n";
 /** 画布字幕叠层（H01）：在预览画面（player__canvas-frame 内）上渲染当前播放头可见的字幕，
     支持直接拖拽改 x/y、角柄缩放、顶柄旋转。拖动中只做本地预览，松手才提交 caption.update。
@@ -90,6 +90,11 @@ const norm = (c: Caption): Geom => ({
 });
 
 export function CaptionCanvasOverlay() {
+  const { state } = useEditor({ subscribeToClock: false });
+  return <CaptionCanvasOverlayForSequence key={JSON.stringify([state.currentId, state.project?.sequence.id])} />;
+}
+
+function CaptionCanvasOverlayForSequence() {
   useLocale();
   const { state, dispatch } = useEditor();
   const project = useInteractionProject(state.project);
@@ -222,15 +227,15 @@ export function CaptionCanvasOverlay() {
       const dx = (e.clientX - gesture.startCX) / gesture.rectW;
       const dy = (e.clientY - gesture.startCY) / gesture.rectH;
       const next = { ...norm(captions.find(c => c.id === gesture.id)!), x: Math.max(0, Math.min(1, gesture.startNX + dx)), y: Math.max(0, Math.min(1, gesture.startNY + dy)) };
-      setPreview(next); stageCaption(dispatch, gesture.id, next, true);
+      setPreview(next); stageCaption(dispatch, gesture.id, next, true, state.project);
     } else if (gesture.mode === "scale") {
       const dist = Math.hypot(e.clientX - gesture.cx, e.clientY - gesture.cy);
       const scale = Math.max(.1, Math.min(5, gesture.startScale * (dist / gesture.startDist)));
-      if (preview) { const next = { ...preview, scale }; setPreview(next); stageCaption(dispatch, gesture.id, next, true); }
+      if (preview) { const next = { ...preview, scale }; setPreview(next); stageCaption(dispatch, gesture.id, next, true, state.project); }
     } else {
       const ang = (Math.atan2(e.clientY - gesture.cy, e.clientX - gesture.cx) * 180) / Math.PI;
       const rotation = ((gesture.startRot + ang - gesture.startAngle + 540) % 360) - 180;
-      if (preview) { const next = { ...preview, rotation }; setPreview(next); stageCaption(dispatch, gesture.id, next, true); }
+      if (preview) { const next = { ...preview, rotation }; setPreview(next); stageCaption(dispatch, gesture.id, next, true, state.project); }
     }
   };
 
@@ -238,7 +243,7 @@ export function CaptionCanvasOverlay() {
     if (!gesture) return;
     if (moveStartRef.current?.pointerId === e.pointerId) moveStartRef.current = null;
     const id = gesture.id;
-    releaseEdit(`caption:${id}`);
+    releaseCaptionEdit(id, state.project);
     setGesture(null);
     setPreview(null);
   };

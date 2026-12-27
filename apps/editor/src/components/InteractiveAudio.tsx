@@ -170,7 +170,7 @@ export function InteractiveAudio({ playing, transportMode, onReady, playbackCloc
             if (prepared) {
               void fetch(`/api/v1/projects/${encodeURIComponent(snapshot!.projectId)}/interactive-audio`, {
                 method: "POST", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ clipId: clip.id, client: `audio:${client.current}:${clip.id}`, serial: ++serial.current, commands: pendingCommands(snapshot!.projectId).filter(e =>
+                body: JSON.stringify({ clipId: clip.id, client: `audio:${client.current}:${clip.id}`, serial: ++serial.current, commands: pendingCommands(snapshot!.projectId, snapshot!.sequence.id).filter(e =>
                   e.payload.clipId === clip.id && ["effect.update", "effect.add", "effect.bypass", "clip.audio"].includes(e.type)) }), signal: owned.controller.signal,
               }).then(async response => {
                 if (!response.ok) throw new Error("audio preview");

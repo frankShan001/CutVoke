@@ -1,4 +1,4 @@
-import { cancelInteractions } from "../store/interactive";
+import { cancelInteractions, retireInactiveCaptionSessions } from "../store/interactive";
 /** 装配桥：绑定最新状态 + 驱动 3s 事件轮询（检测 Agent 外部修改并自动刷新）。
     纯装配，无业务逻辑。挂载时只加载工程列表（首页展示），不自动进入编辑器。 */
 
@@ -14,6 +14,7 @@ export function EditorBridge() {
   // 绑定最新状态（每次变化，供冲突重试读取最新 revision）
   useEffect(() => {
     bindLatestState(state);
+    if (state.project && state.project.projectId === state.currentId) retireInactiveCaptionSessions(state.project);
   }, [state]);
 
   // 挂载初始化：加载工程列表（置 serverUp，供首页「最近工程」展示）

@@ -10,7 +10,7 @@ import { tr, useLocale } from "../i18n";
 import { useMemo } from "react";
 import { Sparkles } from "lucide-react";
 import { useEditor } from "../store/editor";
-import { stageCaption, releaseEdit } from "../store/interactive";
+import { stageCaption, releaseCaptionEdit } from "../store/interactive";
 import type { Caption } from "../types/api";
 
 /** 入出场动画预设：入场 animIn / 出场 animOut（毫秒）。0=无。 */
@@ -48,7 +48,7 @@ function presetIdOf(animIn: number, animOut: number, animInStyle: string): strin
 
 export function CaptionAnimationSection({ caption, disabled = false }: { caption: Caption; disabled?: boolean }) {
   const locale = useLocale();
-  const { dispatch } = useEditor();
+  const { state, dispatch } = useEditor({ subscribeToClock: false });
   const currentIn = caption.animIn ?? 0;
   const currentOut = caption.animOut ?? 0;
   const busy = false;
@@ -62,11 +62,11 @@ export function CaptionAnimationSection({ caption, disabled = false }: { caption
   );
 
   const apply = (preset: AnimPreset) => {
-    stageCaption(dispatch, caption.id, { animIn: preset.animIn, animOut: preset.animOut, animInStyle: preset.animInStyle });
-    releaseEdit(`caption:${caption.id}`);
+    stageCaption(dispatch, caption.id, { animIn: preset.animIn, animOut: preset.animOut, animInStyle: preset.animInStyle }, false, state.project);
+    releaseCaptionEdit(caption.id, state.project);
   };
   const applyLoop = (animLoopStyle: NonNullable<Caption["animLoopStyle"]>, animLoopMs = currentLoopMs) => {
-    stageCaption(dispatch, caption.id, { animLoopStyle, animLoopMs }); releaseEdit(`caption:${caption.id}`);
+    stageCaption(dispatch, caption.id, { animLoopStyle, animLoopMs }, false, state.project); releaseCaptionEdit(caption.id, state.project);
   };
 
   return (

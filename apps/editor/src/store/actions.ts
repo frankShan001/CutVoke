@@ -66,7 +66,7 @@ export async function selectProject(
 export async function refreshProject(
   dispatch: Dispatch<EditorAction>,
   projectId: string,
-  options: { quiet?: boolean; signal?: AbortSignal; isCurrent?: () => boolean; reportError?: boolean; onRefreshedRevision?: (revision: string) => void } = {},
+  options: { quiet?: boolean; signal?: AbortSignal; isCurrent?: () => boolean; reportError?: boolean; onRefreshedRevision?: (revision: string) => void; onRefreshedProject?: (project: Project) => void } = {},
 ): Promise<boolean> {
   const startedRevision = latestState?.currentId === projectId ? latestState.revision : undefined;
   // A response may outlive its preview worker, including leaving and reopening
@@ -77,6 +77,7 @@ export async function refreshProject(
     const project = await getProject(projectId);
     if (!current() || isOlderRevision(project.revision, latestState?.revision)) return false;
     options.onRefreshedRevision?.(project.revision);
+    options.onRefreshedProject?.(project);
     dispatch({ type: "PROJECT_LOADED", project });
     dispatch({ type: "SVC_UP", up: true });
     if (!options.quiet) dispatch({ type: "STATUS_SET", severity: "ok", text: msg("就绪") });
@@ -243,7 +244,8 @@ export async function runCommand(
   state: EditorState,
   type: string,
   payload: Record<string, unknown>,
-  opts: { autoShow?: boolean; retryConflict?: boolean; ignoreOlderRevision?: boolean; isCurrent?: () => boolean } = {},
+  opts: { autoShow?: boolean; retryConflict?: boolean; ignoreOlderRevision?: boolean; isCurrent?: () => boolean;
+    canRetryWithProject?: (project: Project) => boolean; onCommittedProject?: (project: Project, revision: string) => void } = {},
 ): Promise<ActionResult> {
   const autoShow = opts.autoShow ?? true;
   if (!state.currentId) {
@@ -284,6 +286,9 @@ export async function runCommand(
     }
   };
 
+  const readCommitted = (revision: string) => refreshProject(dispatch, projectId, {
+    isCurrent: opts.isCurrent, onRefreshedProject: project => opts.onCommittedProject?.(project, revision),
+  });
   dispatch({ type: "SYNC_STATE_SET", syncState: "saving" });
   try {
     const result = await doPost(state.revision);
@@ -294,7 +299,7 @@ export async function runCommand(
       dispatch({ type: "REDO_SET", blocked: true });
       dispatch({ type: "HISTORY_HINT", hint: "" });
     }
-    await refreshProject(dispatch, projectId, { isCurrent: opts.isCurrent });
+    await readCommitted(result.revision);
     return { ok: true, command: result };
   } catch (err) {
     if (!ownsFeedback()) return { ok: false, error: err instanceof ApiFailure ? err : new ApiFailure({ status: 0, code: "NETWORK", message: String(err) }) };
@@ -302,9 +307,14 @@ export async function runCommand(
       // 版本漂移：重新拉取最新 revision 后重试一次
       const fresh = latestState;
       const currentRev = fresh && fresh.currentId === projectId ? fresh.revision : state.revision;
-      const refreshed = await refreshProject(dispatch, projectId, { isCurrent: opts.isCurrent });
-      if (refreshed && ownsFeedback()) {
-        const currentRev2 = latestState ? latestState.revision : currentRev;
+      let snapshot: Project | undefined;
+      const refreshed = await refreshProject(dispatch, projectId, { isCurrent: opts.isCurrent,
+        onRefreshedProject: project => { snapshot = project; } });
+      // Caption drafts may retry only against the actual fetched revision and a
+      // verified unchanged target. The React bridge may still carry the old revision.
+      const guarded = opts.canRetryWithProject;
+      if (refreshed && ownsFeedback() && (!guarded || (snapshot && guarded(snapshot)))) {
+        const currentRev2 = guarded ? snapshot!.revision : latestState ? latestState.revision : currentRev;
         try {
           const result = await doPost(currentRev2);
           if (!acceptsSuccess(result.revision)) return { ok: true, command: result };
@@ -314,7 +324,7 @@ export async function runCommand(
             dispatch({ type: "REDO_SET", blocked: true });
             dispatch({ type: "HISTORY_HINT", hint: "" });
           }
-          await refreshProject(dispatch, projectId, { isCurrent: opts.isCurrent });
+          await readCommitted(result.revision);
           return { ok: true, command: result };
         } catch (err2) {
           const f2 = err2 instanceof ApiFailure ? err2 : new ApiFailure({ status: 0, code: "NETWORK", message: String(err2) });
