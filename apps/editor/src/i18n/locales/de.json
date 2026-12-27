@@ -2268,5 +2268,8 @@
   "未发现音画变化。": "Keine Änderungen an Bild oder Ton gefunden.",
   "仅能定位部分变化，请同时查看详情。": "Nur ein Teil der Änderungen konnte zugeordnet werden. Bitte auch die Details prüfen.",
   "预计影响范围": "Voraussichtlich betroffene Bereiche",
-  "超出当前片尾的部分无法回放。": "Teile nach dem aktuellen Ende sind nicht abspielbar."
+  "超出当前片尾的部分无法回放。": "Teile nach dem aktuellen Ende sind nicht abspielbar.",
+  "字幕草稿未保存，请核对最新字幕。": "Der Untertitelentwurf wurde nicht gespeichert. Prüfen Sie den neuesten Untertitel.",
+  "未保存的字幕草稿": "Nicht gespeicherter Untertitelentwurf",
+  "放弃本地草稿": "Lokalen Entwurf verwerfen"
 }

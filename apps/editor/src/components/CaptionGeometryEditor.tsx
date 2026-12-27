@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Move, Maximize2, RotateCw } from "lucide-react";
 import { Field } from "./ui";
 import { useEditor } from "../store/editor";
-import { stageCaption, releaseEdit } from "../store/interactive";
+import { stageCaption, releaseCaptionEdit } from "../store/interactive";
 import { updateCaption } from "../store/clipEdit";
 import type { Caption } from "../types/api";
 
@@ -28,7 +28,7 @@ function toForm(c: Caption): Form {
 
 export function CaptionGeometryEditor({ caption, disabled = false }: { caption: Caption; disabled?: boolean }) {
   useLocale();
-  const { dispatch } = useEditor();
+  const { state, dispatch } = useEditor({ subscribeToClock: false });
   const [form, setForm] = useState<Form>(() => toForm(caption));
   const captionSnapshot = useRef<string | null>(null);
 
@@ -62,7 +62,7 @@ export function CaptionGeometryEditor({ caption, disabled = false }: { caption: 
     if (y !== (caption.y ?? 0.5)) update.y = y;
     if (scale !== (caption.scale ?? 1)) update.scale = scale;
     if (rotation !== (caption.rotation ?? 0)) update.rotation = rotation;
-    if (Object.keys(update).length > 1 && x >= 0 && x <= 1 && y >= 0 && y <= 1 && scale >= .1 && scale <= 5 && Math.abs(rotation) <= 180) stageCaption(dispatch, caption.id, update);
+    if (Object.keys(update).length > 1 && x >= 0 && x <= 1 && y >= 0 && y <= 1 && scale >= .1 && scale <= 5 && Math.abs(rotation) <= 180) stageCaption(dispatch, caption.id, update, false, state.project);
   };
 
   const onEnter = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -92,7 +92,7 @@ export function CaptionGeometryEditor({ caption, disabled = false }: { caption: 
             aria-label={tr("字幕X坐标")}
             disabled={disabled}
             onChange={set("x")}
-            onBlur={() => releaseEdit(`caption:${caption.id}`)}
+            onBlur={() => releaseCaptionEdit(caption.id, state.project)}
             onKeyDown={onEnter}
           />
         </Field>
@@ -107,7 +107,7 @@ export function CaptionGeometryEditor({ caption, disabled = false }: { caption: 
             aria-label={tr("字幕Y坐标")}
             disabled={disabled}
             onChange={set("y")}
-            onBlur={() => releaseEdit(`caption:${caption.id}`)}
+            onBlur={() => releaseCaptionEdit(caption.id, state.project)}
             onKeyDown={onEnter}
           />
         </Field>
@@ -122,7 +122,7 @@ export function CaptionGeometryEditor({ caption, disabled = false }: { caption: 
             aria-label={tr("字幕缩放")}
             disabled={disabled}
             onChange={set("scale")}
-            onBlur={() => releaseEdit(`caption:${caption.id}`)}
+            onBlur={() => releaseCaptionEdit(caption.id, state.project)}
             onKeyDown={onEnter}
           />
         </Field>
@@ -137,7 +137,7 @@ export function CaptionGeometryEditor({ caption, disabled = false }: { caption: 
             aria-label={tr("字幕旋转")}
             disabled={disabled}
             onChange={set("rotation")}
-            onBlur={() => releaseEdit(`caption:${caption.id}`)}
+            onBlur={() => releaseCaptionEdit(caption.id, state.project)}
             onKeyDown={onEnter}
           />
         </Field>

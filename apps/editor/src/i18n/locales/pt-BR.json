@@ -2268,5 +2268,8 @@
   "未发现音画变化。": "Nenhuma alteração de imagem ou áudio detectada.",
   "仅能定位部分变化，请同时查看详情。": "Apenas algumas alterações foram localizadas. Confira também os detalhes.",
   "预计影响范围": "Trechos afetados estimados",
-  "超出当前片尾的部分无法回放。": "Não é possível reproduzir trechos após o fim atual."
+  "超出当前片尾的部分无法回放。": "Não é possível reproduzir trechos após o fim atual.",
+  "字幕草稿未保存，请核对最新字幕。": "O rascunho da legenda não foi salvo. Verifique a legenda mais recente.",
+  "未保存的字幕草稿": "Rascunho de legenda não salvo",
+  "放弃本地草稿": "Descartar rascunho local"
 }

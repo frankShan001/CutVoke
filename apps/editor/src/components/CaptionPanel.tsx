@@ -1,4 +1,4 @@
-import { stageCaption, releaseEdit, useInteractionProject } from "../store/interactive";
+import { stageCaption, releaseCaptionEdit, useInteractionProject, captionRecovery, dismissCaptionRecovery } from "../store/interactive";
 import { flushPendingEdits } from "../lib/pendingEdits";
 import { FONT_FAMILIES } from "../lib/fontFamilies";
 import { msg, tr, useLocale } from "../i18n";
@@ -69,6 +69,8 @@ export function CaptionPanel() {
   const selectedCaptionSnapshot = useRef<string | null>(null);
   const invalid = (message: string) => new ApiFailure({ status: 400, code: "INVALID_ARGUMENT", message });
   const selected = selectedId ? captions.find(c => c.id === selectedId) || null : null;
+  const recovery = captionRecovery(state.project, selectedId);
+  useEffect(() => { if (readOnly || recovery) composing.current = false; }, [readOnly, recovery]);
   useEffect(() => {
     if (!selected) { selectedCaptionSnapshot.current = null; return; }
     const snapshot = JSON.stringify(selected);
@@ -81,11 +83,12 @@ export function CaptionPanel() {
       strokeWidth: selected.strokeWidth != null ? String(selected.strokeWidth) : "", align: selected.align || "center", bold: selected.bold || false });
   }, [selected]);
   const updateCaptionDraft = (next: CaptionDraft) => {
+    if (recovery) return;
     setCaptionDraft(next);
     if (!selected || readOnly) return;
     const start = trySecsToRational(next.start), end = trySecsToRational(next.end);
     if (start && end && rationalToSecs(start) >= 0 && rationalToSecs(end) > rationalToSecs(start) && next.text.trim())
-      stageCaption(dispatch, selected.id, { text: next.text, start, end }, composing.current);
+      stageCaption(dispatch, selected.id, { text: next.text, start, end }, composing.current, state.project);
   };
   const selectCaption = (captionId: string) => {
     const caption = captions.find(c => c.id === captionId);
@@ -167,7 +170,7 @@ export function CaptionPanel() {
     if (patch.bold !== undefined && next.bold !== Boolean(caption.bold)) {
       update.bold = next.bold;
     }
-    if (Object.keys(update).length > 1 && Object.values(update).every(v => typeof v !== "number" || Number.isFinite(v)) && (update.fontSize === undefined || update.fontSize >= 1) && (update.strokeWidth === undefined || update.strokeWidth >= 0)) stageCaption(dispatch, caption.id, update);
+    if (Object.keys(update).length > 1 && Object.values(update).every(v => typeof v !== "number" || Number.isFinite(v)) && (update.fontSize === undefined || update.fontSize >= 1) && (update.strokeWidth === undefined || update.strokeWidth >= 0)) stageCaption(dispatch, caption.id, update, false, state.project);
   };
 
   const setStyleField = (patch: Partial<StyleForm>) => {
@@ -181,7 +184,7 @@ export function CaptionPanel() {
     }
   };
 
-  const commitCaptionDraft = () => { if (selected) releaseEdit(`caption:${selected.id}`); };
+  const commitCaptionDraft = () => { if (selected) releaseCaptionEdit(selected.id, state.project); };
 
   // ---- SRT 导入/导出 ----
   const rejectWhileAgentEditing = () => {
@@ -415,13 +418,19 @@ export function CaptionPanel() {
         <div className="cv-style-edit">
           <div className="cv-style-edit__hint">{tr("编辑字幕：")}{selected.text.slice(0, 16) || tr("（空文本）")}
           </div>
+          {recovery && selectedId && state.project && <div role="alert" className="cv-style-edit__hint">
+            <div>{tr("字幕草稿未保存，请核对最新字幕。")}</div>
+            <textarea className="cv-input" rows={3} readOnly value={recovery.text} aria-label={tr("未保存的字幕草稿")} />
+            <div>{recovery.start} – {recovery.end} s</div>
+            <Button onClick={() => dismissCaptionRecovery(state.project!, selectedId)}>{tr("放弃本地草稿")}</Button>
+          </div>}
           <Field label={tr("字幕文字")}>
             <textarea
               className="cv-input"
               rows={3}
               value={captionDraft.text}
               aria-label={tr("编辑字幕文字")}
-              disabled={readOnly}
+              disabled={readOnly || Boolean(recovery)}
               onCompositionStart={() => { composing.current = true; }}
               onCompositionEnd={(e) => { composing.current = false; updateCaptionDraft({ ...captionDraft, text: e.currentTarget.value }); }}
               onChange={(e) => updateCaptionDraft({ ...captionDraft, text: e.target.value })}
@@ -440,7 +449,7 @@ export function CaptionPanel() {
                 step="any"
                 value={captionDraft.start}
                 aria-label={tr("编辑字幕开始时间")}
-                disabled={readOnly}
+                disabled={readOnly || Boolean(recovery)}
                 onChange={(e) => updateCaptionDraft({ ...captionDraft, start: e.target.value })}
               />
             </Field>
@@ -450,7 +459,7 @@ export function CaptionPanel() {
                 step="any"
                 value={captionDraft.end}
                 aria-label={tr("编辑字幕结束时间")}
-                disabled={readOnly}
+                disabled={readOnly || Boolean(recovery)}
                 onChange={(e) => updateCaptionDraft({ ...captionDraft, end: e.target.value })}
               />
             </Field>

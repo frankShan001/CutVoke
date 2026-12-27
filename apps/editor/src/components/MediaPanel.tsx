@@ -1022,7 +1022,7 @@ export function MediaPanel() {
         <ResourcePanel active={domain === "filter"} family="filter" />
       </div>
       <div hidden={domain !== "caption"}>
-        <CaptionPanel />
+        <CaptionPanel key={JSON.stringify([state.currentId, state.project?.sequence.id])} />
       </div>
       {audition && domain === "music" ? (
         <section className="media-audition" aria-label={tr("试听 {0}", audition.name)}>

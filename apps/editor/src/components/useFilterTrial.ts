@@ -11,7 +11,7 @@ function scope(state: EditorState, playing: boolean) {
   const { project, currentId, selection, playhead: time } = state;
   if (!currentId || !project || project.revision !== state.revision || !selection?.clipId ||
       state.editLock || state.opening || state.scrubbing || state.syncState === "saving" ||
-      playing || pendingCommands(currentId).length) return null;
+      playing || pendingCommands(currentId, project.sequence.id).length) return null;
   const track = project.sequence.tracks.find(item => item.id === selection.trackId);
   const clip = track?.clips.find(item => item.id === selection.clipId);
   if (!track || track.kind !== "video" || track.visible === false || track.locked || track.role ||

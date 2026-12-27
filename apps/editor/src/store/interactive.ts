@@ -6,11 +6,16 @@ import { getLatestState, runCommand } from "./actions";
 import { registerPendingEdit } from "../lib/pendingEdits";
 import { evaluateKeyframes } from "../lib/keyframes";
 import { rationalToSecs, secsToRational } from "../lib/rational";
+import { msg } from "../i18n";
+import { isOlderRevision } from "../lib/projectSync";
 
 export type Edit = { type: string; payload: Record<string, unknown> };
-type Session = { projectId: string; edits: Edit[]; held: boolean; generation: number;
+type CaptionIntent = { sequenceId: string; captionId: string; baseline: string; baselineRevision: string };
+type CaptionRecovery = { text: string; start: string; end: string };
+type Session = { projectId: string; captionSequenceId?: string; captionIntent?: CaptionIntent; edits: Edit[]; held: boolean; generation: number;
   timer?: number; saving?: Promise<boolean>; unregister: () => void; dispatch: Dispatch<EditorAction>; error: boolean; pointerHeld?: boolean };
 const sessions = new Map<string, Session>();
+const captionRecoveries = new Map<string, CaptionRecovery>();
 const listeners = new Set<() => void>();
 let version = 0;
 let serial: Promise<unknown> = Promise.resolve();
@@ -33,19 +38,80 @@ export function interactionStatus(projectId: string) {
   return { pending: active.length > 0, failed: active.some(s => s.error) };
 }
 
-export function pendingCommands(projectId: string): Edit[] {
-  return [...sessions.values()].filter(s => s.projectId === projectId).flatMap(s => s.edits);
+export function pendingCommands(projectId: string, sequenceId = getLatestState()?.project?.sequence.id): Edit[] {
+  return [...sessions.values()].filter(s => s.projectId === projectId &&
+    (s.captionSequenceId === undefined || s.captionSequenceId === sequenceId)).flatMap(s => s.edits);
+}
+
+function captionSnapshot(project: Project | null | undefined, intent: CaptionIntent): string | null {
+  if (!project || project.sequence.id !== intent.sequenceId) return null;
+  const caption = project.sequence.captions?.find(c => c.id === intent.captionId);
+  return caption ? JSON.stringify(caption) : null;
+}
+
+function recoveryKey(projectId: string, sequenceId: string, captionId: string) {
+  return JSON.stringify([projectId, sequenceId, captionId]);
+}
+
+function captionSessionKey(projectId: string, sequenceId: string, captionId: string) {
+  return JSON.stringify(["caption", projectId, sequenceId, captionId]);
+}
+
+export function captionRecovery(project: Project | null, captionId: string | null): CaptionRecovery | undefined {
+  return project && captionId ? captionRecoveries.get(recoveryKey(project.projectId, project.sequence.id, captionId)) : undefined;
+}
+
+export function dismissCaptionRecovery(project: Project, captionId: string) {
+  captionRecoveries.delete(recoveryKey(project.projectId, project.sequence.id, captionId));
+  notify();
+}
+
+function retainCaptionDraft(key: string, session: Session) {
+  const intent = session.captionIntent;
+  if (!intent || sessions.get(key) !== session) return;
+  const patch = session.edits[0]?.payload;
+  if (typeof patch?.text === "string") {
+    captionRecoveries.set(recoveryKey(session.projectId, intent.sequenceId, intent.captionId), {
+      text: patch.text, start: String(rationalToSecs(patch.start as Parameters<typeof rationalToSecs>[0])),
+      end: String(rationalToSecs(patch.end as Parameters<typeof rationalToSecs>[0])),
+    });
+    session.dispatch({ type: "STATUS_SET", severity: "warn", text: msg("字幕草稿未保存，请核对最新字幕。") });
+  }
+  clearTimeout(session.timer); session.unregister(); sessions.delete(key); notify();
+}
+
+function retireCaptionSession(key: string, session: Session) {
+  if (session.captionIntent) retainCaptionDraft(key, session);
+  else { clearTimeout(session.timer); session.unregister(); sessions.delete(key); notify(); }
+}
+
+/** A foreign sequence switch need not pass through the human's flush barrier. */
+export function retireInactiveCaptionSessions(project: Project) {
+  for (const [key, session] of sessions)
+    if (session.projectId === project.projectId && session.captionSequenceId !== undefined &&
+        session.captionSequenceId !== project.sequence.id) retireCaptionSession(key, session);
 }
 
 export function stageEdit(dispatch: Dispatch<EditorAction>, key: string, edits: Edit[], held = false) {
   const state = getLatestState();
   if (!state?.currentId || state.editLock || !edits.length) return;
-  key = `${state.currentId}:${key}`;
+  const patch = edits.length === 1 && edits[0].type === "caption.update" ? edits[0].payload : null;
+  if (patch && (!state.project || state.project.projectId !== state.currentId || typeof patch.captionId !== "string")) return;
+  const captionSequenceId = patch ? state.project!.sequence.id : undefined;
+  if (patch) retireInactiveCaptionSessions(state.project!);
+  key = captionSequenceId !== undefined
+    ? captionSessionKey(state.currentId, captionSequenceId, patch!.captionId as string)
+    : `${state.currentId}:${key}`;
   let session = sessions.get(key);
   if (!session) {
-    session = { projectId: state.currentId, edits: [], held, generation: 0, dispatch, error: false, unregister: () => {} };
+    session = { projectId: state.currentId, captionSequenceId, edits: [], held, generation: 0, dispatch, error: false, unregister: () => {} };
     sessions.set(key, session);
     session.unregister = registerPendingEdit(key, () => saveSession(key));
+  }
+  if (!session.captionIntent && typeof patch?.text === "string" && typeof patch.captionId === "string" && state.project) {
+    const intent = { sequenceId: state.project.sequence.id, captionId: patch.captionId, baseline: "", baselineRevision: state.project.revision };
+    intent.baseline = captionSnapshot(state.project, intent) || "";
+    session.captionIntent = intent;
   }
   clearTimeout(session.timer);
   session.edits = edits;
@@ -65,9 +131,21 @@ export function releaseEdit(key: string) {
   void saveSession(`${pid}:${key}`);
 }
 
+export function releaseCaptionEdit(captionId: string, captionProject?: Project | null) {
+  const state = getLatestState(), project = state?.project, pid = state?.currentId;
+  if (!pid || !project || project.projectId !== pid || (captionProject !== undefined &&
+      (!captionProject || captionProject.projectId !== pid || captionProject.sequence.id !== project.sequence.id))) return;
+  const key = captionSessionKey(pid, project.sequence.id, captionId);
+  const session = sessions.get(key);
+  if (!session) return;
+  session.held = false;
+  void saveSession(key);
+}
+
 export function cancelInteractions(projectId: string) {
   for (const [key, session] of sessions) if (session.projectId === projectId) {
-    clearTimeout(session.timer); session.unregister(); sessions.delete(key);
+    if (session.captionIntent) retainCaptionDraft(key, session);
+    else { clearTimeout(session.timer); session.unregister(); sessions.delete(key); }
   }
   notify();
 }
@@ -78,6 +156,9 @@ async function saveSession(key: string): Promise<boolean> {
   clearTimeout(session.timer);
   if (session.saving) {
     if (!await session.saving) return false;
+    // A retired caption session may have been replaced under the same key.
+    // Its old waiter must not release a new held composition.
+    if (session.captionSequenceId !== undefined && sessions.get(key) !== session) return true;
     return sessions.has(key) ? saveSession(key) : true;
   }
   const generation = session.generation;
@@ -86,13 +167,62 @@ async function saveSession(key: string): Promise<boolean> {
     const state = getLatestState();
     if (sessions.get(key) !== session) return true;
     if (state?.currentId !== session.projectId || state.editLock) return false;
+    if (session.captionSequenceId !== undefined && state.project?.sequence.id !== session.captionSequenceId) {
+      retireCaptionSession(key, session);
+      return false;
+    }
+    const intent = session.captionIntent;
+    const stillCurrent = () => {
+      const current = getLatestState();
+      return sessions.get(key) === session && current?.currentId === session.projectId &&
+        current.project?.sequence.id === session.captionSequenceId && !current.editLock;
+    };
+    // Revisions identify the exact snapshot whose target was compared. A local
+    // command ACK can reach us before React binds the corresponding project.
+    // Never submit a newer revision on the strength of an older target.
+    const raw = state.project;
+    const laggingRaw = !!intent && !!raw && isOlderRevision(raw.revision, intent.baselineRevision);
+    if (intent && (!raw || raw.sequence.id !== intent.sequenceId ||
+        (!laggingRaw && captionSnapshot(raw, intent) !== intent.baseline))) {
+      retainCaptionDraft(key, session);
+      return false;
+    }
     for (const edit of edits) {
       if (edit.type === "effect.add" && state.project?.sequence.tracks.flatMap(t => t.clips).find(c => c.id === edit.payload.clipId)?.effects?.some(e => e.effectId === edit.payload.effectId)) edit.type = "effect.update";
     }
-    const result = await runCommand(session.dispatch, state,
+    let changedTarget = false;
+    const commandState = session.captionSequenceId !== undefined && raw ? {
+      ...state, revision: laggingRaw && intent ? intent.baselineRevision : raw.revision,
+    } : state;
+    const result = await runCommand(session.dispatch, commandState,
       edits.length === 1 ? edits[0].type : "edit.batch",
-      edits.length === 1 ? edits[0].payload : { commands: edits });
-    if (!result.ok) { session.error = true; notify(); return false; }
+      edits.length === 1 ? edits[0].payload : { commands: edits },
+      intent ? {
+        isCurrent: stillCurrent,
+        canRetryWithProject: project => {
+          if (isOlderRevision(project.revision, intent.baselineRevision)) return false;
+          changedTarget = captionSnapshot(project, intent) !== intent.baseline;
+          return !changedTarget && stillCurrent() && generation === session.generation;
+        },
+        onCommittedProject: (project, revision) => {
+          const committed = captionSnapshot(project, intent);
+          if (project.revision === revision && committed && stillCurrent()) {
+            intent.baseline = committed;
+            intent.baselineRevision = revision;
+          }
+        },
+      } : session.captionSequenceId !== undefined ? {
+        // For style-only gestures retain the prior same-sequence retry behavior,
+        // but never apply the gesture to a different active sequence.
+        isCurrent: stillCurrent,
+        canRetryWithProject: project => project.projectId === session.projectId &&
+          project.sequence.id === session.captionSequenceId && stillCurrent() && generation === session.generation,
+      } : {});
+    if (!result.ok) {
+      if (intent && changedTarget && sessions.get(key) === session) retainCaptionDraft(key, session);
+      else if (sessions.get(key) === session) { session.error = true; notify(); }
+      return false;
+    }
     if (sessions.get(key) === session && generation === session.generation) {
       session.unregister(); sessions.delete(key); notify();
     }
@@ -134,7 +264,7 @@ function patchClip(project: Project, id: unknown, edit: Edit) {
 
 export function interactionProject(project: Project | null): Project | null {
   if (!project) return project;
-  const edits = pendingCommands(project.projectId);
+  const edits = pendingCommands(project.projectId, project.sequence.id);
   if (!edits.length) return project;
   const next = structuredClone(project);
   for (const edit of edits) {
@@ -157,10 +287,13 @@ export function stageEffect(dispatch: Dispatch<EditorAction>, clip: Clip, effect
   stageEdit(dispatch, key, [{ type: exists ? "effect.update" : "effect.add", payload: { clipId: clip.id, effectId, params } }], held);
 }
 
-export function stageCaption(dispatch: Dispatch<EditorAction>, captionId: string, patch: Record<string, unknown>, held = false) {
-  const key = `caption:${captionId}`, pid = getLatestState()?.currentId;
-  const previous = sessions.get(`${pid}:${key}`)?.edits[0]?.payload || {};
-  stageEdit(dispatch, key, [{ type: "caption.update", payload: { ...previous, captionId, ...patch } }], held);
+export function stageCaption(dispatch: Dispatch<EditorAction>, captionId: string, patch: Record<string, unknown>, held = false, captionProject?: Project | null) {
+  const state = getLatestState(), project = state?.project, pid = state?.currentId;
+  if (!pid || !project || project.projectId !== pid || (captionProject !== undefined &&
+      (!captionProject || captionProject.projectId !== pid || captionProject.sequence.id !== project.sequence.id))) return;
+  retireInactiveCaptionSessions(project);
+  const previous = sessions.get(captionSessionKey(pid, project.sequence.id, captionId))?.edits[0]?.payload || {};
+  stageEdit(dispatch, `caption:${captionId}`, [{ type: "caption.update", payload: { ...previous, captionId, ...patch } }], held);
 }
 
 /** Preserve animated lanes and commit mixed base/keyframe changes together. */
