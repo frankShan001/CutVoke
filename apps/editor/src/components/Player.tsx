@@ -109,6 +109,7 @@ export function Player() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const ordinaryPlayIntent = useRef(false);
   const playingRef = useRef(playing);
   playingRef.current = playing;
   const nativeAudioClockRef = useRef<(() => number) | null>(null);
@@ -125,7 +126,7 @@ export function Player() {
     video: HTMLVideoElement; mediaSource: string; source: string; start: number; end: number;
     seekVersion: number; transportEpoch: object; scope: object;
   } | null>(null);
-  const recoverNativeEnd = useRef<() => void>(() => {});
+  const recoverNativeEnd = useRef<(ownedPrepared?: boolean) => void>(() => {});
   const playheadSeekVersionRef = useRef(state.playheadSeekVersion);
   playheadSeekVersionRef.current = state.playheadSeekVersion;
   const scrubbingRef = useRef(state.scrubbing);
@@ -227,6 +228,17 @@ export function Player() {
   const { canvasRef: handoffCanvasRef, bindVideo, confirmFrame, holding } = useVideoHandoff({
     videoRef, identity: previewIdentity,
     source: videoUrl, active: mode === "video", playing,
+    firstPresentationOnly: () => ownsNativePreparedHandoff(),
+    canPresent: (video, mediaTime) => {
+      if (!ownsNativePreparedHandoff()) return true;
+      const transport = audioTransportRef.current;
+      const target = Math.min(mediaEndSecs, transport.time + Math.max(0, transport.clock!() - transport.started));
+      // Retain the outgoing picture until the new prepared decoder has
+      // submitted an aligned frame, not merely a decoded time-zero frame.
+      return video.dataset.previewSource === videoUrl && !video.seeking &&
+        Math.abs(video.currentTime - target) <= .25 &&
+        (mediaTime === undefined || Math.abs(mediaTime - target) <= .25);
+    },
     onPresented: (source) => {
       setReadyVideoUrl(source);
       recordPreviewPhase("presented", videoRef.current, () => readSeekEvidence(videoRef.current));
@@ -240,16 +252,59 @@ export function Player() {
   windowBoundsRef.current = { start: windowStart, end: windowEnd, source: videoUrl };
   const publicationScope = useRef({
     projectId: currentId, source: videoUrl, mediaUrl, start: windowStart, end: windowEnd, mode, playing, scrubbing: state.scrubbing,
+    previewIdentity, seekVersion: playheadSeekVersionRef.current,
   });
   const previousPublicationScope = publicationScope.current;
+  const nativePreparedHandoff = useRef<{
+    projectId: string; source: string; previewIdentity: string; clockEpoch: object; clock: () => number; seekVersion: number;
+  } | null>(null);
+  const preparedSeekResetEpoch = useRef<object | null>(null);
+  // A same-project prepared source may replace a ready bounded decoder while
+  // the native transport keeps running. The intervening React render no longer
+  // has the old video publication scope, but it is not an explicit seek.
+  if (previousPublicationScope.source !== videoUrl) {
+    const transport = audioTransportRef.current, outgoing = videoRef.current;
+    const eligible = currentId && usePrepared && ordinaryPlayIntent.current &&
+      previousPublicationScope.projectId === currentId && previousPublicationScope.source.includes("/preview-window?") &&
+      previousPublicationScope.mode === "video" && previousPublicationScope.playing &&
+      previousPublicationScope.scrubbing === false && mode === "video" && playing && !state.scrubbing &&
+      !loopRef.current.enabled && transport.active && transport.clock && nativeAudioRef.current &&
+      transport.clock === nativeAudioClockRef.current && outgoing?.dataset.previewSource === previousPublicationScope.source &&
+      outgoing.currentSrc;
+    const sameSeek = previousPublicationScope.seekVersion === playheadSeekVersionRef.current;
+    // A new prepared bind can report the explicit seek target before layout,
+    // concealing its discontinuity from the old audio clock.
+    if (eligible && !sameSeek) preparedSeekResetEpoch.current = transport.epoch;
+    nativePreparedHandoff.current = eligible && sameSeek && transport.clock &&
+      previousPublicationScope.previewIdentity === previewIdentity
+      ? { projectId: currentId, source: videoUrl, previewIdentity, clockEpoch: transport.epoch,
+        clock: transport.clock, seekVersion: playheadSeekVersionRef.current } : null;
+  }
+  const handoff = nativePreparedHandoff.current;
+  if (handoff && (!ordinaryPlayIntent.current || !playing || state.scrubbing || loopRef.current.enabled ||
+      handoff.projectId !== currentId || handoff.source !== videoUrl || handoff.previewIdentity !== previewIdentity ||
+      handoff.seekVersion !== playheadSeekVersionRef.current ||
+      handoff.clockEpoch !== audioTransportRef.current.epoch || handoff.clock !== nativeAudioClockRef.current ||
+      !audioTransportRef.current.active || mode !== "video")) nativePreparedHandoff.current = null;
   if (previousPublicationScope.projectId !== currentId || previousPublicationScope.source !== videoUrl ||
       previousPublicationScope.mediaUrl !== mediaUrl || previousPublicationScope.start !== windowStart ||
       previousPublicationScope.end !== windowEnd || previousPublicationScope.mode !== mode ||
-      previousPublicationScope.playing !== playing || previousPublicationScope.scrubbing !== state.scrubbing) {
+      previousPublicationScope.playing !== playing || previousPublicationScope.scrubbing !== state.scrubbing ||
+      previousPublicationScope.previewIdentity !== previewIdentity || previousPublicationScope.seekVersion !== playheadSeekVersionRef.current) {
     publicationScope.current = {
       projectId: currentId, source: videoUrl, mediaUrl, start: windowStart, end: windowEnd, mode, playing, scrubbing: state.scrubbing,
+      previewIdentity, seekVersion: playheadSeekVersionRef.current,
     };
   }
+  const ownsNativePreparedHandoff = useCallback((allowEndpointWithoutReady = false) => {
+    const hold = nativePreparedHandoff.current, transport = audioTransportRef.current, scope = publicationScope.current;
+    return !!hold && ordinaryPlayIntent.current && playingRef.current && !scrubbingRef.current &&
+      !loopRef.current.enabled && transport.active && (nativeAudioRef.current || allowEndpointWithoutReady) &&
+      transport.epoch === hold.clockEpoch && transport.clock === hold.clock && nativeAudioClockRef.current === hold.clock &&
+      playheadSeekVersionRef.current === hold.seekVersion && scope.mode === "video" &&
+      scope.projectId === hold.projectId && scope.previewIdentity === hold.previewIdentity &&
+      scope.source === hold.source && scope.mediaUrl === hold.source;
+  }, []);
   const preparedEvidence = useRef(usePrepared);
   preparedEvidence.current = usePrepared;
   const readSeekEvidence = useCallback((video: HTMLVideoElement | null) => ({
@@ -272,16 +327,18 @@ export function Player() {
   const resetAudioClock = useCallback((reason: AudioClockResetReason) => {
     const transport = audioTransportRef.current;
     const wasActive = transport.active;
+    const mixerFailed = reason === "mixer-disabled" || reason === "startup-failed";
+    const ownedPrepared = wasActive && mixerFailed && ownsNativePreparedHandoff(true);
     transport.active = false;
     if (wasActive) recordAudioClockReset(reason, () => ({
       anchor: transport.time, playhead: playheadRef.current, reportedTime: reportedVideoTimeRef.current,
       playing: playingRef.current, nativeReady: nativeAudioRef.current, scrubbing: scrubbingRef.current,
     }));
     if (wasActive) {
-      if (reason === "mixer-disabled" || reason === "startup-failed") recoverNativeEnd.current();
+      if (mixerFailed) recoverNativeEnd.current(ownedPrepared);
       else pendingNativeEnd.current = null;
     }
-  }, []);
+  }, [ownsNativePreparedHandoff]);
   const audioPlaybackClock = useCallback((initialize = false, reset?: AudioClockResetReason) => {
     if (reset) { resetAudioClock(reset); return { time: playheadRef.current, playing: false }; }
     const bounded = (time: number, running: boolean) => {
@@ -348,13 +405,19 @@ export function Player() {
       shown.epoch === latest.stamp.epoch && shown.ordinal < latest.stamp.ordinal;
   }, []);
   useLayoutEffect(() => {
-    if (mode === "video" && isSupersededAudioPublication(state.audioPlayheadPublication)) return;
+    const resetEpoch = preparedSeekResetEpoch.current;
+    preparedSeekResetEpoch.current = null;
+    if (resetEpoch && audioTransportRef.current.epoch === resetEpoch) {
+      resetAudioClock("playhead-layout");
+      return;
+    }
+    if (mode === "video" && (isSupersededAudioPublication(state.audioPlayheadPublication) || ownsNativePreparedHandoff())) return;
     if (audioTransportRef.current.active && Math.abs(playhead - reportedVideoTimeRef.current) > .25)
       resetAudioClock("playhead-layout");
-  }, [playhead, resetAudioClock]);
+  }, [playhead, state.playheadSeekVersion, videoUrl, resetAudioClock, ownsNativePreparedHandoff]);
   const bindPreviewVideo = useCallback((video: HTMLVideoElement | null) => {
     if (video) video.muted = nativeAudioRef.current;
-    if (video && video.readyState >= 1) {
+    if (video && video.readyState >= 1 && !ownsNativePreparedHandoff()) {
       const { start, end } = windowBoundsRef.current;
       const target = Math.min(end, Math.max(start, decodePlayheadRef.current));
       if (Math.abs(video.currentTime - (target - start)) > 0.03)
@@ -363,7 +426,7 @@ export function Player() {
     }
     bindVideo(video);
     if (video) recordPreviewPhase("bound", video, () => readSeekEvidence(video));
-  }, [bindVideo, readSeekEvidence]);
+  }, [bindVideo, readSeekEvidence, ownsNativePreparedHandoff]);
   useEffect(() => { if (videoRef.current) videoRef.current.muted = nativeAudioReady; }, [nativeAudioReady]);
   useEffect(() => {
     const pause = () => { playingRef.current = false; setPlaying(false); videoRef.current?.pause(); };
@@ -454,6 +517,8 @@ export function Player() {
     if (!nativeAudioReady && !audioTransportRef.current.active) requestVideoPlay(video);
   }, [playing, nativeAudioReady, mode, state.scrubbing, state.playheadSeekVersion, videoUrl, mediaUrl, requestVideoPlay]);
   const endPlay = useCallback(() => {
+    ordinaryPlayIntent.current = false;
+    nativePreparedHandoff.current = null;
     nativeStartupHoldIntent.current = null;
     startupHeldVideo.current = null;
     playingRef.current = false;
@@ -584,6 +649,13 @@ export function Player() {
     if (!validLoop && audioTransportRef.current.active && playingRef.current && !scrubbingRef.current &&
         (decoder.ended || (Number.isFinite(decoder.duration) && decoder.duration > 0 &&
           decoder.currentTime >= decoder.duration - .001))) return;
+    // The committed audio tick is the only cursor authority during this
+    // handoff. Metadata/seek notifications can carry an older render position;
+    // writing it here can both rewind video and reset a healthy native clock.
+    if (ownsNativePreparedHandoff() && decoder.dataset.previewSource === windowBoundsRef.current.source) {
+      if (decoder.readyState >= 2 && !decoder.seeking) confirmFrame(decoder);
+      return;
+    }
     setMode("video");
     const v = videoRef.current;
     if (!v || Number.isNaN(v.duration) || v.duration <= 0) return;
@@ -600,7 +672,7 @@ export function Player() {
     reportedVideoTimeRef.current = target;
     if (v.readyState >= 2 && !v.seeking) confirmFrame(v);
     if (playingRef.current && !scrubbingRef.current && v.paused && target < mediaEndSecs - 0.01) requestVideoPlay(v);
-  }, [mediaEndSecs, windowStart, windowEnd, requestVideoPlay, confirmFrame, readSeekEvidence]);
+  }, [mediaEndSecs, windowStart, windowEnd, requestVideoPlay, confirmFrame, readSeekEvidence, ownsNativePreparedHandoff]);
   const onVideoError = useCallback((video: HTMLVideoElement) => {
     if (video !== videoRef.current || video.dataset.previewSource !== videoUrl ||
         !video.error || video.error.code === 1) return;
@@ -641,20 +713,38 @@ export function Player() {
     pendingNativeEnd.current = null;
     completeVideoEnd(video);
   }, [completeVideoEnd]);
-  recoverNativeEnd.current = () => {
+  recoverNativeEnd.current = (ownedPrepared = false) => {
     const pending = pendingNativeEnd.current;
     pendingNativeEnd.current = null; // One failure can consume only one ended transition.
     const video = videoRef.current, bounds = windowBoundsRef.current, transport = audioTransportRef.current;
-    if (!pending || !playingRef.current || scrubbingRef.current || !video || video !== pending.video ||
-        mode !== "video" || pending.scope !== publicationScope.current ||
-        video.currentSrc !== pending.mediaSource || video.dataset.previewSource !== bounds.source ||
-        pending.source !== bounds.source || pending.start !== bounds.start || pending.end !== bounds.end ||
-        pending.seekVersion !== playheadSeekVersionRef.current || pending.transportEpoch !== transport.epoch) return;
-    // The last native observation may already have restarted the ended local
-    // decoder. Recover the witnessed logical boundary before a video-clock
-    // publication can pull the timeline back to that old segment.
+    if (!playingRef.current || scrubbingRef.current || !video || mode !== "video") return;
+    const witnessedEnd = !!pending && video === pending.video && pending.scope === publicationScope.current &&
+      video.currentSrc === pending.mediaSource && video.dataset.previewSource === bounds.source &&
+      pending.source === bounds.source && pending.start === bounds.start && pending.end === bounds.end &&
+      pending.seekVersion === playheadSeekVersionRef.current && pending.transportEpoch === transport.epoch;
+    const retainedPreparedEnd = ownedPrepared && handoffCanvasRef.current?.style.visibility === "visible" &&
+      video.dataset.previewSource === bounds.source && video.dataset.previewIdentity === publicationScope.current.previewIdentity &&
+      video.currentSrc === new URL(bounds.source, document.baseURI).href &&
+      video.readyState >= 2 && video.paused && !video.seeking && video.ended &&
+      Math.abs(bounds.start + video.currentTime - bounds.end) <= .25 && bounds.end >= mediaEndSecs - .01;
+    if (!witnessedEnd) {
+      if (!retainedPreparedEnd) return;
+      // A prepared decoder can already be paused at EOF without emitting an
+      // ended event. A failed native clock must return playback at the selected
+      // cursor, not display the terminal frame or leave the old hold stranded.
+      const target = Math.min(bounds.end, Math.max(bounds.start, decodePlayheadRef.current));
+      nativePreparedHandoff.current = null;
+      if (target < bounds.end - .03) {
+        try { seekPreviewVideo(video, target - bounds.start, "external-sync", () => readSeekEvidence(video)); }
+        catch { /* keep the retained picture until the decoder can seek */ }
+        return; // Let the real seek/load event reveal and resume the fallback.
+      }
+    }
+    // Preserve the legitimate witnessed logical end (or an already aligned
+    // prepared endpoint) before the video clock can pull it backwards.
     playheadRef.current = reportedVideoTimeRef.current = bounds.end;
     completeVideoEnd(video);
+    if (retainedPreparedEnd) confirmFrame(video);
   };
   useEffect(() => {
     const pending = pendingNativeEnd.current;
@@ -766,7 +856,7 @@ export function Player() {
   useEffect(() => {
     const v = videoRef.current;
     if (mode !== "video" || !v || suppressSeek.current) return;
-    if (isSupersededAudioPublication(state.audioPlayheadPublication)) return;
+    if (isSupersededAudioPublication(state.audioPlayheadPublication) || ownsNativePreparedHandoff()) return;
     const boundedPlayhead = Math.min(mediaEndSecs, Math.max(0, decodePlayhead));
     if (state.scrubbing && !usePrepared && decodePlayhead !== playhead) return;
     setVideoTime(boundedPlayhead);
@@ -784,7 +874,7 @@ export function Player() {
         /* ignore */
       }
     }
-  }, [decodePlayhead, playhead, state.scrubbing, usePrepared, mediaEndSecs, mode, windowStart, windowEnd, readSeekEvidence]);
+  }, [decodePlayhead, playhead, state.scrubbing, usePrepared, mediaEndSecs, mode, windowStart, windowEnd, readSeekEvidence, ownsNativePreparedHandoff]);
 
   // Publish once per decoded frame, rather than repainting the editor at the
   // display's 60/144Hz rate while a 30fps video is still showing the same frame.
@@ -860,11 +950,23 @@ export function Player() {
           if (!video.seeking && Math.abs(video.currentTime - (time - bounds.start)) > .15)
             seekPreviewVideo(video, time - bounds.start, "audio-tick", () => readSeekEvidence(video));
           if (video.paused) requestVideoPlay(video);
+          if (ownsNativePreparedHandoff() && !video.seeking) confirmFrame(video);
         }
         if (time >= mediaEndSecs) {
+          // The prepared decoder can already be paused at EOF with no new
+          // media event to release the retained picture. The last native
+          // voice may have disappeared, but this transport epoch still owns
+          // the endpoint. Retry only its aligned, currently bound decoder.
+          const revealEndpoint = !!video && holdDecodedEnd &&
+            ownsNativePreparedHandoff(true) && handoffCanvasRef.current?.style.visibility === "visible" &&
+            video.dataset.previewSource === bounds.source &&
+            video.dataset.previewIdentity === publicationScope.current.previewIdentity &&
+            video.currentSrc === new URL(bounds.source, document.baseURI).href &&
+            video.readyState >= 2 && !video.seeking && Math.abs(bounds.start + video.currentTime - time) <= .25;
           video?.pause();
           endPlayWithEvidence("audio-clock-end", () => ({ observedTime: time,
             decisionEnd: mediaEndSecs, decisionWindowStart: bounds.start, decisionWindowEnd: bounds.end }));
+          if (revealEndpoint && video) confirmFrame(video);
           return;
         }
       }
@@ -872,7 +974,7 @@ export function Player() {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, nativeAudioReady, state.scrubbing, mode, audioPlaybackClock, mediaEndSecs, requestVideoPlay, endPlayWithEvidence, readSeekEvidence]);
+  }, [playing, nativeAudioReady, state.scrubbing, mode, audioPlaybackClock, mediaEndSecs, requestVideoPlay, endPlayWithEvidence, readSeekEvidence, ownsNativePreparedHandoff, confirmFrame]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -907,6 +1009,8 @@ export function Player() {
 
   // 切工程：重置状态与 video
   useEffect(() => {
+    ordinaryPlayIntent.current = false;
+    nativePreparedHandoff.current = null;
     nativeStartupHoldIntent.current = null;
     startupHeldVideo.current = null;
     setMode("video");
@@ -950,6 +1054,15 @@ export function Player() {
       return;
     }
     const v = videoRef.current;
+    const bounds = windowBoundsRef.current;
+    const pausePreparedHandoff = !!v && ownsNativePreparedHandoff() &&
+      handoffCanvasRef.current?.style.visibility === "visible" &&
+      v.dataset.previewSource === bounds.source &&
+      v.dataset.previewIdentity === publicationScope.current.previewIdentity &&
+      v.currentSrc === new URL(bounds.source, document.baseURI).href &&
+      v.readyState >= 2 && !v.seeking;
+    ordinaryPlayIntent.current = !playingRef.current && holdNativeStartup;
+    nativePreparedHandoff.current = null;
     nativeStartupHoldIntent.current = null;
     startupHeldVideo.current = null;
     if (playingRef.current) {
@@ -957,6 +1070,20 @@ export function Player() {
       audioTransportRef.current.active = false;
       setPlaying(false);
       v?.pause();
+      // A previously exhausted or already-aligned prepared decoder may not
+      // emit another load/seek event on pause. Reveal only this paused
+      // handoff's decoded frame at the selected cursor.
+      if (pausePreparedHandoff && v) {
+        const target = Math.min(bounds.end, Math.max(bounds.start, decodePlayheadRef.current)) - bounds.start;
+        try {
+          if (Math.abs(v.currentTime - target) > .03)
+            seekPreviewVideo(v, target, "external-sync", () => readSeekEvidence(v));
+          if (!v.seeking && v.readyState >= 2 && Math.abs(v.currentTime - target) <= .03)
+            confirmFrame(v);
+        } catch {
+          /* keep the retained picture until the decoder can seek */
+        }
+      }
       dispatch({ type: "STATUS_SET", severity: "ok", text: msg("已暂停") });
       return;
     }
