@@ -240,10 +240,27 @@ for (const sameCaption of [false, true]) {
         expect(log.completed).toHaveLength(1);
         expect(snapshot(await readProject(request, id))).toEqual({ revision: "4", text: "Agent version", volume: 1 });
 
-        await page.getByRole("button", { name: "放弃本地草稿", exact: true }).click();
+        // A disabled, previously focused editor must give the keyboard a
+        // direct path to the preserved draft, then back to the fresh authority.
+        await expect(recovery).toBeFocused();
+        const recoveryGroup = page.getByRole("group", { name: "未保存的字幕草稿", exact: true });
+        await expect(recoveryGroup).toContainText("草稿仅在本次会话中保留。如需使用，请先复制，再放弃草稿并编辑最新字幕。");
+        const alert = recoveryGroup.locator("..").getByRole("alert");
+        await expect(alert).toHaveText("字幕草稿未保存，请核对最新字幕。");
+        await expect(alert.getByRole("textbox")).toHaveCount(0);
+        await expect(alert.getByRole("button")).toHaveCount(0);
+        await page.keyboard.press("ControlOrMeta+A");
+        await expect.poll(() => recovery.evaluate((element: HTMLTextAreaElement) =>
+          element.value.slice(element.selectionStart, element.selectionEnd))).toBe("Original human");
+        const discard = page.getByRole("button", { name: "放弃本地草稿", exact: true });
+        await page.keyboard.press("Tab");
+        await expect(discard).toBeFocused();
+        await page.keyboard.press("Enter");
         await expect(input).toBeEnabled();
-        await input.click();
-        await input.press("End");
+        await expect(input).toBeFocused();
+        expect(log.requests).toHaveLength(1);
+        expect(snapshot(await readProject(request, id))).toEqual({ revision: "4", text: "Agent version", volume: 1 });
+        await page.keyboard.press("End");
         await page.keyboard.insertText(" revised");
         await expect.poll(async () => snapshot(await readProject(request, id)), { timeout: 15_000 })
           .toEqual({ revision: "5", text: "Agent version revised", volume: 1 });

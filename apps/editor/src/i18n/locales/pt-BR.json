@@ -2270,6 +2270,7 @@
   "预计影响范围": "Trechos afetados estimados",
   "超出当前片尾的部分无法回放。": "Não é possível reproduzir trechos após o fim atual.",
   "字幕草稿未保存，请核对最新字幕。": "O rascunho da legenda não foi salvo. Verifique a legenda mais recente.",
+  "草稿仅在本次会话中保留。如需使用，请先复制，再放弃草稿并编辑最新字幕。": "O rascunho é mantido apenas nesta sessão. Para reutilizá-lo, copie-o antes de descartá-lo e depois edite a legenda mais recente.",
   "未保存的字幕草稿": "Rascunho de legenda não salvo",
   "放弃本地草稿": "Descartar rascunho local"
 }

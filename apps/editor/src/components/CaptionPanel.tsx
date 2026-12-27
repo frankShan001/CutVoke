@@ -6,7 +6,7 @@ import { msg, tr, useLocale } from "../i18n";
     数据来源：project.sequence.captions（caption.add/update/remove）。
     SRT 走专用 HTTP 端点：GET /projects/{id}/captions.srt、POST /projects/{id}/captions/import。 */
 
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ChangeEvent, type FocusEvent, type KeyboardEvent } from "react";
 import { Captions, Plus, Trash2, Upload, Download, AlignLeft, AlignCenter, AlignRight, Bold } from "lucide-react";
 import { Button, Field, Panel, Row, TextInput } from "./ui";
 import { useEditor, showError } from "../store/editor";
@@ -40,6 +40,21 @@ interface CaptionDraft {
 
 export function CaptionPanel() {
   useLocale();
+  const { state } = useEditor({ subscribeToClock: false });
+  return (
+    <Panel title={tr("字幕")} subtitle={tr("识别、导入与逐条编辑")}>
+      <SpeechRecognitionPanel />
+      <TranscriptEditor />
+      {/* Reset only caption-specific drafts, form and composition state on a
+          sequence change. Keep the transcript's native disclosure and its
+          independent trial generation alive across the sequence switch. */}
+      <CaptionEditingControls key={state.project?.sequence.id} />
+    </Panel>
+  );
+}
+
+function CaptionEditingControls() {
+  useLocale();
   const { state, dispatch } = useEditor({ subscribeToClock: false });
   const previewProject = useInteractionProject(state.project);
   const captions = previewProject?.sequence.captions || [];
@@ -70,6 +85,67 @@ export function CaptionPanel() {
   const invalid = (message: string) => new ApiFailure({ status: 400, code: "INVALID_ARGUMENT", message });
   const selected = selectedId ? captions.find(c => c.id === selectedId) || null : null;
   const recovery = captionRecovery(state.project, selectedId);
+  const captionScope = selected && state.project?.projectId === state.currentId
+    ? JSON.stringify([state.project.projectId, state.project.sequence.id, selected.id]) : null;
+  const recoveryHelpId = useId();
+  const authoritativeTextRef = useRef<HTMLTextAreaElement>(null);
+  const recoveryTextRef = useRef<HTMLTextAreaElement>(null);
+  const focusedCaptionField = useRef<{ scope: string; element: HTMLInputElement | HTMLTextAreaElement } | null>(null);
+  const previousRecoveryScope = useRef<string | null>(null);
+  const discardFocusScope = useRef<string | null>(null);
+
+  // Disabling the focused editor can drop focus to BODY before layout effects.
+  // Retain that exact field/scope only until a deliberate move elsewhere.
+  const rememberCaptionFocus = (event: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    focusedCaptionField.current = captionScope ? { scope: captionScope, element: event.currentTarget } : null;
+  };
+  const forgetCaptionFocus = (event: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    if (focusedCaptionField.current?.element !== event.currentTarget) return;
+    if (!event.currentTarget.disabled || (event.relatedTarget && event.relatedTarget !== document.body)) {
+      focusedCaptionField.current = null;
+    }
+  };
+  useEffect(() => {
+    const leaveCaptionField = (event: Event) => {
+      const focused = focusedCaptionField.current;
+      if (focused && event.target !== focused.element &&
+          !(event.type === "focusin" && event.target === document.body && focused.element.disabled)) {
+        focusedCaptionField.current = null;
+      }
+    };
+    document.addEventListener("focusin", leaveCaptionField, true);
+    document.addEventListener("pointerdown", leaveCaptionField, true);
+    document.addEventListener("keydown", leaveCaptionField, true);
+    return () => {
+      document.removeEventListener("focusin", leaveCaptionField, true);
+      document.removeEventListener("pointerdown", leaveCaptionField, true);
+      document.removeEventListener("keydown", leaveCaptionField, true);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const recoveryScope = recovery ? captionScope : null;
+    if (recoveryScope && recoveryScope !== previousRecoveryScope.current) {
+      const focused = focusedCaptionField.current;
+      if (focused?.scope === recoveryScope && focused.element.disabled &&
+          (document.activeElement === document.body || document.activeElement === focused.element)) {
+        recoveryTextRef.current?.focus();
+      }
+      focusedCaptionField.current = null;
+    }
+    previousRecoveryScope.current = recoveryScope;
+
+    if (discardFocusScope.current && (!recovery || discardFocusScope.current !== captionScope)) {
+      const returnFocus = discardFocusScope.current === captionScope && !readOnly && !recovery;
+      discardFocusScope.current = null;
+      if (returnFocus && document.activeElement === document.body) authoritativeTextRef.current?.focus();
+    }
+  }, [captionScope, readOnly, recovery]);
+  const discardRecovery = () => {
+    if (!state.project || !selectedId) return;
+    discardFocusScope.current = captionScope;
+    dismissCaptionRecovery(state.project, selectedId);
+  };
+
   useEffect(() => { if (readOnly || recovery) composing.current = false; }, [readOnly, recovery]);
   useEffect(() => {
     if (!selected) { selectedCaptionSnapshot.current = null; return; }
@@ -308,9 +384,7 @@ export function CaptionPanel() {
   };
 
   return (
-    <Panel title={tr("字幕")} subtitle={tr("识别、导入与逐条编辑")}>
-      <SpeechRecognitionPanel />
-      <TranscriptEditor />
+    <>
       <div className="cv-srt-row">
         <Row>
           <Button variant="secondary" size="sm" onClick={handleImportClick} aria-label={tr("导入SRT")} disabled={readOnly}>
@@ -418,11 +492,15 @@ export function CaptionPanel() {
         <div className="cv-style-edit">
           <div className="cv-style-edit__hint">{tr("编辑字幕：")}{selected.text.slice(0, 16) || tr("（空文本）")}
           </div>
-          {recovery && selectedId && state.project && <div role="alert" className="cv-style-edit__hint">
-            <div>{tr("字幕草稿未保存，请核对最新字幕。")}</div>
-            <textarea className="cv-input" rows={3} readOnly value={recovery.text} aria-label={tr("未保存的字幕草稿")} />
-            <div>{recovery.start} – {recovery.end} s</div>
-            <Button onClick={() => dismissCaptionRecovery(state.project!, selectedId)}>{tr("放弃本地草稿")}</Button>
+          {recovery && selectedId && state.project && <div className="cv-style-edit__hint">
+            <div role="alert">{tr("字幕草稿未保存，请核对最新字幕。")}</div>
+            <div role="group" aria-label={tr("未保存的字幕草稿")}>
+              <div id={recoveryHelpId}>{tr("草稿仅在本次会话中保留。如需使用，请先复制，再放弃草稿并编辑最新字幕。")}</div>
+              <textarea ref={recoveryTextRef} className="cv-input" rows={3} readOnly value={recovery.text}
+                aria-label={tr("未保存的字幕草稿")} aria-describedby={recoveryHelpId} />
+              <div>{recovery.start} – {recovery.end} s</div>
+              <Button onClick={discardRecovery}>{tr("放弃本地草稿")}</Button>
+            </div>
           </div>}
           <Field label={tr("字幕文字")}>
             <textarea
@@ -430,7 +508,10 @@ export function CaptionPanel() {
               rows={3}
               value={captionDraft.text}
               aria-label={tr("编辑字幕文字")}
+              ref={authoritativeTextRef}
               disabled={readOnly || Boolean(recovery)}
+              onFocus={rememberCaptionFocus}
+              onBlur={forgetCaptionFocus}
               onCompositionStart={() => { composing.current = true; }}
               onCompositionEnd={(e) => { composing.current = false; updateCaptionDraft({ ...captionDraft, text: e.currentTarget.value }); }}
               onChange={(e) => updateCaptionDraft({ ...captionDraft, text: e.target.value })}
@@ -450,6 +531,8 @@ export function CaptionPanel() {
                 value={captionDraft.start}
                 aria-label={tr("编辑字幕开始时间")}
                 disabled={readOnly || Boolean(recovery)}
+                onFocus={rememberCaptionFocus}
+                onBlur={forgetCaptionFocus}
                 onChange={(e) => updateCaptionDraft({ ...captionDraft, start: e.target.value })}
               />
             </Field>
@@ -460,6 +543,8 @@ export function CaptionPanel() {
                 value={captionDraft.end}
                 aria-label={tr("编辑字幕结束时间")}
                 disabled={readOnly || Boolean(recovery)}
+                onFocus={rememberCaptionFocus}
+                onBlur={forgetCaptionFocus}
                 onChange={(e) => updateCaptionDraft({ ...captionDraft, end: e.target.value })}
               />
             </Field>
@@ -589,6 +674,6 @@ export function CaptionPanel() {
             <Bold size={14} />{tr("加粗")}</Button>
         </div>
       ) : null}
-    </Panel>
+    </>
   );
 }
