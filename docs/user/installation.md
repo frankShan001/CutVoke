@@ -13,6 +13,10 @@
 | macOS x64 | [Intel ZIP](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-macos-x64.zip) |
 | Linux x64 | [tar.gz](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/CutVoke-0.3.7-linux-x64.tar.gz) |
 
+**Editable project handoff / 可编辑工程交接：** Windows/Linux v0.3.7 Preview 1 writes all `.cvkpkg` exports as package format 5, including projects without generated sources. The currently downloadable macOS v0.3.6 supports at most format 4 and cannot open them. Check the recipient's version before transferring an editable package. Supported older packages can be converted into a separate copy in v0.3.7 Preview 1, keeping the original; this does not create a round trip to v0.3.6. MP4 with an optional SRT is a review deliverable, not an editable project.
+
+Windows/Linux v0.3.7 Preview 1 导出的 `.cvkpkg` 均为格式 5，即使没有生成源码。当前可下载的 macOS v0.3.6 最高支持格式 4，无法打开这些包。交接可编辑工程前先核对接收方版本。新版可将受支持的旧包转换成独立副本，保留原包，但不支持转换后再回到 v0.3.6。只审片时可以交付 MP4（需要时附 SRT），不等同于可编辑工程。
+
 Download the matching archive and SHA256SUMS. Preserve existing project/data folders when replacing the application. The older 0.3.1 tables and runner records below are historical evidence, not hashes for the current packages. 下载后核对同版本 SHA256；替换应用时保留工程数据。下方 0.3.1 表格及日志仅为历史证据，不适用于校验新版。
 
 ## Windows portable (x64)
