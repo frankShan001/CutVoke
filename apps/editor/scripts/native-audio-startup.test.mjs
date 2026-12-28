@@ -22,6 +22,7 @@ function bindPlayerSeek(context) {
 function bindPlayerAudioClockReset(context, file, enabled = false) {
   context.pendingNativeEnd ??= { current: null };
   context.recoverNativeEnd ??= { current: () => {} };
+  context.ownsNativePreparedHandoff ??= () => false;
   let reset;
   const visit = node => {
     if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'resetAudioClock')
@@ -332,7 +333,8 @@ test('real play handler honors the timeline seek while decoder still reports its
   for(const playhead of [14.8,15]){
     const actions=[];let plays=0;
     const globals={exports:{},currentId:'p',project:{},hasRenderable:true,playingRef:{current:false},audioTransportRef:{current:{}},
-      nativeStartupHoldIntent:{current:null},startupHeldVideo:{current:null},
+      nativeStartupHoldIntent:{current:null},startupHeldVideo:{current:null},ordinaryPlayIntent:{current:false},nativePreparedHandoff:{current:null},
+      windowBoundsRef:{current:{source:'',start:0,end:15}},ownsNativePreparedHandoff:()=>false,
       videoRef:{current:{paused:true,currentTime:15}},mode:'video',mediaEndSecs:15,playhead,windowStart:0,
       reportedVideoTimeRef:{current:14.8},setVideoTime:()=>{},setPlaying:()=>{},requestVideoPlay:()=>plays++,dispatch:a=>actions.push(a)};
     runInNewContext(ts.transpileModule(`exports.toggle=${callback}`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,bindPlayerSeek(globals));
@@ -514,7 +516,7 @@ function playerVideoLoaded({ seeking = true, active = true, playing = true, scru
     decodePlayheadRef: { current: windowStart + decode },
     reportedVideoTimeRef: { current: windowStart + requested },
     windowStart, windowEnd: windowStart + 2, mediaEndSecs: windowStart + 3,
-    setMode: m => modes.push(m), setVideoTime: t => times.push(t),
+    setMode: m => modes.push(m), setVideoTime: t => times.push(t), ownsNativePreparedHandoff: () => false,
     confirmFrame: v => frames.push(v), requestVideoPlay: v => plays.push(v),
   });
   runInNewContext(ts.transpileModule(`exports.loaded = ${callback}`, {
@@ -612,7 +614,7 @@ function playerAudioPublication(evidence = false) {
     playheadRef: { current: 0 }, nativeAudioRef: { current: true },
     nativeAudioReady: true, playingRef: { current: true }, scrubbingRef: { current: false },
     videoRef: { current: video }, windowBoundsRef: { current: { source: 'raw', start: 0, end: 2 } },
-    windowStart: 0, windowEnd: 2, suppressSeek: { current: false }, usePrepared: false,
+    windowStart: 0, windowEnd: 2, suppressSeek: { current: false }, usePrepared: false, ownsNativePreparedHandoff: () => false, preparedSeekResetEpoch:{current:null},
     audioTransportRef: { current: { active: true, time: 0, clock, epoch: {} } }, nativeAudioClockRef: { current: clock },
     playheadSeekVersionRef: { current: 19 }, lastAudioPublication: { current: null }, publicationScope: { current: {} }, reportedVideoTimeRef: { current: 0 },
     audioPlaybackClock: () => sample, requestAnimationFrame: fn => frames.push(fn), cancelAnimationFrame: () => {},
@@ -828,4 +830,483 @@ test('native-ended fallback refuses changed video, source, scope, seek or clock 
     const queued = nativeEndedHandoff(); Object.assign(queued.video, changed); queued.end();
     assert.equal(queued.context.pendingNativeEnd.current, null);
   }
+});
+
+test('same-generation native prepared handoff owns only ordinary current non-loop playback', () => {
+  const source = readFileSync(new URL('../src/components/Player.tsx', import.meta.url), 'utf8');
+  const file = ts.createSourceFile('Player.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let callback;
+  const visit = node => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'ownsNativePreparedHandoff')
+      callback = node.initializer.arguments[0].getText(file);
+    ts.forEachChild(node, visit);
+  }; visit(file);
+  assert.ok(callback);
+  const check = change => {
+    const source='/api/v1/preview-jobs/example/media', epoch={}, clock=()=>0;
+    const ctx={exports:{}, nativePreparedHandoff:{current:{projectId:'p',source,clockEpoch:epoch,clock,seekVersion:7}},
+      ordinaryPlayIntent:{current:true},playingRef:{current:true},scrubbingRef:{current:false},loopRef:{current:{enabled:false}},
+      audioTransportRef:{current:{active:true,epoch,clock}},nativeAudioRef:{current:true},nativeAudioClockRef:{current:clock},
+      playheadSeekVersionRef:{current:7},publicationScope:{current:{projectId:'p',source,mediaUrl:source,mode:'video'}}};
+    change?.(ctx);
+    runInNewContext(ts.transpileModule(`exports.check = ${callback}`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,ctx);
+    return ctx.exports.check();
+  };
+  assert.equal(check(),true);
+  for (const invalidate of [
+    h=>{h.nativePreparedHandoff.current=null;},h=>{h.ordinaryPlayIntent.current=false;},
+    h=>{h.playingRef.current=false;},h=>{h.scrubbingRef.current=true;},h=>{h.loopRef.current.enabled=true;},
+    h=>{h.audioTransportRef.current.active=false;},h=>{h.nativeAudioRef.current=false;},
+    h=>{h.audioTransportRef.current.epoch={};},h=>{h.audioTransportRef.current.clock=()=>0;},
+    h=>{h.nativeAudioClockRef.current=()=>0;},h=>{h.playheadSeekVersionRef.current++;},
+    h=>{h.publicationScope.current.projectId='other';},h=>{h.publicationScope.current.source='different';},
+    h=>{h.publicationScope.current.mediaUrl='different';},h=>{h.publicationScope.current.mode='image';},
+  ]) assert.equal(check(invalidate),false);
+});
+
+test('a real native prepared handoff fences stale layout/passive output but not a new seek', () => {
+  const h=playerAudioPublication(true);
+  h.tick(staleAudioTime,100);h.commit();h.tick(nextAudioTime,600);
+  h.setCursor(1.161066);
+  const c=h.context,transport=c.audioTransportRef.current,source='/api/v1/preview-jobs/example/media';
+  c.publicationScope.current={projectId:'p',source,mediaUrl:source,mode:'video'};
+  c.nativePreparedHandoff={current:{projectId:'p',source,clockEpoch:transport.epoch,clock:transport.clock,seekVersion:c.playheadSeekVersionRef.current}};
+  c.ordinaryPlayIntent={current:true};
+  const player=readFileSync(new URL('../src/components/Player.tsx',import.meta.url),'utf8');
+  const file=ts.createSourceFile('Player.tsx',player,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  let callback;
+  const visit=node=>{if(ts.isVariableDeclaration(node)&&node.name.getText(file)==='ownsNativePreparedHandoff')callback=node.initializer.arguments[0].getText(file);ts.forEachChild(node,visit);};visit(file);
+  assert.ok(callback);
+  runInNewContext(ts.transpileModule(`ownsNativePreparedHandoff=${callback}`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
+  h.layout();h.external();
+  assert.equal(c.audioTransportRef.current.active,true);
+  assert.equal(c.reportedVideoTimeRef.current,nextAudioTime);
+  assert.deepEqual(h.writes,[]);
+  assert.deepEqual(h.resetEvents,[]);
+  // A real reducer action deliberately increments the user seek version.
+  h.action({type:'PLAYHEAD_SET',t:staleAudioTime});h.commit();h.layout();h.external();
+  assert.equal(c.playheadSeekVersionRef.current,20);
+  assert.equal(c.audioTransportRef.current.active,false);
+  assert.deepEqual(h.writes,[staleAudioTime]);
+  assert.equal(h.resetEvents.length,1);
+});
+
+for (const reason of ['seek', 'timeline', 'ordinary']) test(`prepared source capture validates co-committed ${reason} generation`, () => {
+  const h=playerAudioPublication(true), c=h.context;
+  const player=readFileSync(new URL('../src/components/Player.tsx', import.meta.url),'utf8');
+  const file=ts.createSourceFile('Player.tsx',player,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  const fn=file.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='Player');
+  assert.ok(fn?.body);
+  const statements=fn.body.statements;
+  const declare=(node,name)=>ts.isVariableStatement(node)&&node.declarationList.declarations.some(d=>d.name.getText(file)===name);
+  const first=statements.findIndex(node=>declare(node,'publicationScope'));
+  const end=statements.findIndex(node=>declare(node,'preparedEvidence'));
+  assert.ok(first>=0&&end>first);
+  const render=statements.slice(first,end).map(n=>n.getText(file)).join('\n');
+  let clockBody, bindBody;
+  const visit=node=>{if(ts.isVariableDeclaration(node)){
+    if(node.name.getText(file)==='audioPlaybackClock')clockBody=node.initializer.arguments[0].getText(file);
+    if(node.name.getText(file)==='bindPreviewVideo')bindBody=node.initializer.arguments[0].getText(file);
+  }ts.forEachChild(node,visit);};visit(file);
+  const oldSource='/api/v1/projects/p/preview-window?index=0', source='/api/v1/preview-jobs/example/media';
+  const refs=new Map();
+  let cursor=0, deviceTime=10.9;
+  Object.assign(c,{currentId:'p',videoUrl:oldSource,mediaUrl:'blob:window',mode:'video',ordinaryPlayIntent:{current:true},previewIdentity:"identity-a",
+    useRef(value){const index=cursor++;if(!refs.has(index))refs.set(index,{current:value});return refs.get(index);},
+    useCallback:fn=>fn, auditionBoundary:{current:()=>null}, nativeAudioPositionRef:{current:null},
+    performance:{now:()=>deviceTime*1000}, nativeAudioClockRef:{current:()=>deviceTime},
+    bindVideo:v=>{c.videoRef.current=v;},recordPreviewPhase:()=>{},decodePlayheadRef:{current:.9}});
+  c.audioTransportRef.current={active:true,clock:c.nativeAudioClockRef.current,started:10,time:0,epoch:{}};
+  c.state={...c.state,currentId:'p',playhead:.9};
+  c.playheadRef.current=c.playhead=c.decodePlayhead=.9;c.reportedVideoTimeRef.current=.9;
+  h.video.dataset.previewSource=oldSource;h.video.currentSrc='blob:window';
+  runInNewContext(ts.transpileModule(`exports.render=function(){${render}
+    Object.assign(globalThis,{publicationScope,nativePreparedHandoff,ownsNativePreparedHandoff,preparedSeekResetEpoch});};
+    exports.clock=${clockBody};exports.bind=${bindBody};`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
+  c.exports.render();cursor=0;
+  const seek=1.6;
+  h.action({type:'PREPARED_PREVIEW_SET',preview:{projectId:'p',url:source}});
+  if(reason==='seek')h.action({type:'PLAYHEAD_SET',t:seek});
+  h.commit();
+  assert.equal(c.state.preparedPreview.url,source);assert.equal(c.state.playheadSeekVersion,reason==='seek'?20:19);
+  if(reason==='timeline')c.previewIdentity='identity-b';
+  Object.assign(c,{videoUrl:source,mediaUrl:source,usePrepared:true,windowEnd:3});
+  c.windowBoundsRef.current={source,start:0,end:3};
+  c.exports.render();
+  // Both actions are committed before any native child RAF. The outgoing
+  // decoder is still bound during render; then the new decoder reports target.
+  if(reason==='ordinary'){
+    assert.equal(c.ownsNativePreparedHandoff(),true);
+    return;
+  }
+  assert.equal(c.nativePreparedHandoff.current,null,'new seek or timeline generation cannot inherit old audio ownership');
+  if(reason==='timeline')return;
+  h.video.dataset.previewSource=source;h.video.currentSrc=source;h.setCursor(0);
+  c.decodePlayheadRef.current=seek;c.exports.bind(h.video);
+  assert.equal(c.reportedVideoTimeRef.current,seek,'real bind publishes selected target before layout');
+  assert.deepEqual(h.writes,[seek]);
+  h.layout();h.external();
+  assert.equal(c.audioTransportRef.current.active,false,'a bind at seek target must not hide the clock discontinuity');
+  assert.equal(c.exports.clock(false).time,seek,'old native clock cannot overwrite new seek before child RAF');
+  assert.equal(c.exports.clock(false).playing,false);
+  c.audioPlaybackClock=c.exports.clock;h.tick(999,100);h.commit();
+  assert.equal(c.state.playhead,seek,'transport RAF before child initialization retains selected playhead');
+  assert.equal(c.state.audioPlayheadPublication,undefined);
+  assert.ok(Math.abs(c.exports.clock(true).time-seek)<1e-6,'native child initializes at selected seek');
+  deviceTime+=.1;
+  assert.ok(Math.abs(c.exports.clock(false).time-(seek+.1))<1e-6);
+});
+
+// Run the actual React hook and its queued frame callbacks, not a copy of the
+// presentation predicate. Mock only the decoder compositor and RAF scheduling.
+async function handoffPresentationHarness() {
+  const { default: React } = await import('react');
+  const { create, act } = await import('react-test-renderer');
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const exports = {}, paints = new Map(), accepted = [];
+  let id = 0, output, tree, nativeAuthority = true;
+  const videoRef = { current: null };
+  const opts = {
+    videoRef, identity: 'project:rev1', source: 'prepared-a', active: true, playing: true,
+    firstPresentationOnly: () => nativeAuthority,
+    canPresent: (v, mediaTime) => !nativeAuthority ||
+      (!v.seeking && Math.abs(v.currentTime - 2) < .25 &&
+      (mediaTime === undefined || Math.abs(mediaTime - 2) < .25)),
+    onPresented: source => accepted.push(source),
+  };
+  const canvas = { dataset: {}, style: {}, getContext: () => ({ drawImage() {} }) };
+  const video = (source, identity = opts.identity) => ({
+    dataset: { previewSource: source, previewIdentity: identity },
+    currentSrc: 'file:' + source, getAttribute() { return this.currentSrc; },
+    currentTime: 2, readyState: 4, paused: false, seeking: false, videoWidth: 10, videoHeight: 10,
+    callbacks: new Map(), requests: 0,
+    requestVideoFrameCallback(fn) { this.requests++; this.callbacks.set(++id, fn); return id; },
+    cancelVideoFrameCallback(handle) { this.callbacks.delete(handle); },
+  });
+  runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/useVideoHandoff.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText,
+    { exports, require: name => { assert.equal(name, 'react'); return React; },
+      requestAnimationFrame: fn => { paints.set(++id, fn); return id; }, cancelAnimationFrame: key => paints.delete(key) });
+  function Harness() { output = exports.useVideoHandoff({ ...opts }); return React.createElement('canvas', { ref: output.canvasRef }); }
+  await act(async () => { tree = create(React.createElement(Harness), { createNodeMock: () => canvas }); });
+  return {
+    accepted, video, canvas, get holding() { return output.holding; },
+    bind: v => act(async () => output.bindVideo(v)),
+    confirm: v => act(async () => output.confirmFrame(v)),
+    emit: (v, time) => act(async () => {
+      for (const [handle, fn] of [...v.callbacks]) {
+        v.callbacks.delete(handle); fn(0, { mediaTime: time });
+      }
+    }),
+    paint: () => act(async () => {
+      for (const [handle, fn] of [...paints]) { paints.delete(handle); fn(); }
+    }),
+    opts: (changes, authority = nativeAuthority) => act(async () => {
+      nativeAuthority = authority; Object.assign(opts, changes); tree.update(React.createElement(Harness));
+    }),
+    cleanup: () => act(async () => tree.unmount()),
+  };
+}
+
+test('native prepared handoff first presentation retries until aligned, then stops duplicate frame requests', async () => {
+  const h = await handoffPresentationHarness();
+  try {
+    const outgoing = h.video('bounded'), incoming = h.video('prepared-a');
+    await h.bind(outgoing); // Previous decoder available to continuity canvas.
+    await h.bind(incoming);
+    assert.equal(h.holding, true);
+    await h.emit(incoming, 0); // Native clock already at 2; queued time-zero frame must stay covered.
+    assert.equal(h.holding, true);
+    assert.deepEqual(h.accepted, []);
+    assert.equal(incoming.requests, 2);
+    await h.emit(incoming, 2);
+    assert.equal(h.holding, false);
+    assert.deepEqual(h.accepted, ['prepared-a']);
+    for (let i = 0; i < 60; i++) {
+      await h.confirm(incoming); await h.emit(incoming, 2);
+    }
+    assert.equal(incoming.requests, 2, 'steady native clock must not request another reveal');
+    assert.deepEqual(h.accepted, ['prepared-a']);
+  } finally { await h.cleanup(); }
+});
+
+test('native prepared first presentation is scoped to decoder, logical source, actual media and identity', async () => {
+  const h = await handoffPresentationHarness();
+  try {
+    const a = h.video('prepared-a');
+    await h.bind(a); await h.emit(a, 2);
+    assert.deepEqual(h.accepted, ['prepared-a']);
+    // Same element, new media bytes/source URL. Do not reuse the old acceptance.
+    a.currentSrc = 'file:prepared-a-reloaded';
+    await h.confirm(a); await h.emit(a, 2);
+    assert.equal(h.accepted.length, 2);
+    // Same element and URLs, new timeline/project identity.
+    await h.opts({ identity: 'project:rev2' }); a.dataset.previewIdentity = 'project:rev2';
+    await h.confirm(a); await h.emit(a, 2);
+    assert.equal(h.accepted.length, 3);
+    // Same element and media, new logical prepared source.
+    await h.opts({ source: 'prepared-b' }); a.dataset.previewSource = 'prepared-b';
+    await h.confirm(a); await h.emit(a, 2);
+    assert.equal(h.accepted.length, 4);
+    // Same identifiers, new decoder; its first accepted frame must still reveal.
+    const b = h.video('prepared-b', 'project:rev2'); b.currentSrc = a.currentSrc;
+    await h.bind(b); await h.emit(b, 2);
+    assert.equal(h.accepted.length, 5);
+    await h.confirm(b); await h.emit(b, 2);
+    assert.equal(h.accepted.length, 5);
+    // Rebinding a cached old element is a new handoff, not a global URL cache.
+    await h.bind(a); await h.emit(a, 2);
+    assert.equal(h.accepted.length, 6);
+  } finally { await h.cleanup(); }
+});
+
+test('native prepared dedup does not suppress ordinary seek or paused end/failure confirmation', async () => {
+  const h = await handoffPresentationHarness();
+  try {
+    const incoming = h.video('prepared-a');
+    await h.bind(incoming); await h.emit(incoming, 2);
+    assert.deepEqual(h.accepted, ['prepared-a']);
+    await h.opts({}, false); // Explicit user seek or native authority loss.
+    incoming.currentTime = 4;
+    await h.confirm(incoming); await h.emit(incoming, 4);
+    assert.deepEqual(h.accepted, ['prepared-a', 'prepared-a']);
+    incoming.paused = true; incoming.currentTime = 5;
+    await h.confirm(incoming); await h.paint(); await h.paint();
+    assert.deepEqual(h.accepted, ['prepared-a', 'prepared-a', 'prepared-a']);
+  } finally { await h.cleanup(); }
+});
+
+test('native prepared EOF retries first reveal only for the aligned current held decoder after end', () => {
+  // The real authority callback and transport RAF are extracted from Player;
+  // the mock decoder represents the real-browser no-new-event EOF witness.
+  const player = readFileSync(new URL('../src/components/Player.tsx', import.meta.url), 'utf8');
+  const file = ts.createSourceFile('Player.tsx', player, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let callback;
+  const visit = node => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'ownsNativePreparedHandoff')
+      callback = node.initializer.arguments[0].getText(file);
+    ts.forEachChild(node, visit);
+  }; visit(file);
+  assert.ok(callback);
+  function check(change, time = 3) {
+    const h = playerAudioPublication(), c = h.context, video = h.video;
+    const source = '/api/v1/preview-jobs/example/media', identity = 'project:rev1';
+    const { epoch, clock } = c.audioTransportRef.current;
+    const events = [];
+    h.setCursor(3);
+    Object.assign(video, {
+      dataset: { previewSource: source, previewIdentity: identity },
+      currentSrc: 'https://cutvoke.test' + source, duration: 3, ended: true, paused: true,
+      pause() { events.push('pause'); this.paused = true; },
+    });
+    c.windowBoundsRef.current = { source, start: 0, end: 3 };
+    c.publicationScope.current = { projectId: 'p', source, mediaUrl: source, mode: 'video', previewIdentity: identity };
+    c.nativePreparedHandoff = { current: { projectId: 'p', source, previewIdentity: identity,
+      clockEpoch: epoch, clock, seekVersion: c.playheadSeekVersionRef.current } };
+    Object.assign(c, {
+      ordinaryPlayIntent: { current: true },
+      handoffCanvasRef: { current: { style: { visibility: 'visible' } } },
+      URL, document: { baseURI: 'https://cutvoke.test/' },
+      endPlayWithEvidence(reason) {
+        assert.equal(reason, 'audio-clock-end');
+        events.push('end');
+        c.nativePreparedHandoff.current = null;
+        c.playingRef.current = false;
+      },
+      confirmFrame(decoder) {
+        assert.equal(decoder, video);
+        assert.equal(c.ownsNativePreparedHandoff(), false, 'the endpoint reveal must run after ownership ends');
+        events.push('confirm');
+      },
+    });
+    // The last voice may already have disappeared, but the active clock epoch
+    // remains exact. No other caller can bypass the ordinary readiness fence.
+    c.nativeAudioRef.current = false;
+    change?.(c, video, h);
+    runInNewContext(ts.transpileModule(`ownsNativePreparedHandoff=${callback}`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText, c);
+    assert.equal(c.ownsNativePreparedHandoff(), false);
+    h.tick(time, 100);
+    return events;
+  }
+  assert.deepEqual(check(), ['pause', 'end', 'confirm']);
+  assert.deepEqual(check(undefined, 2.8), [], 'EOF alone must not prematurely reveal while the audio clock remains active');
+  const invalid = [
+    (c, v) => { v.ended = false; v.duration = 4; },
+    (c, v, h) => { h.setCursor(2.6); },
+    (c, v) => { v.seeking = true; },
+    (c, v) => { v.readyState = 1; },
+    (c, v) => { v.currentSrc = 'https://cutvoke.test/obsolete'; },
+    (c, v) => { v.dataset.previewSource = 'obsolete'; },
+    (c, v) => { v.dataset.previewIdentity = 'project:old'; },
+    c => { c.publicationScope.current.previewIdentity = 'project:new'; },
+    c => { c.handoffCanvasRef.current.style.visibility = 'hidden'; },
+    c => { c.nativePreparedHandoff.current = null; },
+    c => { c.ordinaryPlayIntent.current = false; },
+    c => { c.audioTransportRef.current.epoch = {}; },
+    c => { c.playheadSeekVersionRef.current++; },
+    c => { c.scrubbingRef.current = true; },
+  ];
+  for (const invalidate of invalid) assert.deepEqual(check(invalidate), ['pause', 'end']);
+});
+
+test('explicit pause aligns and reveals only the current held prepared decoder after revoking native authority', () => {
+  const player = readFileSync(new URL('../src/components/Player.tsx', import.meta.url), 'utf8');
+  const file = ts.createSourceFile('Player.tsx', player, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let owns, toggle;
+  const visit = node => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'ownsNativePreparedHandoff')
+      owns = node.initializer.arguments[0].getText(file);
+    if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'togglePlay')
+      toggle = node.initializer.getText(file);
+    ts.forEachChild(node, visit);
+  }; visit(file);
+  assert.ok(owns && toggle);
+  function check(currentTime, change) {
+    const source = '/api/v1/preview-jobs/example/media', identity = 'project:rev1';
+    const clock = () => 5, epoch = {}, events = [];
+    const video = {
+      dataset: { previewSource: source, previewIdentity: identity },
+      currentSrc: 'https://cutvoke.test' + source, currentTime, readyState: 4, seeking: false, paused: true,
+      pause() { assert.equal(c.playingRef.current, false); assert.equal(c.audioTransportRef.current.active, false); events.push('pause'); },
+    };
+    const c = {
+      exports: {}, currentId: 'p', project: {}, hasRenderable: true,
+      playingRef: { current: true }, scrubbingRef: { current: false }, loopRef: { current: { enabled: false } },
+      nativeAudioRef: { current: true }, nativeAudioClockRef: { current: clock },
+      audioTransportRef: { current: { active: true, epoch, clock } }, playheadSeekVersionRef: { current: 19 },
+      publicationScope: { current: { projectId: 'p', source, mediaUrl: source, mode: 'video', previewIdentity: identity } },
+      nativePreparedHandoff: { current: { projectId: 'p', source, previewIdentity: identity, clockEpoch: epoch, clock, seekVersion: 19 } },
+      windowBoundsRef: { current: { source, start: 0, end: 5 } }, decodePlayheadRef: { current: 4.95 },
+      handoffCanvasRef: { current: { style: { visibility: 'visible' } } },
+      ordinaryPlayIntent: { current: true }, nativeStartupHoldIntent: { current: null }, startupHeldVideo: { current: null },
+      URL, document: { baseURI: 'https://cutvoke.test/' }, videoRef: { current: video },
+      setPlaying(value) { assert.equal(value, false); }, msg: value => value,
+      dispatch(action) { assert.equal(action.type, 'STATUS_SET'); },
+      seekPreviewVideo(decoder, target, site) {
+        assert.equal(decoder, video); assert.equal(target, 4.95); assert.equal(site, 'external-sync');
+        assert.equal(c.ownsNativePreparedHandoff(), false);
+        events.push('seek'); decoder.currentTime = target; decoder.seeking = true;
+      },
+      confirmFrame(decoder) {
+        assert.equal(decoder, video); assert.equal(c.ownsNativePreparedHandoff(), false);
+        assert.ok(Math.abs(decoder.currentTime - c.decodePlayheadRef.current) <= .03);
+        events.push('confirm');
+      },
+    };
+    change?.(c, video);
+    runInNewContext(ts.transpileModule(`ownsNativePreparedHandoff=${owns};exports.toggle=${toggle}`, {
+      compilerOptions: { target: ts.ScriptTarget.ES2022 },
+    }).outputText, c);
+    c.exports.toggle(true);
+    assert.equal(c.decodePlayheadRef.current, 4.95, 'explicit pause must not move selected cursor');
+    return events;
+  }
+  assert.deepEqual(check(4.96), ['pause', 'confirm'], 'aligned decoder needs a retry, not a seek');
+  assert.deepEqual(check(5), ['pause', 'seek'], 'unaligned decoder waits for genuine seek completion');
+  const invalid = [
+    (c, v) => { v.seeking = true; },
+    (c, v) => { v.readyState = 1; },
+    (c, v) => { v.currentSrc = 'https://cutvoke.test/obsolete'; },
+    (c, v) => { v.dataset.previewSource = 'obsolete'; },
+    (c, v) => { v.dataset.previewIdentity = 'project:old'; },
+    c => { c.publicationScope.current.previewIdentity = 'project:new'; },
+    c => { c.handoffCanvasRef.current.style.visibility = 'hidden'; },
+    c => { c.nativePreparedHandoff.current = null; },
+    c => { c.ordinaryPlayIntent.current = false; },
+    c => { c.audioTransportRef.current.epoch = {}; },
+    c => { c.playheadSeekVersionRef.current++; },
+    c => { c.scrubbingRef.current = true; },
+    c => { c.loopRef.current.enabled = true; },
+    c => { c.nativeAudioRef.current = false; },
+  ];
+  for (const invalidate of invalid) assert.deepEqual(check(5, invalidate), ['pause']);
+});
+
+// Exercise the actual reset/recovery/ownership callbacks together, including
+// the paused prepared decoder which never emitted a native-owned ended event.
+test('native mixer failure resumes a held prepared EOF at the selected cursor unless a genuine logical end owns it', () => {
+  const player = readFileSync(new URL('../src/components/Player.tsx', import.meta.url), 'utf8');
+  const file = ts.createSourceFile('Player.tsx', player, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let owns, recover, ended;
+  const visit = node => {
+    if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'ownsNativePreparedHandoff')
+      owns = node.initializer.arguments[0].getText(file);
+    if (ts.isVariableDeclaration(node) && node.name.getText(file) === 'onVideoEnded')
+      ended = node.initializer.arguments[0].getText(file);
+    if (ts.isBinaryExpression(node) && node.left.getText(file) === 'recoverNativeEnd.current' &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken) recover = node.right.getText(file);
+    ts.forEachChild(node, visit);
+  }; visit(file);
+  assert.ok(owns && recover && ended);
+  function check({ selected = 1.5, reason = 'mixer-disabled', witnessed = false, change } = {}) {
+    const source = '/api/v1/preview-jobs/example/media', identity = 'project:rev1';
+    const clock = () => 5, epoch = {}, events = [];
+    const video = {
+      dataset: { previewSource: source, previewIdentity: identity },
+      currentSrc: 'https://cutvoke.test' + source, currentTime: 5, duration: 5,
+      readyState: 4, seeking: false, paused: true, ended: true,
+    };
+    const context = {
+      exports: {}, recoverNativeEnd: { current: () => {} }, pendingNativeEnd: { current: null },
+      playingRef: { current: true }, scrubbingRef: { current: false }, loopRef: { current: { enabled: false } },
+      nativeAudioRef: { current: true }, nativeAudioClockRef: { current: clock },
+      audioTransportRef: { current: { active: true, epoch, clock, time: 0 } }, playheadSeekVersionRef: { current: 19 },
+      publicationScope: { current: { projectId: 'p', source, mediaUrl: source, mode: 'video', previewIdentity: identity } },
+      nativePreparedHandoff: { current: { projectId: 'p', source, previewIdentity: identity, clockEpoch: epoch, clock, seekVersion: 19 } },
+      ordinaryPlayIntent: { current: true }, mode: 'video', mediaEndSecs: 5,
+      windowBoundsRef: { current: { source, start: 0, end: 5 } }, decodePlayheadRef: { current: selected },
+      playheadRef: { current: selected }, reportedVideoTimeRef: { current: selected },
+      handoffCanvasRef: { current: { style: { visibility: 'visible' } } }, videoRef: { current: video },
+      URL, document: { baseURI: 'https://cutvoke.test/' }, readSeekEvidence: () => ({}),
+      seekPreviewVideo(decoder, target, site) {
+        assert.equal(decoder, video); assert.equal(target, selected); assert.equal(site, 'external-sync');
+        assert.equal(context.audioTransportRef.current.active, false);
+        assert.equal(context.nativePreparedHandoff.current, null);
+        events.push('seek'); decoder.currentTime = target; decoder.seeking = true;
+      },
+      completeVideoEnd(decoder) {
+        assert.equal(decoder, video); assert.equal(context.audioTransportRef.current.active, false);
+        context.playingRef.current = false; context.nativePreparedHandoff.current = null;
+        events.push('end');
+      },
+      confirmFrame(decoder) {
+        assert.equal(decoder, video); assert.equal(context.playingRef.current, false);
+        events.push('confirm');
+      },
+    };
+    change?.(context, video);
+    runInNewContext(ts.transpileModule(`ownsNativePreparedHandoff=${owns};recoverNativeEnd.current=${recover};exports.ended=${ended}`,
+      { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText, context);
+    bindPlayerAudioClockReset(context, file);
+    if (witnessed) context.exports.ended({ currentTarget: video });
+    context.resetAudioClock(reason);
+    return { context, events };
+  }
+  for (const reason of ['mixer-disabled', 'startup-failed']) {
+    const { context, events } = check({ reason });
+    assert.deepEqual(events, ['seek']);
+    assert.equal(context.playheadRef.current, 1.5, 'fallback must not jump to the decoder EOF or restart at zero');
+    assert.equal(context.reportedVideoTimeRef.current, 1.5);
+    assert.equal(context.playingRef.current, true, 'real seeked/loading completes the resumed fallback');
+  }
+  for (const options of [{ witnessed: true }, { selected: 5 }]) {
+    const { context, events } = check(options);
+    assert.deepEqual(events, ['end', 'confirm']);
+    assert.equal(context.playheadRef.current, 5);
+  }
+  assert.deepEqual(check({ reason: 'playhead-layout' }).events, [], 'not a mixer failure');
+  const invalid = [
+    (c, v) => { v.ended = false; }, (c, v) => { v.readyState = 1; },
+    (c, v) => { v.seeking = true; }, (c, v) => { v.paused = false; },
+    (c, v) => { v.currentTime = 4; }, (c, v) => { v.currentSrc = 'https://cutvoke.test/obsolete'; },
+    (c, v) => { v.dataset.previewSource = 'obsolete'; }, (c, v) => { v.dataset.previewIdentity = 'project:old'; },
+    c => { c.publicationScope.current.previewIdentity = 'project:new'; },
+    c => { c.handoffCanvasRef.current.style.visibility = 'hidden'; },
+    c => { c.nativePreparedHandoff.current = null; }, c => { c.ordinaryPlayIntent.current = false; },
+    c => { c.audioTransportRef.current.epoch = {}; }, c => { c.playheadSeekVersionRef.current++; },
+    c => { c.playingRef.current = false; }, c => { c.scrubbingRef.current = true; }, c => { c.loopRef.current.enabled = true; },
+  ];
+  for (const change of invalid) assert.deepEqual(check({ change }).events, []);
 });
