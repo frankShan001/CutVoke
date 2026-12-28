@@ -323,6 +323,29 @@ export function Player() {
       retained: !!retainPrepared, warmedOffer, ready: videoReady, holding,
     }));
   }, [readSeekEvidence, hasOffer, offeredMatches, retainPrepared, warmedOffer, usePrepared, videoReady, holding, nativeAudioReady, playing, videoUrl]);
+  // A visual-only fallback can keep the already committed native mix and
+  // clock. A new image-mode play still uses the existing wall-clock path.
+  const imageClockSequence = useRef(project?.sequence.id);
+  imageClockSequence.current = project?.sequence.id;
+  const imageClockOwner = useRef<{ projectId: string; sequenceId: string; epoch: object; clock: () => number; seekVersion: number } | null>(null);
+  const ownsImageClock = useCallback(() => {
+    const owner = imageClockOwner.current, transport = audioTransportRef.current;
+    return !!owner && transport.active && transport.epoch === owner.epoch &&
+      transport.clock === owner.clock && nativeAudioClockRef.current === owner.clock &&
+      publicationScope.current.projectId === owner.projectId &&
+      imageClockSequence.current === owner.sequenceId && playheadSeekVersionRef.current === owner.seekVersion &&
+      playingRef.current && !scrubbingRef.current && !loopRef.current.enabled;
+  }, []);
+  const enterImageFallback = useCallback(() => {
+    const transport = audioTransportRef.current, scope = publicationScope.current;
+    if (scope.mode !== "video") return; // repeated decoder errors cannot retire the retained owner
+    imageClockOwner.current = scope.projectId && imageClockSequence.current && transport.active &&
+      transport.clock && transport.clock === nativeAudioClockRef.current && nativeAudioRef.current &&
+      playingRef.current && !scrubbingRef.current && !loopRef.current.enabled
+      ? { projectId: scope.projectId, sequenceId: imageClockSequence.current, epoch: transport.epoch, clock: transport.clock, seekVersion: playheadSeekVersionRef.current }
+      : null;
+    setMode("image");
+  }, []);
   const auditionBoundary = useRef<(time: number) => number | null>(() => null);
   const resetAudioClock = useCallback((reason: AudioClockResetReason) => {
     const transport = audioTransportRef.current;
@@ -354,7 +377,7 @@ export function Player() {
     }
     // With a ready native mix, audio owns the transport. Video decoding and
     // segment handoffs must not pause or rewind a healthy sound stream.
-    if (mode === "video" && (nativeAudioRef.current || audioTransportRef.current.active || (initialize && nativeAudioClockRef.current)) && playingRef.current && !scrubbingRef.current) {
+    if ((mode === "video" || ownsImageClock()) && (nativeAudioRef.current || audioTransportRef.current.active || (initialize && nativeAudioClockRef.current)) && playingRef.current && !scrubbingRef.current) {
       const transport = audioTransportRef.current;
       const source = nativeAudioClockRef.current;
       const now = source?.() ?? performance.now() / 1000;
@@ -379,7 +402,7 @@ export function Player() {
       return { time: playheadRef.current, playing: false };
     return bounded(windowBoundsRef.current.start + video.currentTime,
       !video.paused && !video.seeking && !bufferingRef.current && video.readyState >= 3);
-  }, [mode, mediaEndSecs, resetAudioClock]);
+  }, [mode, mediaEndSecs, resetAudioClock, ownsImageClock]);
   useEffect(() => {
     let frame = 0;
     const publish = () => {
@@ -547,6 +570,13 @@ export function Player() {
     observedTime: null, decisionEnd: null, decisionWindowStart: null, decisionWindowEnd: null,
   })), [endPlayWithEvidence]);
 
+  const retainedImagePlaybackClock = useCallback(() => {
+    if (!ownsImageClock()) return null;
+    const clock = audioPlaybackClock();
+    if (clock?.playing) reportedVideoTimeRef.current = clock.time;
+    return clock;
+  }, [ownsImageClock, audioPlaybackClock]);
+
   const { frameUrl, frameState, frameError, scheduleFrame, reset: resetFrames } = usePreviewFrame({
     aspect: (project?.sequence.width || 1920) / (project?.sequence.height || 1080),
     projectId: currentId,
@@ -556,6 +586,7 @@ export function Player() {
     playheadRef,
     dispatchRef,
     onEnded: onImageEnded,
+    playbackClock: retainedImagePlaybackClock,
   });
   useEffect(() => {
     if (mode === "image" && currentId) scheduleFrame(decodePlayhead);
@@ -563,10 +594,10 @@ export function Player() {
   useEffect(() => {
     if (!segments.error || mode !== "video") return;
     recordPreviewPhase("fallback-segment", videoRef.current, () => readSeekEvidence(videoRef.current));
-    setMode("image");
+    enterImageFallback();
     dispatchRef.current({ type: "STATUS_SET", severity: "warn",
       text: msg("连续预览失败，已切换到单帧预览") });
-  }, [segments.error, mode, readSeekEvidence]);
+  }, [segments.error, mode, readSeekEvidence, enterImageFallback]);
 
   useEffect(() => {
     const onAssetRestored = (event: Event) => {
@@ -684,11 +715,11 @@ export function Player() {
       return;
     }
     recordPreviewPhase("fallback-video", video, () => readSeekEvidence(video));
-    setMode("image");
+    enterImageFallback();
     dispatchRef.current({ type: "STATUS_SET", severity: "warn",
       text: msg("连续预览失败，已切换到单帧预览") });
     scheduleFrame(playheadRef.current);
-  }, [scheduleFrame, state.opening, usePrepared, currentId, videoUrl, readSeekEvidence]);
+  }, [scheduleFrame, state.opening, usePrepared, currentId, videoUrl, readSeekEvidence, enterImageFallback]);
   const completeVideoEnd = useCallback((video: HTMLVideoElement) => {
     if (windowEnd < mediaEndSecs - 0.01) {
       setVideoTime(windowEnd);
@@ -1360,7 +1391,7 @@ export function Player() {
             <span className="player__compare-label">{tr("正在生成调色前画面…")}</span>
           ) : null}
           {!state.opening && currentId && !showColorBefore && mode === "video" ? <InteractiveScene playing={playing} onReady={setNativeReady} /> : null}
-          {!state.opening && currentId ? <InteractiveAudio playing={playing} transportMode={mode} onReady={setNativeAudioReady} playbackClock={audioPlaybackClock} onClockSource={onNativeAudioClock} onPositionSource={onNativeAudioPosition} /> : null}
+          {!state.opening && currentId ? <InteractiveAudio playing={playing} transportMode={mode === "image" && ownsImageClock() ? "video" : mode} onReady={setNativeAudioReady} playbackClock={audioPlaybackClock} onClockSource={onNativeAudioClock} onPositionSource={onNativeAudioPosition} /> : null}
           <InteractionStatus />
           {filterTrial.url ? <img className="player__filter-trial-frame" src={filterTrial.url}
             alt={filterTrial.candidate ? tr("试用") : tr("当前")} draggable={false} /> : null}
