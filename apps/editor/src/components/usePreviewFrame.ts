@@ -17,8 +17,9 @@ export function usePreviewFrame(opts: {
   playheadRef: RefObject<number>;
   dispatchRef: RefObject<Dispatch<EditorAction>>;
   onEnded: () => void;
+  playbackClock?: () => { time: number; playing: boolean } | null;
 }) {
-  const { projectId, active, playing, totalSecs, playheadRef, dispatchRef, onEnded } = opts;
+  const { projectId, active, playing, totalSecs, playheadRef, dispatchRef, onEnded, playbackClock } = opts;
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
   const [frameState, setFrameState] = useState<FrameState>("loading");
   const [frameError, setFrameError] = useState<string | null>(null);
@@ -152,7 +153,11 @@ export function usePreviewFrame(opts: {
       prevTs = ts;
       // 图片帧是视频在线播放失败时的功能性降级，而不是慢放模式。
       // 必须按真实时间推进播放头；拉帧节流只影响刷新频率，不应改变时长。
-      const next = playheadRef.current + dt;
+      // Keep the committed audio clock as authority for a visual-only
+      // fallback. If it loses ownership, continue the existing wall clock.
+      const clock = playbackClock?.();
+      if (clock && !clock.playing) return;
+      const next = clock?.time ?? playheadRef.current + dt;
       if (next >= totalSecs) {
         dispatchRef.current({ type: "PLAYHEAD_SET", source: "transport", t: totalSecs });
         onEnded();
@@ -167,7 +172,7 @@ export function usePreviewFrame(opts: {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     };
-  }, [active, playing, totalSecs, scheduleFrame, playheadRef, dispatchRef, onEnded]);
+  }, [active, playing, totalSecs, scheduleFrame, playheadRef, dispatchRef, onEnded, playbackClock]);
 
   // 卸载清理
   useEffect(() => {

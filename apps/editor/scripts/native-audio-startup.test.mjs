@@ -261,6 +261,7 @@ test('real Player clock and audio update restart transport on image to video han
   const globals={exports:{},mode:'image',mediaEndSecs:6,audioTransportRef:transport,playheadRef:{current:3},
     auditionBoundary:{current:()=>null},nativeAudioRef:{current:true},playingRef:{current:true},scrubbingRef:{current:false},
     nativeAudioPositionRef: { current: null }, nativeAudioClockRef:{current:()=>deviceTime},performance:{now:()=>deviceTime*1000}};
+  globals.ownsImageClock=()=>false;
   bindPlayerAudioClockReset(globals, file);
   runInNewContext(ts.transpileModule(`exports.clock=${callback}`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,globals);
   h.latest.current.playbackClock=globals.exports.clock;
@@ -301,6 +302,7 @@ test('real Player deadline stops at the native cursor even when graph transport 
     const globals={exports:{},mode,mediaEndSecs:6,audioTransportRef:{current:transport},playheadRef:{current:3},
       auditionBoundary:{current:time=>{seen.push(time);return time>=3.5?3.5:null;}},nativeAudioRef:{current:true},playingRef:{current:true},scrubbingRef:{current:false},
       nativeAudioPositionRef:{current:()=>cursor},nativeAudioClockRef:{current:clock},performance:{now:()=>10470}};
+    globals.ownsImageClock=()=>false;
     bindPlayerAudioClockReset(globals, file);
     runInNewContext(ts.transpileModule(`exports.clock=${callback}`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,globals);
     if(mode==='video')assert.ok(Math.abs(globals.exports.clock(false).time-3.47)<.00001);
@@ -1309,4 +1311,61 @@ test('native mixer failure resumes a held prepared EOF at the selected cursor un
     c => { c.playingRef.current = false; }, c => { c.scrubbingRef.current = true; }, c => { c.loopRef.current.enabled = true; },
   ];
   for (const change of invalid) assert.deepEqual(check({ change }).events, []);
+});
+
+test('retained image clock requires the same already committed video transport and is idempotent',()=>{
+  const source=readFileSync(new URL('../src/components/Player.tsx',import.meta.url),'utf8');
+  const file=ts.createSourceFile('Player.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+  const callbacks={};
+  const visit=node=>{
+    if(ts.isVariableDeclaration(node)&&['ownsImageClock','enterImageFallback','retainedImagePlaybackClock'].includes(node.name.getText(file)))
+      callbacks[node.name.getText(file)]=node.initializer.arguments[0].getText(file);
+    ts.forEachChild(node,visit);
+  };visit(file);
+  const create=()=>{
+    const clock=()=>10;
+    const g={exports:{},imageClockOwner:{current:null},imageClockSequence:{current:'s'},
+      audioTransportRef:{current:{active:true,epoch:{},clock}},nativeAudioClockRef:{current:clock},
+      publicationScope:{current:{projectId:'p',mode:'video'}},playheadSeekVersionRef:{current:7},
+      nativeAudioRef:{current:true},playingRef:{current:true},scrubbingRef:{current:false},loopRef:{current:{enabled:false}},
+      reportedVideoTimeRef:{current:3},sample:{time:3.25,playing:true}};
+    g.setMode=mode=>{g.publicationScope.current={...g.publicationScope.current,mode};};
+    g.audioPlaybackClock=()=>g.sample;
+    runInNewContext(ts.transpileModule(`const ownsImageClock=${callbacks.ownsImageClock}; exports.owns=ownsImageClock; exports.enter=${callbacks.enterImageFallback}; exports.sample=${callbacks.retainedImagePlaybackClock};`,
+      {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,g);
+    return g;
+  };
+  const g=create();
+  g.exports.enter();
+  assert.equal(g.publicationScope.current.mode,'image');assert.equal(g.exports.owns(),true);
+  const owner=g.imageClockOwner.current;
+  g.exports.enter();assert.equal(g.imageClockOwner.current,owner); // duplicate error after image render
+  assert.equal(g.exports.sample(),g.sample);assert.equal(g.reportedVideoTimeRef.current,3.25);
+  g.sample={time:3.5,playing:false};assert.equal(g.exports.sample(),g.sample);
+  assert.equal(g.reportedVideoTimeRef.current,3.25); // boundary stop cannot overwrite the chosen cursor
+  for(const invalidate of [
+    g=>g.audioTransportRef.current.active=false,
+    g=>g.audioTransportRef.current.epoch={},
+    g=>g.audioTransportRef.current.clock=()=>11,
+    g=>g.nativeAudioClockRef.current=()=>11,
+    g=>g.publicationScope.current.projectId='other',
+    g=>g.imageClockSequence.current='other',
+    g=>g.playheadSeekVersionRef.current++,
+    g=>g.playingRef.current=false,
+    g=>g.scrubbingRef.current=true,
+    g=>g.loopRef.current.enabled=true,
+  ]){
+    const h=create();h.exports.enter();assert.equal(h.exports.owns(),true);invalidate(h);
+    assert.equal(h.exports.owns(),false);assert.equal(h.exports.sample(),null);
+  }
+  for(const ineligible of [
+    g=>g.audioTransportRef.current.active=false,
+    g=>g.audioTransportRef.current.clock=null,
+    g=>g.nativeAudioRef.current=false,
+    g=>g.loopRef.current.enabled=true,
+    g=>g.scrubbingRef.current=true,
+    g=>g.imageClockSequence.current=undefined,
+  ]){
+    const h=create();ineligible(h);h.exports.enter();assert.equal(h.imageClockOwner.current,null);assert.equal(h.exports.owns(),false);
+  }
 });
