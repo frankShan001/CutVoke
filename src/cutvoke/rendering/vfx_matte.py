@@ -1,10 +1,12 @@
 """Vectorized ink coverage; transient lossless media, never project content."""
 from __future__ import annotations
 
+import contextlib
 import math
 import json
 import subprocess
 import tempfile
+import threading
 from fractions import Fraction
 from pathlib import Path
 
@@ -82,27 +84,62 @@ def coverage_frames(params: dict, width: int, height: int, fps, duration: float,
 
 def write_source(path: Path, params: dict, width: int, height: int, fps,
                  duration: float, ffmpeg: str, cancelled=None, *, start_time=0.):
+    """Write a transient matte; cancellation predicates must be thread-safe and normally prompt."""
+    if cancelled and cancelled():
+        raise InterruptedError('matte preparation cancelled')
     command = [ffmpeg, '-v', 'error', '-y', '-nostdin', '-f', 'rawvideo',
                '-pixel_format', 'gray16le', '-video_size', f'{width}x{height}',
                '-framerate', str(fps), '-i', 'pipe:0', '-an', '-c:v', 'ffv1',
                '-level', '3', '-pix_fmt', 'gray16le', '-threads', '2', str(path)]
     with tempfile.TemporaryFile() as errors:
         process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=errors)
+        finished = threading.Event()
+        interrupted = threading.Event()
+        watcher = None
+
+        def watch_cancel():
+            # A frame can exceed the pipe capacity. The producer cannot reach
+            # another cancel check while a compressor has stopped reading.
+            # Killing this request-owned transient child wakes the blocked
+            # write on both POSIX and Windows; the producer still owns cleanup.
+            while not finished.wait(.05):
+                if cancelled() and not finished.is_set():
+                    interrupted.set()
+                    with contextlib.suppress(OSError):
+                        if process.poll() is None:
+                            process.kill()
+                    return
+
         try:
+            if cancelled:
+                watcher = threading.Thread(target=watch_cancel, daemon=True)
+                watcher.start()
             for frame in coverage_frames(params, width, height, fps, duration, start_time):
-                if cancelled and cancelled():
+                if interrupted.is_set() or (cancelled and cancelled()):
                     raise InterruptedError('matte preparation cancelled')
                 process.stdin.write(frame.tobytes())
             process.stdin.close()
-            if process.wait(timeout=30):
+            result = process.wait(timeout=30)
+            if interrupted.is_set() or (cancelled and cancelled()):
+                raise InterruptedError('matte preparation cancelled')
+            if result:
                 errors.seek(0)
                 raise RuntimeError(errors.read().decode('utf-8', 'replace')[-1000:])
-        except BaseException:
+        except BaseException as exc:
             if process.poll() is None:
                 process.kill()
                 process.wait(timeout=10)
             path.unlink(missing_ok=True)
+            if isinstance(exc, OSError) and (interrupted.is_set() or (cancelled and cancelled())):
+                raise InterruptedError('matte preparation cancelled') from exc
             raise
         finally:
+            finished.set()
+            if watcher is not None and watcher.ident is not None:
+                # Ledger-backed callbacks can briefly wait on the store.
+                # Do not hold completed cleanup hostage to a late check.
+                watcher.join(timeout=.5)
             if process.stdin and not process.stdin.closed:
-                process.stdin.close()
+                # A failed/aborted write may still have buffered pipe bytes.
+                with contextlib.suppress(OSError):
+                    process.stdin.close()
