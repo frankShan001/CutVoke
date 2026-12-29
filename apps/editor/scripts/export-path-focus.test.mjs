@@ -112,6 +112,7 @@ async function harness(draft = null, deferJobs = false, selectedRange = null, { 
   });
   const shareField = () => tree.root.findAllByType('textarea').find(n => n.props['aria-label'] === '复制分享文案');
   return { input, find, prefill, submit, button, shareField, revise, queued, exportOptions, copied, memory, actionsSeen,
+    exactText: value => tree.root.findAll(n => typeof n.type === "string" && n.props.children === value),
     reopen: async () => {
       await act(async () => tree.unmount());
       await act(async () => { tree = create(view()); });
@@ -186,6 +187,37 @@ test('explicitly cleared input stays empty after blur', async () => {
 const exportJob = status => ({ jobId: 'job-one', status, outPath: '/project/exports/history.mp4',
   quality: 'low', createdAt: Date.now() / 1000,
   result: status === 'succeeded' ? { output_path: '/project/exports/history.mp4', duration: 2, width: 320, height: 180 } : null });
+
+test('completed receipts display the reported encoder and only an explicit fallback', async () => {
+  const cases = [
+    ['h264_nvenc', false, 'H.264 · NVIDIA NVENC (GPU)'],
+    ['libx264', false, 'H.264 · x264 (CPU)'],
+    ['libx264', true, 'H.264 · x264 (CPU)'],
+    ['prores_ks', false, 'ProRes (prores_ks)'],
+    ['ffv1', false, 'FFV1'],
+    ['h264_qsv', false, 'h264_qsv'],
+    [undefined, undefined, undefined],
+  ];
+  for (const [videoEncoder, encoderFallback, label] of cases) {
+    const h = await harness(null, true);
+    try {
+      const receipt = exportJob('succeeded');
+      if (videoEncoder !== undefined) receipt.result.videoEncoder = videoEncoder;
+      if (encoderFallback !== undefined) receipt.result.encoderFallback = encoderFallback;
+      await h.restore(receipt);
+      assert.equal(h.exactText('视频编码器').length, label ? 1 : 0);
+      if (label) {
+        const matches = h.exactText(label);
+        assert.equal(matches.length, 1);
+        assert.equal(matches[0].props.dir, 'ltr');
+        assert.equal(matches[0].props.title, videoEncoder);
+      }
+      const notes = h.exactText('硬件编码未完成，已改用 CPU 编码。');
+      assert.equal(notes.length, encoderFallback ? 1 : 0);
+      if (encoderFallback) assert.equal(notes[0].props.role, 'status');
+    } finally { await h.close(); }
+  }
+});
 
 test('late completed job cannot replace focused input before its first change', async () => {
   const h = await harness(null, true);

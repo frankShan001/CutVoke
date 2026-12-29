@@ -1,4 +1,6 @@
 {
+  "视频编码器": "Videoencoder",
+  "硬件编码未完成，已改用 CPU 编码。": "Die Hardwarecodierung konnte nicht abgeschlossen werden. Stattdessen wurde die CPU verwendet.",
   "试用黑白滤镜": "Schwarzweißfilter ausprobieren",
   "当前": "Aktuell",
   "试用": "Testansicht",

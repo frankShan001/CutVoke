@@ -1,4 +1,6 @@
 {
+  "视频编码器": "Codificador de vídeo",
+  "硬件编码未完成，已改用 CPU 编码。": "No se pudo completar la codificación por hardware. Se utilizó la CPU en su lugar.",
   "试用黑白滤镜": "Probar filtro en blanco y negro",
   "当前": "Actual",
   "试用": "Prueba",
