@@ -25,10 +25,17 @@ def digest_file(path, cancel=None):
     before = os.stat(path)
     digest = hashlib.sha256()
     with open(path, 'rb') as source:
+        # Paths can briefly resolve to another inode, even when their stamps
+        # match before and after the read. Bind the hash to the opened object.
+        opened = os.fstat(source.fileno())
+        if not _same_opened_file(before, opened):
+            return None
         while block := source.read(1024 * 1024):
             if cancel is not None and cancel.is_set():
                 return None
             digest.update(block)
+        if stamp(os.fstat(source.fileno())) != stamp(opened):
+            return None
     after = os.stat(path)
     if stamp(before) != stamp(after):
         return None
@@ -37,6 +44,23 @@ def digest_file(path, cancel=None):
 
 def stamp(stat):
     return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
+def _same_opened_file(path_stat, fd_stat):
+    path_stamp, fd_stamp = stamp(path_stat), stamp(fd_stat)
+    # Some filesystem fallbacks provide no usable file index. Equal sizes and
+    # timestamps then cannot establish object identity, so recovery is skipped.
+    if not path_stat.st_ino or not fd_stat.st_ino:
+        return False
+    if sys.platform == 'win32':
+        # Python 3.12+ Windows path stat may expose creation time as ctime,
+        # whereas fstat exposes change time. Compare the common creation time
+        # when identifying the opened object; retain each full stamp when
+        # checking that that same object/path remains unchanged during hashing.
+        return (path_stamp[:4] == fd_stamp[:4]
+                and getattr(path_stat, 'st_birthtime_ns', path_stat.st_ctime_ns)
+                == getattr(fd_stat, 'st_birthtime_ns', fd_stat.st_ctime_ns))
+    return path_stamp == fd_stamp
 
 
 def simple_snapshot(project):

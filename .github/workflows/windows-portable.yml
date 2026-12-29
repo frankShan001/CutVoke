@@ -10,6 +10,8 @@ on:
       - tools/build/**
       - tools/verify/**
       - tests/rendering/test_canvas_eof_clock.py
+      - tests/rendering/test_window_cache_digest.py
+      - tests/rendering/test_ink_matte_cancellation.py
       - .github/workflows/windows-portable.yml
       - .github/workflows/macos-protected-signing.yml
       - .gitattributes
@@ -25,6 +27,8 @@ on:
       - tools/verify/verify_native_transition.cjs
       - tools/verify/verify_native_speed_curve.cjs
       - tests/rendering/test_canvas_eof_clock.py
+      - tests/rendering/test_window_cache_digest.py
+      - tests/rendering/test_ink_matte_cancellation.py
       - tools/verify/verify_portable_windows.*
       - .github/workflows/windows-portable.yml
       - .github/workflows/macos-protected-signing.yml
@@ -119,7 +123,7 @@ jobs:
           $env:PATH = "$pwd/.artifacts/portable-ffmpeg/bin;$env:PATH"
           .artifacts/venv-portable/Scripts/python.exe -c "import shutil; assert shutil.which('ffmpeg') and shutil.which('ffprobe')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .artifacts/venv-portable/Scripts/python.exe -m pytest -q tests/storage/test_generated_source_handoff.py tests/storage/test_resource_install_paths.py tests/rendering/test_canvas_eof_clock.py tests/rendering/test_media_executable.py tests/interfaces/test_mcp_media_failures.py tests/integration/test_delivery_runtime.py tests/rendering/test_export_publication_guard.py
+          .artifacts/venv-portable/Scripts/python.exe -m pytest -q tests/storage/test_generated_source_handoff.py tests/storage/test_resource_install_paths.py tests/rendering/test_canvas_eof_clock.py tests/rendering/test_media_executable.py tests/interfaces/test_mcp_media_failures.py tests/integration/test_delivery_runtime.py tests/rendering/test_export_publication_guard.py tests/rendering/test_window_cache_digest.py tests/rendering/test_ink_matte_cancellation.py
       - name: Verify opt-in Quick Whip with real Chrome
         timeout-minutes: 5
         env:
