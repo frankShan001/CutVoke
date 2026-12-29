@@ -1,7 +1,7 @@
 """Recovery must skip work, not verification, audio mixing or source identity."""
 import copy
 from contextlib import closing
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -143,6 +143,70 @@ class CacheStorage(unittest.TestCase):
             self.assertTrue(cache.publish('third', second))
             with closing(real_connect(cache.database)) as db:
                 self.assertEqual(set(row[0] for row in db.execute('SELECT key FROM windows')), {'first', 'third'})
+
+    def test_intra_request_publish_does_not_starve_sibling_cache_operations(self):
+        # Every request owns one WindowCache shared by at most two render workers.
+        # A slow real SQLite write may outlive the DB busy timeout: it must not
+        # drop the other worker's completed window or committed lookup.
+        for operation in ('publish', 'restore'):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cache = WindowCache(root / 'cache')
+                seed, first, second = root / 'seed', root / 'first', root / 'second'
+                seed.write_bytes(b'seed frame')
+                first.write_bytes(b'first frame')
+                second.write_bytes(b'second frame')
+                self.assertTrue(cache.publish('seed', seed))
+                locked, sibling_started, release = (threading.Event() for _ in range(3))
+                real_connect = sqlite3.connect
+                worker = threading.local()
+
+                class SlowPublication(sqlite3.Connection):
+                    def execute(self, sql, parameters=(), /):
+                        if sql == 'BEGIN IMMEDIATE' and getattr(worker, 'hold', False):
+                            result = super().execute('BEGIN EXCLUSIVE')
+                            locked.set()
+                            if not release.wait(5):
+                                raise RuntimeError('test did not release publication')
+                            return result
+                        return super().execute(sql, parameters)
+
+                def connect(*args, **kwargs):
+                    return real_connect(*args, **kwargs, factory=SlowPublication)
+
+                def publish_first():
+                    worker.hold = True
+                    return cache.publish('first', first)
+
+                def sibling():
+                    sibling_started.set()
+                    if operation == 'publish':
+                        return cache.publish('second', second)
+                    return cache.restore('seed', root / 'copy')
+
+                with patch.object(sqlite3, 'connect', connect), ThreadPoolExecutor(max_workers=2) as pool:
+                    first_result = pool.submit(publish_first)
+                    try:
+                        self.assertTrue(locked.wait(3))
+                        sibling_result = pool.submit(sibling)
+                        self.assertTrue(sibling_started.wait(3))
+                        try:
+                            # The real connection timeout is 250ms, not one second.
+                            sibling_result.result(timeout=1)
+                        except FutureTimeoutError:
+                            pass  # Local serialization waits for the known worker.
+                    finally:
+                        release.set()
+                    self.assertTrue(first_result.result(timeout=3))
+                    self.assertTrue(sibling_result.result(timeout=3),
+                                    'A sibling cache operation must survive an own-request write')
+                self.assertTrue(cache.restore('first', root / 'first-copy'))
+                self.assertEqual((root / 'first-copy').read_bytes(), first.read_bytes())
+                if operation == 'publish':
+                    self.assertTrue(cache.restore('second', root / 'second-copy'))
+                    self.assertEqual((root / 'second-copy').read_bytes(), second.read_bytes())
+                else:
+                    self.assertEqual((root / 'copy').read_bytes(), seed.read_bytes())
 
     def test_restore_can_read_committed_blob_while_another_writer_has_reserved_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
