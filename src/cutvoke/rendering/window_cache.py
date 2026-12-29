@@ -118,7 +118,8 @@ class WindowCache:
             self._check_paths()
             # Look up committed bytes without running the writer's setup PRAGMAs.
             # A RESERVED writer lock is compatible with reading, not schema setup.
-            uri = self.database.absolute().as_uri() + '?mode=rw'
+            # Do not create an advisory recency writer while sibling windows read.
+            uri = self.database.absolute().as_uri() + '?mode=ro'
             with closing(sqlite3.connect(uri, uri=True, timeout=0.25)) as db:
                 row = db.execute('SELECT data,digest FROM windows WHERE key=? AND length(data)<=?',
                                  (key, self.MAX_ITEM)).fetchone()
@@ -129,17 +130,25 @@ class WindowCache:
                 # Holding the bytes, not a shared cache path, makes eviction safe.
                 if Path(target).write_bytes(row[0]) != len(row[0]):
                     return False
-                # Eviction recency is advisory after the verified copy. A
-                # competing writer must not discard the request's good bytes.
-                try:
-                    db.execute('PRAGMA busy_timeout=0')
-                    with db:
-                        db.execute('UPDATE windows SET used=? WHERE key=?', (time.time(), key))
-                except sqlite3.Error:
-                    pass
                 return True
         except (OSError, sqlite3.Error):
             return False
+
+    def touch(self, keys):
+        """Best-effort recency for verified hits, after the request's readers join."""
+        # Recency is advisory; keep at most the most recently verified keys
+        # without adding rows, initializing a cache, or waiting for a writer.
+        recent = list(dict.fromkeys(reversed(keys)))[:self.MAX_ENTRIES]
+        if not recent:
+            return
+        try:
+            self._check_paths()
+            uri = self.database.absolute().as_uri() + '?mode=rw'
+            with closing(sqlite3.connect(uri, uri=True, timeout=0)) as db, db:
+                db.executemany('UPDATE windows SET used=? WHERE key=?',
+                               ((time.time(), key) for key in reversed(recent)))
+        except (OSError, sqlite3.Error):
+            pass
 
     def publish(self, key, source):
         try:
