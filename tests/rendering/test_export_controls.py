@@ -1,7 +1,10 @@
 """Export controls exercise measured FFmpeg work and durable task outcomes."""
 from __future__ import annotations
 
+import os
 import shutil
+import signal
+import sys
 import subprocess
 import threading
 import time
@@ -110,6 +113,61 @@ def test_cancellation_stops_real_ffmpeg_and_publishes_no_output(tmp_path):
         assert not out.exists()
         assert not list(tmp_path.glob(".cutvoke-video-*"))
     finally:
+        store.close()
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("ffmpeg"),
+                    reason="requires a real Linux FFmpeg worker and SIGSTOP")
+def test_cancel_reaps_stopped_ffmpeg_without_publishing(tmp_path, monkeypatch):
+    """A stopped worker cannot handle SIGTERM; cancellation must still finish."""
+    store = ProjectStore(str(tmp_path / "projects.sqlite"))
+    event = threading.Event()
+    emergency = threading.Event()
+    stopped = []
+    timers = []
+    real_popen = subprocess.Popen
+    out = tmp_path / "existing.mp4"
+    previous = b"existing output must survive cancellation"
+    out.write_bytes(previous)
+
+    def start_stopped(command, *args, **kwargs):
+        proc = real_popen(command, *args, **kwargs)
+        if "-filter_complex_threads" in command and "libx264" in command:
+            # Stall only the real FFmpeg encoder belonging to this test.
+            stopped.append(proc)
+            os.kill(proc.pid, signal.SIGSTOP)
+            # Bound the old implementation as well: rescue a stopped child
+            # even if its normal cancellation watcher cannot reap it.
+            def rescue():
+                if proc.poll() is None:
+                    emergency.set()
+                    proc.kill()
+            timer = threading.Timer(5, rescue)
+            timers.append(timer)
+            timer.start()
+            event.set()
+        return proc
+
+    try:
+        project = project_with_image(tmp_path, EditService(store),
+                                     duration=120, width=1280, height=720)
+        monkeypatch.setattr(subprocess, "Popen", start_stopped)
+        with pytest.raises(RenderCancelled):
+            cpu_renderer().render(project, str(out), overwrite=True,
+                                  cancel_event=event)
+        assert len(stopped) == 1
+        assert not emergency.is_set(), "cancellation left stopped FFmpeg alive"
+        assert stopped[0].returncode == -signal.SIGKILL
+        assert out.read_bytes() == previous
+        assert not list(tmp_path.glob(".cutvoke-video-*"))
+    finally:
+        for timer in timers:
+            timer.cancel()
+            timer.join(timeout=1)
+        for proc in stopped:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=5)
         store.close()
 
 
