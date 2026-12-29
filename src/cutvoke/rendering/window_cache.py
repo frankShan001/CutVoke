@@ -16,6 +16,7 @@ import sqlite3
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 ABI = 'dense-ffv1-v1'
@@ -89,6 +90,10 @@ class WindowCache:
 
     def __init__(self, directory):
         self.database = Path(directory) / 'windows.sqlite3'
+        # One cache instance belongs to one recovery request. Serialize its
+        # bounded-size database operations, not rendering, hashing or private copies.
+        # A different request/process still uses SQLite's bounded fail-open lock.
+        self._db_lock = threading.Lock()
 
     def _check_paths(self):
         if self.database.parent.is_symlink() or any(
@@ -115,31 +120,41 @@ class WindowCache:
 
     def restore(self, key, target):
         try:
-            self._check_paths()
-            # Look up committed bytes without running the writer's setup PRAGMAs.
-            # A RESERVED writer lock is compatible with reading, not schema setup.
-            uri = self.database.absolute().as_uri() + '?mode=rw'
-            with closing(sqlite3.connect(uri, uri=True, timeout=0.25)) as db:
-                row = db.execute('SELECT data,digest FROM windows WHERE key=? AND length(data)<=?',
-                                 (key, self.MAX_ITEM)).fetchone()
-                if (row is None or not isinstance(row[0], bytes)
-                        or not isinstance(row[1], str)
-                        or hashlib.sha256(row[0]).hexdigest() != row[1]):
-                    return False
-                # Holding the bytes, not a shared cache path, makes eviction safe.
-                if Path(target).write_bytes(row[0]) != len(row[0]):
-                    return False
-                # Eviction recency is advisory after the verified copy. A
-                # competing writer must not discard the request's good bytes.
-                try:
-                    db.execute('PRAGMA busy_timeout=0')
-                    with db:
-                        db.execute('UPDATE windows SET used=? WHERE key=?', (time.time(), key))
-                except sqlite3.Error:
-                    pass
-                return True
+            with self._db_lock:
+                self._check_paths()
+                # Look up committed bytes without running the writer's setup PRAGMAs.
+                # A RESERVED writer lock is compatible with reading, not schema setup.
+                # Do not create an advisory recency writer while sibling windows read.
+                uri = self.database.absolute().as_uri() + '?mode=ro'
+                with closing(sqlite3.connect(uri, uri=True, timeout=0.25)) as db:
+                    row = db.execute('SELECT data,digest FROM windows WHERE key=? AND length(data)<=?',
+                                     (key, self.MAX_ITEM)).fetchone()
+            # Holding the bytes, not a shared cache path, makes eviction safe.
+            # Hash and copy after closing SQLite so neither delays another worker.
+            if (row is None or not isinstance(row[0], bytes)
+                    or not isinstance(row[1], str)
+                    or hashlib.sha256(row[0]).hexdigest() != row[1]):
+                return False
+            return Path(target).write_bytes(row[0]) == len(row[0])
         except (OSError, sqlite3.Error):
             return False
+
+    def touch(self, keys):
+        """Best-effort recency for verified hits, after the request's readers join."""
+        # Recency is advisory; keep at most the most recently verified keys
+        # without adding rows, initializing a cache, or waiting for a writer.
+        recent = list(dict.fromkeys(reversed(keys)))[:self.MAX_ENTRIES]
+        if not recent:
+            return
+        try:
+            with self._db_lock:
+                self._check_paths()
+                uri = self.database.absolute().as_uri() + '?mode=rw'
+                with closing(sqlite3.connect(uri, uri=True, timeout=0)) as db, db:
+                    db.executemany('UPDATE windows SET used=? WHERE key=?',
+                                   ((time.time(), key) for key in reversed(recent)))
+        except (OSError, sqlite3.Error):
+            pass
 
     def publish(self, key, source):
         try:
@@ -150,7 +165,8 @@ class WindowCache:
                 data = stream.read(self.MAX_ITEM + 1)
             if len(data) != size:
                 return False
-            with closing(self._connect()) as db, db:
+            digest = hashlib.sha256(data).hexdigest()
+            with self._db_lock, closing(self._connect()) as db, db:
                 db.execute('BEGIN IMMEDIATE')
                 db.execute('DELETE FROM windows WHERE key=?', (key,))
                 while True:
@@ -163,7 +179,7 @@ class WindowCache:
                     if removed.rowcount != 1:
                         return False  # An unexpected schema/trigger must still make progress.
                 db.execute('INSERT INTO windows VALUES (?,?,?,?)',
-                           (key, data, hashlib.sha256(data).hexdigest(), time.time()))
+                           (key, data, digest, time.time()))
             return True
         except (OSError, sqlite3.Error):
             return False

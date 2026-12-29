@@ -1,7 +1,7 @@
 """Recovery must skip work, not verification, audio mixing or source identity."""
 import copy
 from contextlib import closing
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -35,7 +35,7 @@ class CacheStorage(unittest.TestCase):
             source = root / 'window'; source.write_bytes(b'x' * 20)
             with ThreadPoolExecutor(max_workers=4) as pool:
                 list(pool.map(lambda n: cache.publish(str(n), source), range(12)))
-            with sqlite3.connect(cache.database) as db:
+            with closing(sqlite3.connect(cache.database)) as db, db:
                 count, size = db.execute('SELECT count(*),sum(length(data)) FROM windows').fetchone()
                 self.assertLessEqual(count, 3); self.assertLessEqual(size, 64)
                 key = db.execute('SELECT key FROM windows LIMIT 1').fetchone()[0]
@@ -43,7 +43,7 @@ class CacheStorage(unittest.TestCase):
             self.assertTrue(cache.restore(key, target))
             cache.publish('other', source)
             self.assertEqual(target.read_bytes(), b'x' * 20)
-            with sqlite3.connect(cache.database) as db:
+            with closing(sqlite3.connect(cache.database)) as db, db:
                 db.execute('UPDATE windows SET data=?', (b'broken',))
             self.assertFalse(cache.restore('other', target))
             source.write_bytes(b'x' * 65)
@@ -72,6 +72,7 @@ class CacheStorage(unittest.TestCase):
                     try:
                         hit = cache.restore('key', target)
                         self.assertTrue(writer.in_transaction)
+                        cache.touch(['key'])  # Deferred advisory recency must also fail open.
                     finally:
                         writer.rollback()
                 self.assertTrue(hit)
@@ -79,6 +80,133 @@ class CacheStorage(unittest.TestCase):
                 # The lock must really have blocked the touch.
                 self.assertEqual(writer.execute(
                     "SELECT used FROM windows WHERE key='key'").fetchone(), (1.,))
+
+    def test_parallel_hits_do_not_create_an_advisory_writer_until_workers_join(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = WindowCache(root / 'cache')
+            cache.MAX_ENTRIES = 2
+            first, second = root / 'first-source', root / 'second-source'
+            first.write_bytes(b'first completed window')
+            second.write_bytes(b'second completed window')
+            self.assertTrue(cache.publish('first', first))
+            self.assertTrue(cache.publish('second', second))
+            with closing(sqlite3.connect(cache.database)) as db, db:
+                db.execute("UPDATE windows SET used=1 WHERE key='first'")
+                db.execute("UPDATE windows SET used=2 WHERE key='second'")
+            ready, release = threading.Event(), threading.Event()
+            real_connect = sqlite3.connect
+
+            class SlowAdvisoryWriter(sqlite3.Connection):
+                def execute(self, sql, parameters=(), /):
+                    if sql.startswith('UPDATE windows SET used=') and parameters[-1] == 'first':
+                        # Real SQLite exclusive lock fault-injection models a
+                        # delayed recency transaction, not an on-disk filter error.
+                        super().execute('BEGIN EXCLUSIVE')
+                        result = super().execute(sql, parameters)
+                        ready.set()
+                        if not release.wait(5):
+                            raise RuntimeError('test did not release advisory writer')
+                        return result
+                    return super().execute(sql, parameters)
+
+            def connection(*args, **kwargs):
+                return real_connect(*args, **kwargs, factory=SlowAdvisoryWriter)
+
+            def worker():
+                try:
+                    return cache.restore('first', root / 'first-copy')
+                finally:
+                    ready.set()  # Read-only restore finishes without acquiring the lock.
+
+            with patch.object(sqlite3, 'connect', connection), ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(worker)
+                try:
+                    self.assertTrue(ready.wait(3))
+                    second_hit = cache.restore('second', root / 'second-copy')
+                finally:
+                    release.set()
+                self.assertTrue(future.result(timeout=3))
+            self.assertTrue(second_hit, 'An advisory recency write must not block a sibling lookup')
+            self.assertEqual((root / 'first-copy').read_bytes(), first.read_bytes())
+            self.assertEqual((root / 'second-copy').read_bytes(), second.read_bytes())
+            with closing(real_connect(cache.database)) as db:
+                self.assertEqual(dict(db.execute('SELECT key,used FROM windows')), {'first': 1., 'second': 2.})
+            # Recency remains useful after all readers have joined. Missing
+            # and duplicate keys cannot add rows or rewrite the media blobs.
+            cache.touch(['first', 'missing', 'first'])
+            with closing(real_connect(cache.database)) as db:
+                values = dict(db.execute('SELECT key,used FROM windows'))
+                self.assertEqual(set(values), {'first', 'second'})
+                self.assertGreater(values['first'], 2.)
+                self.assertEqual(values['second'], 2.)
+            self.assertTrue(cache.publish('third', second))
+            with closing(real_connect(cache.database)) as db:
+                self.assertEqual(set(row[0] for row in db.execute('SELECT key FROM windows')), {'first', 'third'})
+
+    def test_intra_request_publish_does_not_starve_sibling_cache_operations(self):
+        # Every request owns one WindowCache shared by at most two render workers.
+        # A slow real SQLite write may outlive the DB busy timeout: it must not
+        # drop the other worker's completed window or committed lookup.
+        for operation in ('publish', 'restore'):
+            with self.subTest(operation=operation), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cache = WindowCache(root / 'cache')
+                seed, first, second = root / 'seed', root / 'first', root / 'second'
+                seed.write_bytes(b'seed frame')
+                first.write_bytes(b'first frame')
+                second.write_bytes(b'second frame')
+                self.assertTrue(cache.publish('seed', seed))
+                locked, sibling_started, release = (threading.Event() for _ in range(3))
+                real_connect = sqlite3.connect
+                worker = threading.local()
+
+                class SlowPublication(sqlite3.Connection):
+                    def execute(self, sql, parameters=(), /):
+                        if sql == 'BEGIN IMMEDIATE' and getattr(worker, 'hold', False):
+                            result = super().execute('BEGIN EXCLUSIVE')
+                            locked.set()
+                            if not release.wait(5):
+                                raise RuntimeError('test did not release publication')
+                            return result
+                        return super().execute(sql, parameters)
+
+                def connect(*args, **kwargs):
+                    return real_connect(*args, **kwargs, factory=SlowPublication)
+
+                def publish_first():
+                    worker.hold = True
+                    return cache.publish('first', first)
+
+                def sibling():
+                    sibling_started.set()
+                    if operation == 'publish':
+                        return cache.publish('second', second)
+                    return cache.restore('seed', root / 'copy')
+
+                with patch.object(sqlite3, 'connect', connect), ThreadPoolExecutor(max_workers=2) as pool:
+                    first_result = pool.submit(publish_first)
+                    try:
+                        self.assertTrue(locked.wait(3))
+                        sibling_result = pool.submit(sibling)
+                        self.assertTrue(sibling_started.wait(3))
+                        try:
+                            # The real connection timeout is 250ms, not one second.
+                            sibling_result.result(timeout=1)
+                        except FutureTimeoutError:
+                            pass  # Local serialization waits for the known worker.
+                    finally:
+                        release.set()
+                    self.assertTrue(first_result.result(timeout=3))
+                    self.assertTrue(sibling_result.result(timeout=3),
+                                    'A sibling cache operation must survive an own-request write')
+                self.assertTrue(cache.restore('first', root / 'first-copy'))
+                self.assertEqual((root / 'first-copy').read_bytes(), first.read_bytes())
+                if operation == 'publish':
+                    self.assertTrue(cache.restore('second', root / 'second-copy'))
+                    self.assertEqual((root / 'second-copy').read_bytes(), second.read_bytes())
+                else:
+                    self.assertEqual((root / 'copy').read_bytes(), seed.read_bytes())
 
     def test_restore_can_read_committed_blob_while_another_writer_has_reserved_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -128,7 +256,7 @@ class CacheStorage(unittest.TestCase):
             self.assertTrue(cache.publish('key', source))
             for data, digest in [('bad text payload', 'abc'), (12, 'abc'), (b'bytes', 12)]:
                 with self.subTest(data=data, digest=digest):
-                    with sqlite3.connect(cache.database) as db:
+                    with closing(sqlite3.connect(cache.database)) as db, db:
                         db.execute('UPDATE windows SET data=?,digest=?', (data, digest))
                     self.assertFalse(cache.restore('key', Path(tmp) / 'private'))
 
@@ -142,7 +270,7 @@ class CacheStorage(unittest.TestCase):
                 source = root / 'source'
                 source.write_bytes(b'encoded')
                 self.assertTrue(cache.publish('initial', source))
-                with sqlite3.connect(cache.database) as db:
+                with closing(sqlite3.connect(cache.database)) as db, db:
                     db.execute('DELETE FROM windows')
                     db.executemany('INSERT INTO windows VALUES (NULL,?,?,?)',
                                    [(b'x', 'invalid', 0)] * cache.MAX_ENTRIES)
@@ -155,7 +283,7 @@ class CacheStorage(unittest.TestCase):
                                             str(cache.database.parent), str(source)],
                                            capture_output=True, text=True, check=True, timeout=5)
                 self.assertEqual(completed.stdout.strip(), str(not ignore_delete))
-                with sqlite3.connect(cache.database) as db:
+                with closing(sqlite3.connect(cache.database)) as db, db:
                     self.assertLessEqual(db.execute('SELECT count(*) FROM windows').fetchone()[0],
                                          cache.MAX_ENTRIES)
                 if not ignore_delete:
@@ -164,11 +292,17 @@ class CacheStorage(unittest.TestCase):
 
     def test_unavailable_or_invalid_database_is_disposable(self):
         with tempfile.TemporaryDirectory() as tmp:
+            empty = WindowCache(Path(tmp) / 'absent')
+            empty.touch([])
+            empty.touch(['missing'])
+            self.assertFalse(empty.database.parent.exists())
             cache = WindowCache(tmp)
             cache.database.write_bytes(b'not sqlite')
             source = Path(tmp) / 'source'; source.write_bytes(b'encoded')
             self.assertFalse(cache.publish('a', source))
             self.assertFalse(cache.restore('a', Path(tmp) / 'dest'))
+            cache.touch(['a'])
+            self.assertEqual(cache.database.read_bytes(), b'not sqlite')
 
     def test_symlink_database_or_directory_never_changes_target(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -442,7 +576,7 @@ class RealRecovery(unittest.TestCase):
             self.assertEqual(pcm(root / 'cold.mp4'), pcm(reference))
             self.assertEqual(pcm(root / 'warm.mp4'), pcm(reference))
             cache = WindowCache(root / '.cutvoke-render-cache')
-            with sqlite3.connect(cache.database) as db:
+            with closing(sqlite3.connect(cache.database)) as db, db:
                 db.execute('UPDATE windows SET data=?', (b'truncated',))
             repaired = renderer.render(project, str(root / 'repaired.mp4'), **options)
             self.assertEqual(repaired['reusedWindowCount'], 0)
