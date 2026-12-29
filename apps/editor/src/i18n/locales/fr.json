@@ -1,4 +1,6 @@
 {
+  "视频编码器": "Encodeur vidéo",
+  "硬件编码未完成，已改用 CPU 编码。": "L’encodage matériel n’a pas pu aboutir. L’encodage par le CPU a été utilisé à la place.",
   "试用黑白滤镜": "Essayer le filtre noir et blanc",
   "当前": "Actuel",
   "试用": "Essai",

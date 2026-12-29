@@ -27,6 +27,17 @@ function clockTime(seconds: number) {
   return `${Math.floor(rounded / 60)}:${String(rounded % 60).padStart(2, "0")}`;
 }
 
+// Report the actual encoder, not a hardware preference or a guess at availability.
+function videoEncoderLabel(encoder: string): string {
+  switch (encoder) {
+    case "h264_nvenc": return "H.264 · NVIDIA NVENC (GPU)";
+    case "libx264": return "H.264 · x264 (CPU)";
+    case "prores_ks": return "ProRes (prores_ks)";
+    case "ffv1": return "FFV1";
+    default: return encoder;
+  }
+}
+
 export function ExportVideoSection({ onClose }: { onClose: () => void }) {
   useLocale();
   const { state, dispatch } = useEditor();
@@ -659,6 +670,15 @@ export function ExportVideoSection({ onClose }: { onClose: () => void }) {
               {result.width}×{result.height}
             </span>
           </div>
+          {result.videoEncoder ? (
+            <div className="inspector__row">
+              <span className="inspector__key">{tr("视频编码器")}</span>
+              <span className="inspector__val"><bdi dir="ltr" title={result.videoEncoder}>{videoEncoderLabel(result.videoEncoder)}</bdi></span>
+            </div>
+          ) : null}
+          {result.encoderFallback === true ? (
+            <p className="cv-hint" role="status">{tr("硬件编码未完成，已改用 CPU 编码。")}</p>
+          ) : null}
           {result.has_audio !== undefined && (
             <div className="inspector__row">
               <span className="inspector__key">{tr("含音频")}</span>

@@ -3583,6 +3583,8 @@ test("timeline range export is queued and reports the selected duration", async 
   }>;
   const completed = jobs.find((job) => job.outPath === outputPath);
   expect(completed?.status).toBe("succeeded");
+  await expect(dialog.getByText("H.264 · x264 (CPU)", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("硬件编码未完成，已改用 CPU 编码。", { exact: true })).toHaveCount(0);
   expect(completed?.result?.duration).toBeCloseTo(1.4, 1);
   expect(completed?.request).toMatchObject({ videoBitrateKbps: 1800, audioBitrateKbps: 128, range: { start: .8, end: 2.2 } });
   await dialog.getByRole("button", { name: "关闭导出" }).click();
@@ -3627,6 +3629,53 @@ test("ranged MP4 downloads its own synchronized SRT from a successful export", a
   }
 });
 
+test("export result reports the actual encoder and only an explicit hardware retry", async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const { id, name } = await createProject(request);
+  await openProject(page, name);
+  const outputPath = await projectOutputPath(request, id, `${id}-encoding.mp4`);
+  const base = { output_path: outputPath, duration: 1, width: 160, height: 90, has_audio: true };
+  const cases = [
+    { encoder: "h264_nvenc", fallback: false, label: "H.264 · NVIDIA NVENC (GPU)" },
+    { encoder: "libx264", fallback: false, label: "H.264 · x264 (CPU)" },
+    { encoder: "libx264", fallback: true, label: "H.264 · x264 (CPU)" },
+    { encoder: "prores_ks", fallback: false, label: "ProRes (prores_ks)" },
+    { encoder: "ffv1", fallback: false, label: "FFV1" },
+    { encoder: "h264_qsv", fallback: false, label: "h264_qsv" },
+    // A receipt persisted by an older engine may omit both fields.
+    { encoder: undefined, fallback: undefined, label: undefined },
+  ];
+  let index = 0;
+  await page.route(`**/projects/${id}/exports`, route => {
+    const item = cases[index];
+    const result = { ...base, videoEncoder: item.encoder, encoderFallback: item.fallback };
+    const job = { jobId: `encoder-${id}-${index}`, projectId: id, revision: "0", quality: "medium",
+      outPath: outputPath, status: "succeeded", result, error: null, createdAt: Date.now()/1000 };
+    return route.fulfill({ json: { jobs: [job] } });
+  });
+  for (index = 0; index < cases.length; index++) {
+    const item = cases[index];
+    await page.getByRole("button", { name: "导出", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "导出成片" });
+    await expect(dialog.getByText("导出完成", { exact: false })).toBeVisible();
+    const row = dialog.locator(".inspector__row").filter({ hasText: "视频编码器" });
+    if (item.label) await expect(row.getByText(item.label, { exact: true })).toBeVisible();
+    else await expect(row).toHaveCount(0);
+    await expect(dialog.getByText("硬件编码未完成，已改用 CPU 编码。", { exact: true }))
+      .toHaveCount(item.fallback ? 1 : 0);
+    await dialog.getByRole("button", { name: "关闭导出" }).click();
+  }
+  index = 2;
+  await page.getByTestId("language-select").selectOption("en");
+  await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  const englishDialog = page.getByRole("dialog", { name: "Export video" });
+  await expect(englishDialog.locator(".inspector__row").filter({ hasText: "Video encoder" })
+    .getByText("H.264 · x264 (CPU)", { exact: true })).toBeVisible();
+  await expect(englishDialog.getByText("Hardware encoding could not complete. CPU encoding was used instead.",
+    { exact: true })).toBeVisible();
+});
+
 test("transparent export UI writes a real ProRes MOV and restores its options", async ({ page, request }) => {
   const { id, name } = await createProject(request);
   await openProject(page, name);
@@ -3647,6 +3696,8 @@ test("transparent export UI writes a real ProRes MOV and restores its options", 
   expect(job.status).toBe("succeeded");
   expect(job.request.transparent).toBe(true);
   expect(job.result.videoEncoder).toBe("prores_ks");
+  await expect(dialog.getByText("ProRes (prores_ks)", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("硬件编码未完成，已改用 CPU 编码。", { exact: true })).toHaveCount(0);
   expect(job.result.has_alpha).toBe(true);
   await dialog.getByRole("button", { name: "关闭导出" }).click();
   await page.getByRole("button", { name: "导出", exact: true }).click();
