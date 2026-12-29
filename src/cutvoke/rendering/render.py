@@ -6626,6 +6626,15 @@ class RenderService:
                             if cancel_event.is_set():
                                 with contextlib.suppress(OSError):
                                     proc.terminate()
+                                # SIGTERM is cooperative on POSIX. A stopped
+                                # or wedged encoder may never handle it; the
+                                # caller must still regain control and reap
+                                # this request's worker before cleanup.
+                                try:
+                                    proc.wait(timeout=2)
+                                except subprocess.TimeoutExpired:
+                                    with contextlib.suppress(OSError):
+                                        proc.kill()
                                 return
                             cancel_event.wait(0.2)
                     watcher = threading.Thread(target=_watch, daemon=True)
