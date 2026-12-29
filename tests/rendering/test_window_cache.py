@@ -35,7 +35,7 @@ class CacheStorage(unittest.TestCase):
             source = root / 'window'; source.write_bytes(b'x' * 20)
             with ThreadPoolExecutor(max_workers=4) as pool:
                 list(pool.map(lambda n: cache.publish(str(n), source), range(12)))
-            with sqlite3.connect(cache.database) as db:
+            with closing(sqlite3.connect(cache.database)) as db, db:
                 count, size = db.execute('SELECT count(*),sum(length(data)) FROM windows').fetchone()
                 self.assertLessEqual(count, 3); self.assertLessEqual(size, 64)
                 key = db.execute('SELECT key FROM windows LIMIT 1').fetchone()[0]
@@ -43,7 +43,7 @@ class CacheStorage(unittest.TestCase):
             self.assertTrue(cache.restore(key, target))
             cache.publish('other', source)
             self.assertEqual(target.read_bytes(), b'x' * 20)
-            with sqlite3.connect(cache.database) as db:
+            with closing(sqlite3.connect(cache.database)) as db, db:
                 db.execute('UPDATE windows SET data=?', (b'broken',))
             self.assertFalse(cache.restore('other', target))
             source.write_bytes(b'x' * 65)
@@ -192,7 +192,7 @@ class CacheStorage(unittest.TestCase):
             self.assertTrue(cache.publish('key', source))
             for data, digest in [('bad text payload', 'abc'), (12, 'abc'), (b'bytes', 12)]:
                 with self.subTest(data=data, digest=digest):
-                    with sqlite3.connect(cache.database) as db:
+                    with closing(sqlite3.connect(cache.database)) as db, db:
                         db.execute('UPDATE windows SET data=?,digest=?', (data, digest))
                     self.assertFalse(cache.restore('key', Path(tmp) / 'private'))
 
@@ -206,7 +206,7 @@ class CacheStorage(unittest.TestCase):
                 source = root / 'source'
                 source.write_bytes(b'encoded')
                 self.assertTrue(cache.publish('initial', source))
-                with sqlite3.connect(cache.database) as db:
+                with closing(sqlite3.connect(cache.database)) as db, db:
                     db.execute('DELETE FROM windows')
                     db.executemany('INSERT INTO windows VALUES (NULL,?,?,?)',
                                    [(b'x', 'invalid', 0)] * cache.MAX_ENTRIES)
@@ -219,7 +219,7 @@ class CacheStorage(unittest.TestCase):
                                             str(cache.database.parent), str(source)],
                                            capture_output=True, text=True, check=True, timeout=5)
                 self.assertEqual(completed.stdout.strip(), str(not ignore_delete))
-                with sqlite3.connect(cache.database) as db:
+                with closing(sqlite3.connect(cache.database)) as db, db:
                     self.assertLessEqual(db.execute('SELECT count(*) FROM windows').fetchone()[0],
                                          cache.MAX_ENTRIES)
                 if not ignore_delete:
@@ -512,7 +512,7 @@ class RealRecovery(unittest.TestCase):
             self.assertEqual(pcm(root / 'cold.mp4'), pcm(reference))
             self.assertEqual(pcm(root / 'warm.mp4'), pcm(reference))
             cache = WindowCache(root / '.cutvoke-render-cache')
-            with sqlite3.connect(cache.database) as db:
+            with closing(sqlite3.connect(cache.database)) as db, db:
                 db.execute('UPDATE windows SET data=?', (b'truncated',))
             repaired = renderer.render(project, str(root / 'repaired.mp4'), **options)
             self.assertEqual(repaired['reusedWindowCount'], 0)

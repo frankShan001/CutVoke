@@ -1,5 +1,6 @@
 """Real CPU exporter acceptance for compiled keys, not a copied render pipeline."""
 import copy
+from contextlib import closing
 import re
 import sqlite3
 import subprocess
@@ -144,7 +145,7 @@ class SelectiveRecoveryTests(unittest.TestCase):
             with patch.object(window_cache.WindowCache,'restore',capture):
                 export(edited,root/'capture.mp4',3,observe="capture" if observe_reuse else None)
             cache=WindowCache(root/'.cutvoke-render-cache')
-            with sqlite3.connect(cache.database) as db:
+            with closing(sqlite3.connect(cache.database)) as db, db:
                 db.execute('UPDATE windows SET data=? WHERE key=?',(b'truncated',keys[0]))
             export(edited,root/'repaired.mp4',2)
             for options in (['-an','-pix_fmt','rgba','-f','rawvideo'],['-vn','-f','f32le','-acodec','pcm_f32le']):
