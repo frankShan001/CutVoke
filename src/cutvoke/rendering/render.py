@@ -1643,13 +1643,16 @@ class RenderService:
                                 clocks[clock] = self._regular_timestamps(*clock, fps)
                             if not clocks[clock]:
                                 continue
-                        identity = json.dumps([params, width, height, str(fps), duration], sort_keys=True)
+                        # A bounded preview retains each clip's original effect clock.
+                        # Equal output durations do not imply equal ink coverage.
+                        start_time = getattr(self._render_ctx, 'clip_clocks', {}).get(clip.id, (0, None))[0]
+                        identity = json.dumps([params, width, height, str(fps), duration, start_time], sort_keys=True)
                         if identity not in sources:
                             path = Path(directory)/f'matte-{len(sources)}.mkv'
                             try:
                                 write_source(path, params, width, height, fps, duration, self.ffmpeg,
                                              cancel_event.is_set if cancel_event else None,
-                                             start_time=getattr(self._render_ctx,'clip_clocks',{}).get(clip.id,(0,None))[0])
+                                             start_time=start_time)
                             except InterruptedError as exc:
                                 raise RenderCancelled(str(exc)) from exc
                             sources[identity] = str(path)
@@ -5811,6 +5814,12 @@ class RenderService:
             vseg[0] += 1
             time_base = params['_renderedInkMatteTimeBase']
             clock=f'N+{self._fx_offset_ticks()}'
+            # FFmpeg 6 framesync reports EOF at the final alphamerge sample.
+            # The following canvas fps then drops that actual picture. Advance
+            # EOF by a lookahead and consume it on the already regular matte
+            # clock, so subsequent effects receive exactly the original samples.
+            lookahead = ("" if _setpts_clears_frame_rate(self.ffmpeg) else
+                         f",tpad=stop_mode=clone:stop=1,fps={1 / Fraction(time_base)}:eof_action=pass")
             parts.extend([
                 f"[{cur}]format=rgba,split=2[{stem}_rgb][{stem}_src]",
                 f"[{stem}_src]alphaextract,format=gray16le[{stem}_alpha]",
@@ -5819,7 +5828,7 @@ class RenderService:
                 # coverage to eight bits; it can add two alpha units on FFmpeg 6.
                 f"[{stem}_alpha][{stem}_matte]blend=all_mode=multiply:shortest=0:repeatlast=1,"
                 f"scale=flags=neighbor:sws_dither=none,format=gray[{stem}_coverage]",
-                f"[{stem}_rgb][{stem}_coverage]alphamerge,format=rgba[{stem}_out]",
+                f"[{stem}_rgb][{stem}_coverage]alphamerge,format=rgba{lookahead}[{stem}_out]",
             ])
             return f'{stem}_out'
         if key in ("vlogSubjectLock", "vlogPunchIn"):
