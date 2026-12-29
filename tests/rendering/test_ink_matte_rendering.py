@@ -78,3 +78,80 @@ def test_partial_alpha_window_parity_and_request_isolation(tmp_path):
                                 check=True,capture_output=True).stdout
         alpha_frames.append(np.frombuffer(decoded,np.uint8).astype(int))
     assert np.abs(alpha_frames[0]-alpha_frames[1]).max() <= 2
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='FFmpeg required')
+@pytest.mark.parametrize('fps', [R.of(24), R.of(30000, 1001)])
+@pytest.mark.parametrize('same_clock', [False, True])
+def test_bounded_ink_reuse_requires_same_effect_clock(tmp_path, fps, same_clock):
+    """Different authored starts can produce identical bounded clip durations."""
+    from pathlib import Path
+
+    params = dict(shape='ink', x=.5, y=.5, feather=.14, motion='linear',
+                  motionDuration=1.5)
+    project = EditService().create_project('ink', width=160, height=96, fps=fps)
+    later_start = R.of(1) if fps == R.of(24) else R.of(1001, 1000)
+    at = float((R.of(30) if fps == R.of(24) else R.of(37)).to_fraction() / fps.to_fraction())
+    for index, (name, color) in enumerate([('red', (255, 0, 0, 255)),
+                                           ('green', (0, 255, 0, 255))]):
+        source = tmp_path / f'{name}.png'
+        Image.new('RGBA', (160, 96), color).save(source)
+        start = later_start if index or same_clock else R.of(0)
+        clip = Clip(name, AssetReference(name, str(source)), start, R.of(3), R.of(0),
+                    effects=[dict(effectId='cutvoke.fx.mask', params=copy.deepcopy(params))])
+        project.sequence.tracks.append(Track(name, 'video', [clip]))
+
+    before = copy.deepcopy(project.to_dict())
+
+    class Witness(RenderService):
+        @contextmanager
+        def _raster_mask_sources(self, project, *args, **kwargs):
+            with super()._raster_mask_sources(project, *args, **kwargs) as prepared:
+                clips = [c for t in prepared.sequence.tracks for c in t.clips]
+                assert len(clips) == 2 and clips[0].duration == clips[1].duration
+                offsets = [self._render_ctx.clip_clocks[c.id][0] for c in clips]
+                assert (offsets[0] == offsets[1]) == same_clock
+                self.paths = [Path(c.effects[0]['params']['_renderedInkMattePath']) for c in clips]
+                assert all(path.is_file() for path in self.paths)
+                yield prepared
+
+    class Reference(RenderService):
+        @contextmanager
+        def _raster_mask_sources(self, project, *args, **kwargs):
+            yield project
+
+    actual, reference = Witness(gpu_effects=False), Reference(gpu_effects=False)
+    pixels = []
+    for name, renderer in [('actual', actual), ('reference', reference)]:
+        target = tmp_path / f'{name}.png'
+        renderer.extract_frame(project, at, str(target), alpha=True)
+        with Image.open(target) as image:
+            pixels.append(np.asarray(image.convert('RGBA')).astype(int))
+    # On different clocks the early red layer has grown over the corners,
+    # while the late green layer is still small. Comparing pictures also
+    # protects against incorrectly reusing the right filename with wrong media.
+    assert np.max(np.abs(pixels[0] - pixels[1])) <= 2
+    if not same_clock:
+        assert pixels[0][0, 0, 0] >= 250
+        assert pixels[0][0, 0, 1] <= 5
+    assert (actual.paths[0] == actual.paths[1]) == same_clock
+    assert all(not path.exists() for path in actual.paths)
+
+    # Playback uses an independently prepared bounded window. Test the real
+    # encoded pixels as well, not merely the cache key or paused renderer.
+    if not same_clock:
+        frames = []
+        duration = float(R.of(6).to_fraction() / fps.to_fraction())
+        for name, renderer in [('actual', actual), ('reference', reference)]:
+            target = tmp_path / f'{name}-preview.mp4'
+            renderer.render_preview_window(project, str(target), at, duration)
+            data = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(target),
+                                            '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1'],
+                                           timeout=30)
+            frames.append(np.frombuffer(data, np.uint8).reshape(-1, 96, 160, 3).astype(int))
+        assert frames[0].shape == frames[1].shape == (6, 96, 160, 3)
+        assert np.abs(frames[0] - frames[1]).mean() < 3
+        assert frames[0][0, 0, 0, 0] >= 240 and frames[0][0, 0, 0, 1] <= 15
+        assert actual.paths[0] != actual.paths[1]
+        assert all(not path.exists() for path in actual.paths)
+    assert project.to_dict() == before

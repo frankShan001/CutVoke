@@ -1643,13 +1643,16 @@ class RenderService:
                                 clocks[clock] = self._regular_timestamps(*clock, fps)
                             if not clocks[clock]:
                                 continue
-                        identity = json.dumps([params, width, height, str(fps), duration], sort_keys=True)
+                        # A bounded preview retains each clip's original effect clock.
+                        # Equal output durations do not imply equal ink coverage.
+                        start_time = getattr(self._render_ctx, 'clip_clocks', {}).get(clip.id, (0, None))[0]
+                        identity = json.dumps([params, width, height, str(fps), duration, start_time], sort_keys=True)
                         if identity not in sources:
                             path = Path(directory)/f'matte-{len(sources)}.mkv'
                             try:
                                 write_source(path, params, width, height, fps, duration, self.ffmpeg,
                                              cancel_event.is_set if cancel_event else None,
-                                             start_time=getattr(self._render_ctx,'clip_clocks',{}).get(clip.id,(0,None))[0])
+                                             start_time=start_time)
                             except InterruptedError as exc:
                                 raise RenderCancelled(str(exc)) from exc
                             sources[identity] = str(path)
