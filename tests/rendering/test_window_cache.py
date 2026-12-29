@@ -72,6 +72,7 @@ class CacheStorage(unittest.TestCase):
                     try:
                         hit = cache.restore('key', target)
                         self.assertTrue(writer.in_transaction)
+                        cache.touch(['key'])  # Deferred advisory recency must also fail open.
                     finally:
                         writer.rollback()
                 self.assertTrue(hit)
@@ -79,6 +80,69 @@ class CacheStorage(unittest.TestCase):
                 # The lock must really have blocked the touch.
                 self.assertEqual(writer.execute(
                     "SELECT used FROM windows WHERE key='key'").fetchone(), (1.,))
+
+    def test_parallel_hits_do_not_create_an_advisory_writer_until_workers_join(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cache = WindowCache(root / 'cache')
+            cache.MAX_ENTRIES = 2
+            first, second = root / 'first-source', root / 'second-source'
+            first.write_bytes(b'first completed window')
+            second.write_bytes(b'second completed window')
+            self.assertTrue(cache.publish('first', first))
+            self.assertTrue(cache.publish('second', second))
+            with closing(sqlite3.connect(cache.database)) as db, db:
+                db.execute("UPDATE windows SET used=1 WHERE key='first'")
+                db.execute("UPDATE windows SET used=2 WHERE key='second'")
+            ready, release = threading.Event(), threading.Event()
+            real_connect = sqlite3.connect
+
+            class SlowAdvisoryWriter(sqlite3.Connection):
+                def execute(self, sql, parameters=(), /):
+                    if sql.startswith('UPDATE windows SET used=') and parameters[-1] == 'first':
+                        # Real SQLite exclusive lock fault-injection models a
+                        # delayed recency transaction, not an on-disk filter error.
+                        super().execute('BEGIN EXCLUSIVE')
+                        result = super().execute(sql, parameters)
+                        ready.set()
+                        if not release.wait(5):
+                            raise RuntimeError('test did not release advisory writer')
+                        return result
+                    return super().execute(sql, parameters)
+
+            def connection(*args, **kwargs):
+                return real_connect(*args, **kwargs, factory=SlowAdvisoryWriter)
+
+            def worker():
+                try:
+                    return cache.restore('first', root / 'first-copy')
+                finally:
+                    ready.set()  # Read-only restore finishes without acquiring the lock.
+
+            with patch.object(sqlite3, 'connect', connection), ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(worker)
+                try:
+                    self.assertTrue(ready.wait(3))
+                    second_hit = cache.restore('second', root / 'second-copy')
+                finally:
+                    release.set()
+                self.assertTrue(future.result(timeout=3))
+            self.assertTrue(second_hit, 'An advisory recency write must not block a sibling lookup')
+            self.assertEqual((root / 'first-copy').read_bytes(), first.read_bytes())
+            self.assertEqual((root / 'second-copy').read_bytes(), second.read_bytes())
+            with closing(real_connect(cache.database)) as db:
+                self.assertEqual(dict(db.execute('SELECT key,used FROM windows')), {'first': 1., 'second': 2.})
+            # Recency remains useful after all readers have joined. Missing
+            # and duplicate keys cannot add rows or rewrite the media blobs.
+            cache.touch(['first', 'missing', 'first'])
+            with closing(real_connect(cache.database)) as db:
+                values = dict(db.execute('SELECT key,used FROM windows'))
+                self.assertEqual(set(values), {'first', 'second'})
+                self.assertGreater(values['first'], 2.)
+                self.assertEqual(values['second'], 2.)
+            self.assertTrue(cache.publish('third', second))
+            with closing(real_connect(cache.database)) as db:
+                self.assertEqual(set(row[0] for row in db.execute('SELECT key FROM windows')), {'first', 'third'})
 
     def test_restore_can_read_committed_blob_while_another_writer_has_reserved_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -164,11 +228,17 @@ class CacheStorage(unittest.TestCase):
 
     def test_unavailable_or_invalid_database_is_disposable(self):
         with tempfile.TemporaryDirectory() as tmp:
+            empty = WindowCache(Path(tmp) / 'absent')
+            empty.touch([])
+            empty.touch(['missing'])
+            self.assertFalse(empty.database.parent.exists())
             cache = WindowCache(tmp)
             cache.database.write_bytes(b'not sqlite')
             source = Path(tmp) / 'source'; source.write_bytes(b'encoded')
             self.assertFalse(cache.publish('a', source))
             self.assertFalse(cache.restore('a', Path(tmp) / 'dest'))
+            cache.touch(['a'])
+            self.assertEqual(cache.database.read_bytes(), b'not sqlite')
 
     def test_symlink_database_or_directory_never_changes_target(self):
         with tempfile.TemporaryDirectory() as tmp:

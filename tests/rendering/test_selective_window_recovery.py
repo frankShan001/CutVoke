@@ -67,7 +67,14 @@ class SelectiveRecoveryTests(unittest.TestCase):
                 renderer=RenderService(gpu_effects=False)
                 seen=set(); guard=threading.Lock(); pending=threading.local()
                 observations = []
+                owner = threading.get_ident()
+                touched = []
                 original_restore,original_publish=WindowCache.restore,WindowCache.publish
+                original_touch = WindowCache.touch
+                def touch(cache, keys):
+                    self.assertEqual(threading.get_ident(), owner)
+                    touched.append(tuple(keys))
+                    return original_touch(cache, keys)
                 def restore(cache,key,path):
                     pending.key=key
                     with guard: seen.add(threading.get_ident())
@@ -88,6 +95,7 @@ class SelectiveRecoveryTests(unittest.TestCase):
                         pending.observation[3] = bool(result)
                     return result
                 with patch.object(WindowCache,'restore',restore), patch.object(WindowCache,'publish',publish), \
+                      patch.object(WindowCache,'touch',touch), \
                       patch.object(renderer,'_render_continuous_audio',wraps=renderer._render_continuous_audio) as audio, \
                      patch.object(renderer,'_verify_window_seams',wraps=renderer._verify_window_seams) as seams:
                     result=renderer.render(document,str(target))
@@ -101,6 +109,7 @@ class SelectiveRecoveryTests(unittest.TestCase):
                         failure_context = _reuse_failure_context(
                             diagnostics[previous], observations, reference=previous, stage=observe)
                 self.assertEqual(result['reusedWindowCount'],expected,msg=failure_context)
+                self.assertEqual([len(keys) for keys in touched], [expected] if expected else [])
                 self.assertEqual(audio.call_count,1)
                 self.assertEqual(seams.call_count,1)
                 runs.append(result)

@@ -2301,6 +2301,11 @@ class RenderService:
                                 "speed": speed,
                                 "etaSeconds": max(0.0, duration-completed_seconds)/speed if speed else None})
             check_cancel()
+            if recovery and reused_windows:
+                # Warm-window workers are finished; refresh recency once so
+                # their own advisory writes cannot starve sibling lookups.
+                recovery.cache.touch(reused_windows)
+            check_cancel()
             if progress_callback:
                 progress_callback({'phase':'verifying'})
             seam_started=time.monotonic()
