@@ -5814,6 +5814,12 @@ class RenderService:
             vseg[0] += 1
             time_base = params['_renderedInkMatteTimeBase']
             clock=f'N+{self._fx_offset_ticks()}'
+            # FFmpeg 6 framesync reports EOF at the final alphamerge sample.
+            # The following canvas fps then drops that actual picture. Advance
+            # EOF by a lookahead and consume it on the already regular matte
+            # clock, so subsequent effects receive exactly the original samples.
+            lookahead = ("" if _setpts_clears_frame_rate(self.ffmpeg) else
+                         f",tpad=stop_mode=clone:stop=1,fps={1 / Fraction(time_base)}:eof_action=pass")
             parts.extend([
                 f"[{cur}]format=rgba,split=2[{stem}_rgb][{stem}_src]",
                 f"[{stem}_src]alphaextract,format=gray16le[{stem}_alpha]",
@@ -5822,7 +5828,7 @@ class RenderService:
                 # coverage to eight bits; it can add two alpha units on FFmpeg 6.
                 f"[{stem}_alpha][{stem}_matte]blend=all_mode=multiply:shortest=0:repeatlast=1,"
                 f"scale=flags=neighbor:sws_dither=none,format=gray[{stem}_coverage]",
-                f"[{stem}_rgb][{stem}_coverage]alphamerge,format=rgba[{stem}_out]",
+                f"[{stem}_rgb][{stem}_coverage]alphamerge,format=rgba{lookahead}[{stem}_out]",
             ])
             return f'{stem}_out'
         if key in ("vlogSubjectLock", "vlogPunchIn"):

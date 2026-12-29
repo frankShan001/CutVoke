@@ -151,7 +151,46 @@ def test_bounded_ink_reuse_requires_same_effect_clock(tmp_path, fps, same_clock)
             frames.append(np.frombuffer(data, np.uint8).reshape(-1, 96, 160, 3).astype(int))
         assert frames[0].shape == frames[1].shape == (6, 96, 160, 3)
         assert np.abs(frames[0] - frames[1]).mean() < 3
+        # Reject a cloned penultimate frame even if its error were masked by
+        # averaging across a longer window.
+        assert np.abs(frames[0][-1] - frames[0][-2]).mean() > 5
         assert frames[0][0, 0, 0, 0] >= 240 and frames[0][0, 0, 0, 1] <= 15
         assert actual.paths[0] != actual.paths[1]
         assert all(not path.exists() for path in actual.paths)
+    assert project.to_dict() == before
+
+
+@pytest.mark.skipif(not shutil.which('ffmpeg'), reason='FFmpeg required')
+@pytest.mark.parametrize('fps', [R.of(24), R.of(30000, 1001)])
+def test_ink_alpha_export_preserves_final_authored_sample(tmp_path, fps):
+    """A moving matte's true last frame must not be replaced by its predecessor."""
+    source = tmp_path / 'source.png'
+    Image.new('RGBA', (160, 96), (90, 180, 230, 128)).save(source)
+    params = dict(shape='ink', x=.5, y=.5, feather=.14, motion='linear',
+                  motionDuration=1.5)
+    project = EditService().create_project('ink-end', width=160, height=96, fps=fps)
+    duration = R.of(12) / fps
+    clip = Clip('c', AssetReference('a', str(source)), R.of(0), duration, R.of(0),
+                effects=[dict(effectId='cutvoke.fx.mask', params=params)])
+    project.sequence.tracks = [Track('v', 'video', [clip])]
+    before = copy.deepcopy(project.to_dict())
+
+    class Reference(RenderService):
+        @contextmanager
+        def _raster_mask_sources(self, project, *args, **kwargs):
+            yield project
+
+    frames = []
+    for name, renderer in [('actual', RenderService(gpu_effects=False)),
+                           ('reference', Reference(gpu_effects=False))]:
+        target = tmp_path / f'{name}.mov'
+        renderer.render(project, str(target), alpha=True)
+        data = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(target),
+                                        '-vf', 'alphaextract', '-pix_fmt', 'gray',
+                                        '-f', 'rawvideo', 'pipe:1'], timeout=30)
+        frames.append(np.frombuffer(data, np.uint8).reshape(-1, 96, 160).astype(int))
+    assert frames[0].shape == frames[1].shape == (12, 96, 160)
+    # The reference has observable movement between its final two samples.
+    assert np.max(np.abs(frames[1][-1] - frames[1][-2])) >= 16
+    assert np.max(np.abs(frames[0] - frames[1])) <= 2
     assert project.to_dict() == before
