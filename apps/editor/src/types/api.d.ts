@@ -255,6 +255,9 @@ export interface ExportResult {
   height: number;
   has_audio?: boolean;
   warnings?: string[];
+  /** Existing renderer outcome; omitted by older saved jobs. */
+  videoEncoder?: string;
+  encoderFallback?: boolean;
   /** 导出任务幂等标识（POST /export 回写）。 */
   jobId?: string;
   /** 命中缓存（同一请求此前已成功）。 */
