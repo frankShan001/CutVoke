@@ -540,9 +540,22 @@ test('a lease acquired after trial blocks confirmed transcript deletion', async 
   }
 });
 
-test('audition ignores prior loop bounds and stops detached audio synchronously when hidden', async ({ page, request }, testInfo) => {
+for (const checkpointAfterClose of [false, true]) {
+test(checkpointAfterClose ? 'loop audition checkpoint retains missing running evidence before page closure'
+  : 'audition ignores prior loop bounds and stops detached audio synchronously when hidden', async ({ page, request }, testInfo) => {
+  const checkpointPrefix = 'cutvoke-test-loop-hidden-audition-v1:';
+  let checkpoints = 0;
+  const retainCheckpoint = (message: { text(): string }) => {
+    const value = message.text();
+    if (checkpoints >= 4 || value.length > 65536 || !value.startsWith(checkpointPrefix)) return;
+    void testInfo.attach(`audition-loop-hidden-checkpoint-${++checkpoints}`, {
+      body: value.slice(checkpointPrefix.length), contentType: 'application/json',
+    }).catch(() => { /* Preserve the original assertion or timeout. */ });
+  };
+  page.on('console', retainCheckpoint);
   try {
-  await page.addInitScript(() => {
+  await page.addInitScript(({ prefix, checkpointDelay }) => {
+    (window as any).__cutvokeNativeStartupDiagnostics = true;
     const captured: HTMLAudioElement[] = []; (window as any).__transcriptAudio = captured;
     // Bounded numeric/event-only evidence: never record source URLs or project paths.
     const began = performance.now();
@@ -577,13 +590,70 @@ test('audition ignores prior loop bounds and stops detached audio synchronously 
       captured.push(audio); return audio;
     } });
     (window as any).__auditionHistory = [];
+    type Phase = 'await-first-running' | 'await-range-end' | 'await-hidden-stop' | 'hidden-fired';
+    let phase: Phase | undefined;
+    let checkpointTimer = 0;
+    const emitCheckpoint = (reason: 'phase-waiting' | 'hidden-fired') => {
+      try {
+        const history = (window as any).__auditionHistory;
+        let startup;
+        try { startup = (window as any).__cutvokeNativeStartupEvidence?.(); } catch { /* Optional native evidence must not discard the checkpoint. */ }
+        type Sample = { time: number; playing: boolean; audioRunning: boolean };
+        const sample = ({ time, playing, audioRunning }: Sample) => ({ time, playing, audioRunning });
+        const windowSamples = history.filter((entry: Sample) => entry.playing && entry.time >= 3 && entry.time < 3.5);
+        console.debug(prefix + JSON.stringify({
+          phase, reason, sampleCount: history.length, dropped, criticalDropped,
+          history: history.slice(-24).map(sample),
+          wordWindow: {
+            playingCount: windowSamples.length,
+            audioRunningCount: windowSamples.filter((entry: Sample) => entry.audioRunning).length,
+            samples: (windowSamples.length <= 16 ? windowSamples
+              : [...windowSamples.slice(0, 8), ...windowSamples.slice(-8)]).map(sample),
+          },
+          critical: critical.slice(-32), startup: startup?.events?.slice(-12),
+          voices: captured.slice(0, 8).map(voice => ({
+            time: voice.currentTime, paused: voice.paused, muted: voice.muted,
+            seeking: voice.seeking, readyState: voice.readyState,
+          })),
+        }));
+      } catch { /* Diagnostic evidence must not affect transport or predicates. */ }
+    };
+    (window as any).__loopHiddenEvidencePhase = (next: Phase) => {
+      window.clearTimeout(checkpointTimer);
+      phase = next;
+      if (next === 'hidden-fired') emitCheckpoint('hidden-fired');
+      else checkpointTimer = window.setTimeout(() => emitCheckpoint('phase-waiting'), checkpointDelay);
+    };
     window.addEventListener('cutvoke:transport-clock', event => {
       const detail = (event as CustomEvent).detail;
       const history = (window as any).__auditionHistory;
       history.push({ ...detail, audioRunning: captured.some(audio => !audio.paused) });
       record('transport', { time: detail.time, playing: detail.playing });
     });
-  });
+  }, { prefix: checkpointPrefix, checkpointDelay: checkpointAfterClose ? 50 : 3000 });
+  if (checkpointAfterClose) {
+    // Exercise the same fallback timer and runner attachment with no qualifying
+    // native-audio sample, then prove the evidence survives losing the page.
+    await page.goto('data:text/html,<title>Loop audition checkpoint fixture</title>');
+    await page.evaluate(() => {
+      (window as any).__loopHiddenEvidencePhase('await-first-running');
+      for (const [time, playing] of [[3.1, true], [3.5, false]] as const) {
+        window.dispatchEvent(new CustomEvent('cutvoke:transport-clock', { detail: { time, playing } }));
+      }
+    });
+    const retained = () => testInfo.attachments.find(item => item.name === 'audition-loop-hidden-checkpoint-1')?.body;
+    await expect.poll(() => Boolean(retained())).toBe(true);
+    await page.close();
+    await expect(page.evaluate(() => document.visibilityState)).rejects.toThrow(/closed/i);
+    expect(JSON.parse(retained()!.toString('utf8'))).toMatchObject({
+      phase: 'await-first-running', reason: 'phase-waiting', sampleCount: 2, voices: [],
+      wordWindow: { playingCount: 1, audioRunningCount: 0,
+        samples: [{ time: 3.1, playing: true, audioRunning: false }] },
+      history: [{ time: 3.1, playing: true, audioRunning: false },
+        { time: 3.5, playing: false, audioRunning: false }],
+    });
+    return;
+  }
   const id = await fixture(request); const panel = await open(page, id);
   await expect(page.getByTestId('live-audio-meter')).toHaveAttribute('data-ready', 'true', { timeout: 20_000 });
   await panel.locator('select').selectOption('words'); await panel.getByRole('button', { name: '你好', exact: true }).click();
@@ -592,10 +662,12 @@ test('audition ignores prior loop bounds and stops detached audio synchronously 
   await page.getByRole('button', { name: '设循环出点', exact: true }).click();
   await page.getByRole('button', { name: '循环播放区间', exact: true }).click();
   await expect(page.getByRole('button', { name: '循环播放区间', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.evaluate(() => (window as any).__loopHiddenEvidencePhase('await-first-running'));
   await panel.getByRole('button', { name: '试听 3.00–3.50 秒', exact: true }).click();
   await expect(page.getByRole('button', { name: '循环播放区间', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => page.evaluate(() => (window as any).__auditionHistory.some((sample: any) =>
     sample.playing && sample.audioRunning && sample.time >= 3 && sample.time < 3.5))).toBe(true);
+  await page.evaluate(() => (window as any).__loopHiddenEvidencePhase('await-range-end'));
   await expect.poll(() => page.evaluate(() => (window as any).__auditionHistory.at(-1)?.time)).toBe(3.5);
   await expect(page.locator('.player__play')).toHaveAttribute('aria-label', '播放');
   await expect(page.locator('.player-controls__time')).toContainText('0:03.500');
@@ -607,6 +679,7 @@ test('audition ignores prior loop bounds and stops detached audio synchronously 
   // synchronous voice pausing during active audio, without an automation round
   // trip racing a short audition's completion.
   await page.evaluate(() => {
+    (window as any).__loopHiddenEvidencePhase('await-hidden-stop');
     (window as any).__hiddenStopVerified = new Promise<boolean>(resolve => {
       const hideWhileRunning = (event: Event) => {
         const sample = (event as CustomEvent).detail;
@@ -616,6 +689,7 @@ test('audition ignores prior loop bounds and stops detached audio synchronously 
         Object.defineProperty(document, 'hidden', { configurable: true, value: true });
         document.dispatchEvent(new Event('visibilitychange'));
         resolve(audio.every(element => element.paused));
+        try { (window as any).__loopHiddenEvidencePhase('hidden-fired'); } catch { /* Keep the original assertion independent. */ }
       };
       window.addEventListener('cutvoke:transport-clock', hideWhileRunning);
     });
@@ -646,8 +720,11 @@ test('audition ignores prior loop bounds and stops detached audio synchronously 
       });
     } catch { /* Preserve the original assertion/page failure. */ }
     throw error;
+  } finally {
+    page.off('console', retainCheckpoint);
   }
 });
+}
 
 test('obsolete transcript trial cannot block or clear a newer trial after sequence switch', async ({ page, request }) => {
   const id = await fixture(request); const initial = await read(request, id);
