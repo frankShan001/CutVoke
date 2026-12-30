@@ -486,6 +486,9 @@ def build_ass(captions: List[Caption], width: int, height: int,
         f"PlayResY: {height}",
         "WrapStyle: 2",
         "ScaledBorderAndShadow: yes",
+        # Style colors are authored as RGB. Without this header the script means
+        # TV.601, and newer FFmpeg builds convert every title color accordingly.
+        "YCbCr Matrix: None",
         "",
         "[V4+ Styles]",
         "Format: Name, FontName, FontSize, PrimaryColour, SecondaryColour, "
