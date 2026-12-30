@@ -419,3 +419,126 @@ test("old successful caption ACK waiter cannot release a replacement held compos
     expect(log.completed[1].command.payload.text).toBe("Alpha human A new preedit");
   } finally { held.release(); lease.resume(); await page.unrouteAll({ behavior: "wait" }); }
 });
+
+// Browser composition events here are synthetic, not a physical IME. The
+// actual caption command POST, revision and persisted project are not mocked.
+for (const chord of [
+  { name: "Ctrl+Enter with isComposing", ctrlKey: true, metaKey: false, isComposing: true },
+  { name: "Cmd+Enter with active composition only", ctrlKey: false, metaKey: true, isComposing: false },
+]) {
+  test(`caption save shortcut waits for compositionend (${chord.name})`, async ({ page, request }) => {
+    const { id, baseline, input } = await seed(request, page, chord.ctrlKey ? "compose-ctrl" : "compose-meta");
+    const log = await trackCommands(page, id, async () => false);
+    const historyUrl = root(id) + "/events?since=0";
+    const history = await (await request.get(historyUrl)).json();
+    const clock = page.locator(".player-controls__time");
+    const preedit = "Original 未选候选";
+    const final = "最终字幕";
+    const noPrematureSave = async (pausedAt: string) => {
+      expect(log.requests, "no command POST before compositionend").toHaveLength(0);
+      expect(log.completed).toHaveLength(0);
+      const project = await readProject(request, id);
+      expect(project.revision).toBe(baseline.revision);
+      expect(project.sequence.captions).toEqual(baseline.sequence.captions);
+      expect(await (await request.get(historyUrl)).json()).toEqual(history);
+      await expectFocusedCaret(page, preedit);
+      await expect(page.getByRole("dialog", { name: "快速应用" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "播放", exact: true })).toHaveAttribute("aria-pressed", "false");
+      await expect(clock).toHaveText(pausedAt);
+    };
+    try {
+      await input.dispatchEvent("compositionstart");
+      await page.keyboard.insertText(" 未选候选");
+      await expectFocusedCaret(page, preedit);
+      // Observe beyond the normal 400ms debounce to prove that staging really
+      // holds the preedit before delivering the explicit-save shortcut.
+      await page.waitForTimeout(1100);
+      const pausedAt = await clock.innerText();
+      await noPrematureSave(pausedAt);
+      const cancelled = await input.evaluate((element, options) => {
+        const event = new KeyboardEvent("keydown", {
+          key: "Enter", bubbles: true, cancelable: true,
+          ctrlKey: options.ctrlKey, metaKey: options.metaKey, isComposing: options.isComposing,
+        });
+        element.dispatchEvent(event);
+        return event.defaultPrevented;
+      }, chord);
+      await page.waitForTimeout(1100);
+      // Check the actual POST/revision first so a red test identifies the
+      // premature write even if the old handler also cancelled the key.
+      await noPrematureSave(pausedAt);
+      expect(cancelled, "composition keystroke must not be cancelled").toBe(false);
+
+      await input.fill(final);
+      await expect(input).toHaveValue(final);
+      expect(log.requests).toHaveLength(0);
+      await input.dispatchEvent("compositionend", { data: final });
+      await expect.poll(async () => (await readProject(request, id)).sequence.captions[0].text)
+        .toBe(final);
+      await expect.poll(() => log.completed.length).toBe(1);
+      expectCommand(log.completed[0], "caption.update", baseline.revision, 200, revisionAfter(baseline.revision));
+      expect(log.completed[0].command.payload).toMatchObject({ captionId, text: final });
+      await page.waitForTimeout(1100);
+      expect(log.requests).toHaveLength(1);
+      expect((await readProject(request, id)).revision).toBe(revisionAfter(baseline.revision));
+
+      // Reopen the saved project, not just the transient interaction preview.
+      await page.reload();
+      await page.getByRole("button", { name: "打开工程 " + id }).click();
+      await expect(page.getByRole("heading", { name: "时间线" })).toBeVisible({ timeout: 30_000 });
+      await page.getByRole("tablist", { name: "创作域" }).getByRole("tab", { name: "字幕" }).click();
+      await page.getByRole("button", { name: "选择字幕 " + captionId, exact: true }).click();
+      await expect(input).toHaveValue(final);
+      expect(log.requests).toHaveLength(1);
+    } finally { await page.unrouteAll({ behavior: "wait" }); }
+  });
+}
+
+test("caption save shortcut outside composition still commits the intended text", async ({ page, request }) => {
+  const { id, baseline, input } = await seed(request, page, "plain-enter");
+  const log = await trackCommands(page, id, async () => false);
+  try {
+    await page.keyboard.insertText(" 普通修改");
+    const cancelled = await input.evaluate(element => {
+      const event = new KeyboardEvent("keydown", {
+        key: "Enter", ctrlKey: true, bubbles: true, cancelable: true, isComposing: false,
+      });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    // Prevented only outside composition: proves the explicit shortcut, rather
+    // than a later debounce alone, was still recognized in this focused field.
+    expect(cancelled).toBe(true);
+    await expect.poll(async () => (await readProject(request, id)).sequence.captions[0].text)
+      .toBe("Original 普通修改");
+    await expect.poll(() => log.completed.length).toBe(1);
+    expectCommand(log.completed[0], "caption.update", baseline.revision, 200, revisionAfter(baseline.revision));
+    expect(log.completed[0].command.payload).toMatchObject({ captionId, text: "Original 普通修改" });
+    await expectFocusedCaret(page, "Original 普通修改");
+    await page.waitForTimeout(1100);
+    expect(log.requests).toHaveLength(1);
+    await expect(page.getByRole("dialog", { name: "快速应用" })).toHaveCount(0);
+  } finally { await page.unrouteAll({ behavior: "wait" }); }
+});
+
+test("caption save shortcut honors native composition flag even without a start event", async ({ page, request }) => {
+  const { id, baseline, input } = await seed(request, page, "native-flag");
+  const log = await trackCommands(page, id, async () => false);
+  try {
+    // At an event-order boundary the native event can advertise composition
+    // before the component's compositionstart handler has run. With no staged
+    // draft, assert keyboard handling directly (not an autosave timer policy).
+    const cancelled = await input.evaluate(element => {
+      const event = new KeyboardEvent("keydown", {
+        key: "Enter", ctrlKey: true, bubbles: true, cancelable: true, isComposing: true,
+      });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    expect(cancelled).toBe(false);
+    await expectFocusedCaret(page, "Original");
+    expect(log.requests).toHaveLength(0);
+    expect((await readProject(request, id)).revision).toBe(baseline.revision);
+    await expect(page.getByRole("dialog", { name: "快速应用" })).toHaveCount(0);
+  } finally { await page.unrouteAll({ behavior: "wait" }); }
+});
