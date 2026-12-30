@@ -8,7 +8,7 @@ const { verifyWindowsResourceInstall } = require("./verify_windows_resource_inst
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawn, execFileSync } = require("node:child_process");
+const { spawn, spawnSync, execFileSync } = require("node:child_process");
 const { createInterface } = require("node:readline");
 const { createRequire } = require("node:module");
 const net = require("node:net");
@@ -88,6 +88,24 @@ async function main() {
   assert.ok(doctor.ffmpeg.startsWith(bin));
   report.doctor = doctor;
   fs.writeFileSync(path.join(out, "ffmpeg-version.txt"), run(ffmpeg, ["-version"], env));
+  const encoders = run(ffmpeg, ["-hide_banner", "-encoders"], env);
+  const build = run(ffmpeg, ["-hide_banner", "-buildconf"], env);
+  assert.match(encoders, /^\s*V\S*\s+h264_nvenc\s/m, "Extracted FFmpeg must contain H.264 NVENC");
+  assert.match(build, /--enable-ffnvcodec(?:\s|$)/);
+  assert.match(build, /--enable-nvenc(?:\s|$)/);
+  assert.doesNotMatch(build, /--enable-nonfree(?:\s|$)/);
+  fs.writeFileSync(path.join(out, "ffmpeg-encoders.txt"), encoders);
+  fs.writeFileSync(path.join(out, "ffmpeg-buildconf.txt"), build);
+  // Encoder presence is not GPU availability. Run the same real tiny encode
+  // used by the renderer, then verify the GUI job's actual encoder below.
+  const nvenc = spawnSync(ffmpeg, ["-v", "error", "-nostdin", "-f", "lavfi", "-i",
+    "color=size=320x180:rate=24:duration=0.083333", "-an", "-c:v", "h264_nvenc", "-preset", "p4", "-f", "null", "-"],
+    { env, encoding: "utf8", windowsHide: true, timeout: 8000 });
+  assert.ifError(nvenc.error);
+  assert.ok(Number.isInteger(nvenc.status), "NVENC probe must actually exit");
+  report.nvenc = { encoderCompiled: true, probeUsable: nvenc.status === 0,
+    probeExit: nvenc.status, probeError: (nvenc.stderr || "").slice(-1000) };
+  report.checks.compiledNvencEncoder = true;
   const imports = run("pwsh.exe", ["-NoProfile", "-Command", "Get-AuthenticodeSignature -LiteralPath $env:CUTVOKE_VERIFY_EXE | Select-Object Status,StatusMessage | ConvertTo-Json"], { ...process.env, CUTVOKE_VERIFY_EXE: executable });
   report.signature = JSON.parse(imports);
   // A signature on the unmodified upstream Electron runtime, if present,
@@ -160,6 +178,8 @@ async function main() {
     await setup.getByRole("button", { name: "保存并开始使用", exact: true }).click();
     await expect(setup).not.toBeVisible();
     assert.equal((await page.evaluate(() => window.cutvokeDesktop.settings())).setupComplete, true);
+    assert.equal((await page.evaluate(() => window.cutvokeDesktop.settings())).gpuAcceleration, true,
+      "GPU acceleration must remain enabled for the encoder selection acceptance");
     report.checks.firstRunSettingsSavedThroughGUI = true;
     const locales = ["zh-CN", "zh-TW", "en", "ja", "ko", "es", "fr", "de", "pt-BR", "ru", "ar"];
     for (const locale of locales) {
@@ -273,6 +293,14 @@ async function main() {
     run(ffmpeg, ["-v", "error", "-nostdin", "-i", exported, "-f", "null", "-"], env);
     run(ffmpeg, ["-v", "error", "-nostdin", "-ss", "1", "-i", exported, "-frames:v", "1", "-update", "1", "-y", path.join(out, "04-decoded-export-frame.png")], env);
     report.exportProbe = probe;
+    const exportJob = (await api(`projects/${projectId}/exports`)).jobs.find(job =>
+      job.status === "succeeded" && path.normalize(job.result?.output_path || "") === path.normalize(exported));
+    assert.ok(exportJob?.result, "Expected the completed GUI export's actual renderer result");
+    assert.equal(exportJob.result.videoEncoder, report.nvenc.probeUsable ? "h264_nvenc" : "libx264");
+    assert.equal(exportJob.result.encoderFallback, false,
+      "An unavailable startup probe is a CPU selection, not a failed export retry");
+    report.nvenc.guiVideoEncoder = exportJob.result.videoEncoder;
+    report.checks.actualGuiEncoderMatchesProbe = true;
     report.checks.guiExportAndFullVideoAudioDecode = true;
     report.transitionClock = await verifyNativeTransition({ origin, engine, ffmpeg, out, env, dataPath: runtime.dataPath });
     report.speedCurve = await verifyNativeSpeedCurve({ origin, ffmpeg, ffprobe, out, env });

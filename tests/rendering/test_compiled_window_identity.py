@@ -121,6 +121,62 @@ class AdmissionTests(unittest.TestCase):
             with patch.object(renderer,'_video_input_arguments',side_effect=RenderCancelled('cancel')):
                 with self.assertRaises(RenderCancelled):admit(('/source.mkv',))
 
+    def test_transparent_admission_is_limited_to_verified_static_png_inputs(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from cutvoke.domain.model import Track, Clip, AssetReference
+        from cutvoke.domain.rational import Rational as R
+        from cutvoke.rendering.compiled_window_identity import admit_window
+        from cutvoke.rendering.render import RenderError
+        seq = SimpleNamespace(tracks=[], fps=R.of(24), width=64, height=48)
+        ctx = SimpleNamespace(alpha=True, input_seeks={}, working_color='bt709')
+        png = {'has_video': True, 'has_audio': False, 'video_codec': 'png', 'format': 'png_pipe'}
+        renderer = SimpleNamespace(_render_ctx=ctx, ffmpeg='ffmpeg',
+            _working_video_filter=lambda: 'format=rgba', _sequence_duration=lambda seq: 6.,
+            _video_input_arguments=lambda path: [], probe_media=lambda path: png)
+        session = RecoverySession(None, [], [], compiled_namespace='tools',
+            source_hashes=(('/source.png', 'a'*64), ('/sound.wav', 'b'*64),
+                           ('/source.mov', 'c'*64), ('/other.png', 'd'*64),
+                           ('/sequence-%03d.png', 'e'*64)))
+        args = dict(cursor=2., duration=2., origin=0., overlay_position=(0, 0),
+                    alpha=True, quality='high', chunk_audio=False, caption_cwd=None)
+        def admit(inputs=('/source.png',), **changes):
+            return admit_window(renderer, session, seq, 'graph', list(inputs), **(args | changes))
+        def clip(path):
+            return Clip('c'+path, AssetReference('a'+path, path), R.of(0), R.of(6), R.of(0))
+        seq.tracks = [Track('v', 'video', [clip('/source.png')]),
+                      Track('a', 'audio', [clip('/sound.wav')])]
+        with patch('cutvoke.rendering.render._setpts_clears_frame_rate', return_value=False):
+            identity = admit()
+            self.assertIsNotNone(identity)
+            self.assertTrue(identity.alpha)
+            self.assertIn('pixel-format=bgra', identity.output_arguments)
+            self.assertEqual(identity.working_filter, 'format=rgba')
+            self.assertIsNotNone(admit(('/source.png', '/other.png')))
+            for unsupported in (('/source.mov',), ('/source.png', '/source.mov'),
+                                ('/source.png', '/sound.wav'), ('/unknown.png',),
+                                ('/sequence-%03d.png',)):
+                self.assertIsNone(admit(unsupported))
+            with patch.object(renderer, 'probe_media', wraps=renderer.probe_media) as probe:
+                self.assertIsNone(admit(('/unknown.png',)))
+                probe.assert_not_called()
+            self.assertIsNone(admit(chunk_audio=True))
+            self.assertIsNone(admit(caption_cwd='prepared'))
+            for invalid in ({'video_codec': 'apng'}, {'has_audio': True},
+                            {'has_video': False}, {'format': 'mov,mp4,m4a,3gp,3g2,mj2'},
+                            {'format': 'image2'}):
+                with patch.object(renderer, 'probe_media', return_value=png | invalid):
+                    self.assertIsNone(admit())
+            with patch.object(renderer, 'probe_media', side_effect=RenderError('probe failed')):
+                self.assertIsNone(admit())
+            # A non-PNG visual elsewhere in the timeline keeps the whole alpha
+            # project on the existing full-snapshot path for this narrow phase.
+            seq.tracks[0].clips.append(clip('/source.mov'))
+            self.assertIsNone(admit())
+            seq.tracks[0].clips.pop()
+            seq.tracks[0].clips[0].speed = R.of(2)
+            self.assertIsNone(admit())
+
     def test_requested_tool_failure_disables_recovery_and_symlink_fence(self):
         import os
         import tempfile

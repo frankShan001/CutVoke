@@ -65,6 +65,19 @@ if system == 'macos' and arch == 'x64':
     shutil.copyfile(intel_crypto / 'Corresponding-Source.zip', licenses / 'intel-cryptography/Corresponding-Source.zip')
     shutil.copyfile(intel_crypto / 'build-info.json', licenses / 'intel-cryptography/build-info.json')
 shutil.copyfile(root / 'apps/desktop/ffmpeg-sources.json', licenses / 'ffmpeg-sources.json')
+if system == 'windows':
+    # Prove the corresponding-source payload includes the exact header archive
+    # and all per-file MIT notices, not just a reference in the manifest.
+    header = next(item for item in json.loads((licenses / 'ffmpeg-sources.json').read_text('utf-8'))
+                  if item['name'] == 'nv-codec-headers')
+    with zipfile.ZipFile(licenses / 'ffmpeg/Corresponding-Source.zip') as source:
+        assert hashlib.sha256(source.read(header['archive'])).hexdigest() == header['sha256']
+    notices = licenses / 'ffmpeg/nv-codec-headers'
+    assert len(list(notices.glob('*.h.txt'))) == 5
+    for notice in notices.glob('*.h.txt'):
+        assert 'Permission is hereby granted' in notice.read_text('utf-8'), notice
+    assert not any(p.name.lower() in {'nvcuda.dll', 'nvencodeapi.dll', 'nvencodeapi64.dll', 'nvcuvid.dll'}
+                   for p in staging.rglob('*') if p.is_file()), 'NVIDIA driver DLL must not be bundled'
 python_licenses = [Path(sys.base_prefix) / 'LICENSE.txt',
                    Path(sys.base_prefix) / 'Resources/English.lproj/License.rtf',
                    Path(sys.base_prefix) / 'share/doc/python3.13/LICENSE.txt',
@@ -136,6 +149,14 @@ for relative in (('CutVoke.exe', 'resources/engine/cutvoke-engine.exe', 'resourc
         offset = struct.unpack('<I', binary.read(4))[0]
         binary.seek(offset)
         assert binary.read(6) == b'PE\0\0\x64\x86', relative
+    if relative.endswith(('/ffmpeg.exe', '/ffprobe.exe')):
+        # NVENC must use the optional display driver's runtime loader, not a
+        # mandatory PE import that would break startup on a non-NVIDIA machine.
+        with pefile.PE(staging / relative) as pe:
+            imports = {entry.dll.decode('ascii').lower() for table in
+                       ('DIRECTORY_ENTRY_IMPORT', 'DIRECTORY_ENTRY_DELAY_IMPORT')
+                       for entry in getattr(pe, table, [])}
+        assert not imports & {'nvcuda.dll', 'nvencodeapi.dll', 'nvencodeapi64.dll', 'nvcuvid.dll'}, (relative, imports)
     if relative in ('CutVoke.exe', 'resources/engine/cutvoke-engine.exe'):
         levels = []
         with pefile.PE(staging / relative) as pe:

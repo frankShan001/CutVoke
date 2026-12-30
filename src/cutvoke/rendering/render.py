@@ -1262,6 +1262,21 @@ def _publish_verified_video(source, destination, *, overwrite: bool) -> None:
         raise RenderError(f"cannot safely publish without overwriting output {destination}: {error}") from error
 
 
+def _publish_export_output(source, destination, *, overwrite, capture_identity, cancel_event):
+    """Capture identity only for callers that durably memoize their receipts."""
+    if not capture_identity:
+        _publish_verified_video(source, destination, overwrite=overwrite)
+        return None
+    from cutvoke.rendering.export_identity import file_identity, published_identity
+    staged = file_identity(source, cancel=cancel_event)
+    if cancel_event is not None and cancel_event.is_set():
+        raise RenderCancelled("render cancelled before publication")
+    _publish_verified_video(source, destination, overwrite=overwrite)
+    # Another publisher may win before this verification. In that case no
+    # evidence is better than falsely assigning the other request's bytes.
+    return published_identity(destination, staged)
+
+
 @lru_cache(maxsize=8)
 def _setpts_clears_frame_rate(ffmpeg_path: str) -> bool:
     """Probe link metadata rather than guessing from a distributor's version.
@@ -1938,7 +1953,8 @@ class RenderService:
                output_start: Optional[float] = None,
                output_duration: Optional[float] = None,
                progress_callback=None,
-               caption_sidecar: bool = False) -> dict[str, Any]:
+               caption_sidecar: bool = False,
+               capture_output_identity: bool = False) -> dict[str, Any]:
         """把工程渲染为 MP4(H.264 + AAC) 视频。
 
         返回 dict：output_path, duration, width, height, has_audio, warnings。
@@ -2041,7 +2057,8 @@ class RenderService:
                     preflight_warnings,
                     **({"caption_sidecar": True} if caption_sidecar else {}),
                     **({"progress_callback": progress_callback} if progress_callback else {}),
-                    **({"overwrite": True} if overwrite else {}))
+                    **({"overwrite": True} if overwrite else {}),
+                    **({"capture_output_identity": True} if capture_output_identity else {}))
 
         # 2. 编译 filter_complex 图 + 输入列表（有理数→float 仅在此层）
         #    _compile 在含字幕时会生成 ASS 临时目录（caption_cwd），需调用方清理。
@@ -2110,7 +2127,9 @@ class RenderService:
             # Publish only the verified file; staging and destination share a volume.
             if cancel_event is not None and cancel_event.is_set():
                 raise RenderCancelled("render cancelled before publication")
-            _publish_verified_video(tmp_path, out_path, overwrite=overwrite)
+            output_identity = _publish_export_output(tmp_path, out_path, overwrite=overwrite,
+                                                     capture_identity=capture_output_identity,
+                                                     cancel_event=cancel_event)
         finally:
             if stage is not None:
                 stage.cleanup()
@@ -2136,6 +2155,7 @@ class RenderService:
             **({"captionSidecar": probe.get("captionSidecar")} if caption_sidecar else {}),
             "videoEncoder": getattr(self._render_ctx, "video_encoder", "libx264"),
             "encoderFallback": getattr(self._render_ctx, "encoder_fallback", False),
+            **({"outputIdentity": output_identity} if capture_output_identity else {}),
         }
 
     def _render_in_windows(
@@ -2145,7 +2165,8 @@ class RenderService:
             video_bitrate_kbps: Optional[int], audio_bitrate_kbps: Optional[int],
             start: float, duration: float, preflight_warnings: list[str],
             progress_callback=None, caption_sidecar: bool = False,
-            overwrite: bool = False) -> dict[str, Any]:
+            overwrite: bool = False,
+            capture_output_identity: bool = False) -> dict[str, Any]:
         """Render dense long timelines with at most one window's inputs alive.
 
         FFV1/PCM intermediates avoid repeated lossy video/AAC encoding and AAC
@@ -2353,7 +2374,9 @@ class RenderService:
                 except InterruptedError as error:
                     raise RenderCancelled(str(error)) from error
             check_cancel()
-            _publish_verified_video(final, out_path, overwrite=overwrite)
+            output_identity = _publish_export_output(final, out_path, overwrite=overwrite,
+                                                     capture_identity=capture_output_identity,
+                                                     cancel_event=cancel_event)
         return {"output_path":out_path, "duration":probe["duration"],
                 "width":probe["width"], "height":probe["height"],
                 "has_audio":has_audio, "has_alpha":_pix_fmt_has_alpha(probe.get("pix_fmt")),
@@ -2374,7 +2397,8 @@ class RenderService:
                            "encodingAndVerificationSeconds":time.monotonic()-encoding_started,
                            "totalWindowSeconds":time.monotonic()-stage_started},
                 "videoEncoder":getattr(self._render_ctx,"video_encoder","libx264"),
-                "encoderFallback":getattr(self._render_ctx,"encoder_fallback",False)}
+                "encoderFallback":getattr(self._render_ctx,"encoder_fallback",False),
+                **({"outputIdentity": output_identity} if capture_output_identity else {})}
 
     def _verify_window_seams(self,seq,chunks,directory,start,overlay_position,cancel_event,alpha,quality):
         """Check the real two boundary pictures against a fresh spanning graph.

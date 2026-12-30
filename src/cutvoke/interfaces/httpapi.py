@@ -82,7 +82,7 @@ from cutvoke.storage.media_uploads import (receive_upload, relative_path as medi
 
 # Bump when preview rendering changes so neither disk cache nor browser ETag can
 # treat media produced by an older renderer as current for the same project data.
-PREVIEW_RENDER_CACHE_VERSION = 48
+PREVIEW_RENDER_CACHE_VERSION = 49
 # Keep first playback and local edits bounded even on dense effect timelines.
 PREVIEW_WINDOW_SECONDS = 2
 ASSET_MEDIA_TYPES = {
@@ -2524,6 +2524,13 @@ class HttpApi:
                 claim = None
                 job_id = body.get("jobId") or f"export_{uuid.uuid4().hex[:12]}"
                 store = self.service.store
+
+                def _output_conflict(claimed_job_id):
+                    # Historical success does not certify what a mutable pathname
+                    # currently contains, even if the filesystem cannot supply proof.
+                    return 409, {"error": {"code": "EXPORT_OUTPUT_CHANGED",
+                                           "message": "export completed, but its current output is missing, changed, or cannot be verified; choose a new output path for a new export",
+                                           "jobId": claimed_job_id}}
                 if store is not None:
                     import hashlib as _hl
                     request_key = f"{pid}|{proj.revision}|{out_abs}|{quality}"
@@ -2540,7 +2547,19 @@ class HttpApi:
                                                "message": str(e)}}
                     outcome = claim["outcome"]
                     if outcome == "cached":
+                        from cutvoke.rendering.export_identity import matches_identity
                         prev = dict(claim["job"]["result"] or {})
+                        # The claim has released its DB transaction. Throttle
+                        # integrity reads just like fresh exports, not under a
+                        # SQLite lock or by marking a historical success failed.
+                        try:
+                            with self.limiter.export_slot():
+                                verified = matches_identity(out_abs, claim.get("outputIdentity"))
+                        except GovernanceError as e:
+                            return 429, {"error": {"code": getattr(e, "code", "LIMIT_EXCEEDED"),
+                                                   "message": str(e)}}
+                        if not verified:
+                            return _output_conflict(claim["job"]["jobId"])
                         prev["jobId"] = claim["job"]["jobId"]
                         prev["cached"] = True
                         return 200, prev
@@ -2566,21 +2585,37 @@ class HttpApi:
                 try:
                     with self.limiter.export_slot():
                         render_options = dict(quality=quality, overwrite=True)
+                        if store is not None and claim is not None:
+                            render_options["capture_output_identity"] = True
                         if output_range is not None:
                             start, end = output_range
                             render_options.update(output_start=start,
                                                   output_duration=end - start)
-                        r = self.render.render(proj, out, **render_options)
+                        try:
+                            r = self.render.render(proj, out, **render_options)
+                        except GovernanceError:
+                            raise
+                        except Exception as e:  # noqa: BLE001
+                            return _fail("RENDER_FAILED", str(e), 500)
+                        r = dict(r)
+                        r["jobId"] = job_id
+                        if store is not None and claim is not None:
+                            # Publication evidence is captured by the renderer,
+                            # not attributed to a later file at the same path.
+                            identity = r.pop("outputIdentity", None)
+                            store.finish_export_job(job_id, status="succeeded", result=r,
+                                                    output_identity=identity)
+                            # A competing publisher (or unsupported file proof)
+                            # may have made the current output unverifiable by the
+                            # time this historical result was committed. Retain the
+                            # success row, but don't promise a current file or retry.
+                            from cutvoke.rendering.export_identity import matches_identity
+                            if not matches_identity(out_abs, identity):
+                                return _output_conflict(job_id)
+                        return 200, r
                 except GovernanceError as e:
                     code = getattr(e, "code", "LIMIT_EXCEEDED")
                     return _fail(code, str(e), 429)
-                except Exception as e:  # noqa: BLE001
-                    return _fail("RENDER_FAILED", str(e), 500)
-                r = dict(r)
-                r["jobId"] = job_id
-                if store is not None and claim is not None:
-                    store.finish_export_job(job_id, status="succeeded", result=r)
-                return 200, r
 
             # 封面导出（J10）：POST /api/v1/projects/{id}/cover
             #   body {outPath, t?, width?} → 抽帧（可选缩放）写 PNG/JPEG
