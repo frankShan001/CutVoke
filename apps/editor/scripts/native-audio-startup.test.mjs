@@ -15,6 +15,8 @@ function bindPlayerSeek(context) {
   context.seekPreviewVideo = exports.seekPreviewVideo;
   context.previewLoadSeekSite = exports.previewLoadSeekSite;
   context.loopRef ??= { current: { enabled: false } };
+  context.nativeBoundedClockTime ??= () => null;
+  context.matchesBoundedDecoder ??= () => false;
   context.qaSeekReads = 0;
   context.readSeekEvidence = () => { context.qaSeekReads++; return {}; };
   return context;
@@ -642,6 +644,263 @@ function playerAudioPublication(evidence = false) {
   }, setCursor(t) { cursor = t; video.seeking = false; }, action: context.dispatchRef.current };
 }
 const staleAudioTime = .4411791383219956, nextAudioTime = .928798185941043;
+
+// A bounded decoder event can be delivered between the native tick and React's
+// newer render. Replay the observed 3.029 -> 3.290s discrepancy using Player's
+// real tick, reducer, metadata/ref callbacks, and reconciliation effects.
+function boundedNativeReportRace(delivery, change = () => {}, beforeCommit = false) {
+  const h = playerAudioPublication(true), c = h.context;
+  const player = readFileSync(new URL('../src/components/Player.tsx', import.meta.url), 'utf8');
+  const file = ts.createSourceFile('Player.tsx', player, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const body = {};
+  const visit = node => {
+    if (ts.isVariableDeclaration(node) && ['onVideoLoaded','bindPreviewVideo','nativeBoundedClockTime','matchesBoundedDecoder','audioPlaybackClock'].includes(node.name.getText(file))) {
+      body[node.name.getText(file)] = node.initializer.arguments[0].getText(file);
+    }
+    ts.forEachChild(node,visit);
+  };
+  visit(file); assert.ok(body.onVideoLoaded && body.bindPreviewVideo);
+  const source = '/api/v1/projects/p/preview-window?index=1', media = 'blob:bounded-1', identity = 'p:stable';
+  const old = 3.0290249433106577, newer = 3.2902494331065757;
+  Object.assign(c, { currentId:'p', videoUrl:source, mediaUrl:media, previewIdentity:identity,
+    windowStart:2, windowEnd:4, mediaEndSecs:5, ordinaryPlayIntent:{current:false},
+    decodePlayheadRef:{current:old}, document:{baseURI:'http://127.0.0.1/'}, URL,
+    usePrepared:false, setMode:()=>{}, bindVideo:video=>{c.videoRef.current=video;}, confirmFrame:()=>{},recordPreviewPhase:()=>{} });
+  c.windowBoundsRef.current={source,start:2,end:4};
+  c.publicationScope.current={projectId:'p',source,mediaUrl:media,start:2,end:4,
+    mode:'video',playing:true,scrubbing:false,previewIdentity:identity,seekVersion:19};
+  let deviceTime=10, nativeTime=3;
+  const deviceClock=()=>deviceTime;
+  c.audioTransportRef.current={...c.audioTransportRef.current,time:3,started:10,clock:deviceClock};
+  c.nativeAudioClockRef.current=deviceClock;
+  c.nativeAudioPositionRef={current:()=>nativeTime};
+  c.auditionBoundary={current:time=>time>=3.5?3.5:null};
+  c.ownsImageClock=()=>false;
+  Object.assign(h.video,{duration:2,ended:false,currentSrc:media,paused:false,readyState:4});
+  h.video.dataset={previewSource:source,previewIdentity:identity};
+  h.setCursor(old-2);h.tick(old,100);h.commit();c.decodePlayheadRef.current=c.decodePlayhead;
+  h.setCursor(newer-2);h.tick(newer,600);
+  assert.equal(c.reportedVideoTimeRef.current,newer,'audio tick advances before React commits');
+  assert.equal(c.decodePlayheadRef.current,old,'the delayed decode render is still old');
+  assert.equal(c.state.playhead,old);
+  h.setCursor(1.393737);h.writes.length=0;
+  runInNewContext(ts.transpileModule(`
+    ${body.nativeBoundedClockTime ? `globalThis.nativeBoundedClockTime = ${body.nativeBoundedClockTime};` : ''}
+    ${body.matchesBoundedDecoder ? `globalThis.matchesBoundedDecoder = ${body.matchesBoundedDecoder};` : ''}
+    exports.loaded = ${body.onVideoLoaded};
+    exports.bind = ${body.bindPreviewVideo};
+    exports.clock = ${body.audioPlaybackClock};`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
+  change(h,c);
+  const authority=c.nativeBoundedClockTime();
+  const proof=c.matchesBoundedDecoder(h.video)?authority:null;
+  if(delivery==='pool-bind'){
+    const pool=readFileSync(new URL('../src/components/PreviewVideoPool.tsx',import.meta.url),'utf8');
+    const poolFile=ts.createSourceFile('PreviewVideoPool.tsx',pool,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+    const effects=[];
+    const collect=node=>{
+      if(ts.isCallExpression(node)&&node.expression.getText(poolFile)==='useLayoutEffect'){
+        const body=node.arguments[0].getText(poolFile);
+        if(body.includes('setEntries(previous')||body.includes('bindVideo(current)')) effects.push(body);
+      }
+      ts.forEachChild(node,collect);
+    };collect(poolFile);assert.equal(effects.length,2);
+    let pendingEntries;
+    const entries=[{source,src:media,bytes:100}];
+    const host={source,src:c.publicationScope.current.mediaUrl,bytes:100,entries,
+      nodes:{current:new Map([[source,h.video]])},refs:{current:new Map()},
+      setEntries:fn=>{pendingEntries=fn(entries);},bindVideo:c.exports.bind};
+    runInNewContext(ts.transpileModule(`(${effects[0]})();(${effects[1]})();`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,host);
+    assert.equal(pendingEntries[0].src,host.src);
+    assert.equal(h.video.currentSrc,media,'pool bind occurred before new entry committed');
+  }else if(delivery==='bind')c.exports.bind(h.video);
+  else c.exports.loaded({type:'loadeddata',currentTarget:h.video});
+  if(beforeCommit){h.layout();h.external();}
+  h.commit();c.decodePlayheadRef.current=c.decodePlayhead;h.layout();h.external();
+  return {h,c,old,newer,proof,authority, clock:(device,media)=>{deviceTime=device;nativeTime=media;return c.exports.clock(false);}};
+}
+
+for(const delivery of ['loadeddata','bind']) test(`stale bounded decoder ${delivery} cannot retire a newer native audition clock`, () => {
+  const {h,c,newer}=boundedNativeReportRace(delivery);
+  assert.equal(c.audioTransportRef.current.active,true,'committed native audio must remain active through visual reconciliation');
+  assert.equal(c.reportedVideoTimeRef.current,newer,'decoder event cannot overwrite the newer audio report');
+  assert.deepEqual(h.resetEvents,[]);
+  assert.ok(h.writes.every(t=>t>=newer-2-.00001),'never seek back to stale decode playhead');
+});
+
+test('a same-generation bounded media replacement retains native publication before delayed commit', () => {
+  const {h,c,newer,proof}=boundedNativeReportRace('bind',(h,c)=>{
+    // A fetch can replace the bounded blob, without a new project, seek, or
+    // native clock. The old decoder publication still owns the shown cursor.
+    const media='blob:bounded-new';
+    c.publicationScope.current={...c.publicationScope.current,mediaUrl:media};
+    h.video.currentSrc=media;
+  },true);
+  assert.equal(proof,newer);
+  assert.equal(c.audioTransportRef.current.active,true);
+  assert.equal(c.reportedVideoTimeRef.current,newer);
+  assert.deepEqual(h.resetEvents,[]);
+  assert.ok(h.writes.every(t=>t>=newer-2-.00001));
+});
+
+test('pooled bounded src replacement cannot rewind native report before DOM commit',()=>{
+  const {h,c,newer}=boundedNativeReportRace('pool-bind',(_h,c)=>{
+    c.publicationScope.current={...c.publicationScope.current,mediaUrl:'blob:replacement'};
+  },true);
+  assert.equal(c.reportedVideoTimeRef.current,newer);
+  assert.equal(c.audioTransportRef.current.active,true);
+  assert.deepEqual(h.resetEvents,[]);
+  assert.deepEqual(h.writes,[],'old decoder must not be seeked for new blob');
+});
+test('stale loadeddata on previous bounded blob cannot overwrite native report',()=>{
+  const {h,c,newer}=boundedNativeReportRace('loadeddata',(_h,c)=>{
+    c.publicationScope.current={...c.publicationScope.current,mediaUrl:'blob:replacement'};
+  },true);
+  assert.equal(c.reportedVideoTimeRef.current,newer);
+  assert.equal(c.audioTransportRef.current.active,true);
+  assert.deepEqual(h.resetEvents,[]);
+  assert.deepEqual(h.writes,[]);
+});
+test('older commit from prior bounded decoder publication must not reset same native generation',()=>{
+  const {h,c}=boundedNativeReportRace('bind',(h,c)=>{
+    c.publicationScope.current={...c.publicationScope.current,mediaUrl:'blob:replacement'};
+    h.video.currentSrc='blob:replacement';
+    h.setCursor(1.45);h.tick(3.45,700);
+  },true);
+  assert.equal(c.audioTransportRef.current.active,true);
+  assert.deepEqual(h.resetEvents,[]);
+});
+
+test('native publication continues while old bounded blob is pending replacement, with no obsolete decoder seek',()=>{
+  const {h,c}=boundedNativeReportRace('pool-bind',(h,c)=>{
+    c.publicationScope.current={...c.publicationScope.current,mediaUrl:'blob:replacement'};
+    h.setCursor(.1);h.tick(3.45,700);
+  },true);
+  assert.equal(c.audioTransportRef.current.active,true);
+  assert.equal(c.reportedVideoTimeRef.current,3.45);
+  assert.deepEqual(h.resetEvents,[]);
+  assert.deepEqual(h.writes,[]);
+});
+test('uncached next bounded window keeps native publication through empty src and new decoder',()=>{
+  let pending, prior, pendingProof, pendingMatches;
+  const {h,c}=boundedNativeReportRace('bind',(h,c)=>{
+    // A native tick crosses the 2s window boundary. Committing that report
+    // requests B, but usePreviewSegments has no blob yet. PreviewVideoPool
+    // binds null for the empty src. The native clock continues independently.
+    c.mediaEndSecs=7;
+    c.auditionBoundary.current=time=>time>=6?6:null;
+    h.tick(4.01,700);h.commit();c.decodePlayheadRef.current=c.decodePlayhead;
+    prior=c.lastAudioPublication.current;
+    const source='/api/v1/projects/p/preview-window?index=2',media='blob:bounded-2';
+    c.windowStart=4;c.windowEnd=6;
+    c.windowBoundsRef.current={source,start:4,end:6};
+    c.publicationScope.current={...c.publicationScope.current,source,mediaUrl:'',start:4,end:6};
+    c.exports.bind(null);assert.equal(c.videoRef.current,null);
+    h.tick(4.3,800);h.tick(4.6,900);
+    pending=c.lastAudioPublication.current;
+    pendingProof=c.nativeBoundedClockTime();
+    pendingMatches=c.matchesBoundedDecoder(null);
+    assert.equal(c.reportedVideoTimeRef.current,4.6);
+    // B's decoder is a genuinely different pool node. The older committed
+    // render still points to the boundary when its bind callback arrives.
+    c.publicationScope.current={...c.publicationScope.current,mediaUrl:media};
+    let cursor=.01;
+    h.video={...h.video,dataset:{previewSource:source,previewIdentity:'p:stable'},
+      currentSrc:media,get currentTime(){return cursor;},set currentTime(t){h.writes.push(t);cursor=t;}};
+  },true);
+  assert.equal(c.audioTransportRef.current.active,true,'empty-src handoff must not retire current graph clock');
+  assert.equal(c.reportedVideoTimeRef.current,4.6);
+  assert.equal(pendingProof,4.6);
+  assert.equal(pendingMatches,false);
+  assert.equal(pending.stamp.epoch,prior.stamp.epoch);
+  assert.equal(pending.stamp.ordinal,prior.stamp.ordinal+2);
+  assert.equal(pending.mediaSource,prior.mediaSource,'retain prior verified decoder while B has no node');
+  assert.deepEqual(h.resetEvents,[]);
+  assert.ok(h.writes.some(time=>Math.abs(time-.6)<1e-9),'new decoder aligns to current clock');
+  assert.ok(h.writes.every(time=>time>=.6-1e-9),'no seek back to old boundary');
+});
+
+test('empty-src bounded handoff authority still requires verified prior native generation',()=>{
+  const changes=[
+    (h,c)=>{h.action({type:'PLAYHEAD_SET',t:4.25});h.commit();
+      c.publicationScope.current={...c.publicationScope.current,seekVersion:c.state.playheadSeekVersion};},
+    (_h,c)=>{c.publicationScope.current={...c.publicationScope.current,projectId:'different'};},
+    (_h,c)=>{c.publicationScope.current={...c.publicationScope.current,previewIdentity:'different'};},
+    (_h,c)=>{c.audioTransportRef.current.epoch={};},
+    (_h,c)=>{c.nativeAudioClockRef.current=()=>11;},
+    (_h,c)=>{c.lastAudioPublication.current={...c.lastAudioPublication.current,mediaSource:'blob:unverified'};},
+  ];
+  for(const change of changes){
+    let authority;
+    boundedNativeReportRace('bind',(h,c)=>{
+      const source='/api/v1/projects/p/preview-window?index=2';
+      c.publicationScope.current={...c.publicationScope.current,source,mediaUrl:'',start:4,end:6};
+      c.exports.bind(null);
+      change(h,c);authority=c.nativeBoundedClockTime();
+      assert.equal(c.matchesBoundedDecoder(null),false);
+    });
+    assert.equal(authority,null);
+  }
+});
+
+test('out-of-window native cursor is retained without seeking an exhausted bounded decoder',()=>{
+  const {h,c,newer}=boundedNativeReportRace('bind',(_h,c)=>{
+    c.windowBoundsRef.current={...c.windowBoundsRef.current,end:3.1};
+  },true);
+  assert.equal(c.audioTransportRef.current.active,true);
+  assert.equal(c.reportedVideoTimeRef.current,newer);
+  assert.deepEqual(h.writes,[]);
+});
+
+test('bounded decoder authority is not transferable to an explicit seek, clock, project, or source', () => {
+  const changes = [
+    (h,c)=>{h.action({type:'PLAYHEAD_SET',t:2.4});h.commit();c.decodePlayheadRef.current=2.4;
+      c.publicationScope.current={...c.publicationScope.current,seekVersion:c.state.playheadSeekVersion};},
+    (_h,c)=>{c.publicationScope.current={...c.publicationScope.current,projectId:'new'};},
+    (h,c)=>{c.publicationScope.current={...c.publicationScope.current,previewIdentity:'new'};
+      h.video.dataset.previewIdentity='new';},
+    (_h,c)=>{c.audioTransportRef.current.epoch={};},
+    (_h,c)=>{c.audioTransportRef.current.clock=()=>11;},
+    (_h,c)=>{c.nativeAudioClockRef.current=()=>11;},
+    (_h,c)=>{c.audioTransportRef.current.active=false;},
+    (_h,c)=>{c.nativeAudioRef.current=false;},
+    (_h,c)=>{c.playingRef.current=false;},
+    (_h,c)=>{c.scrubbingRef.current=true;},
+    (_h,c)=>{c.loopRef.current.enabled=true;},
+    (h)=>{h.video.dataset.previewSource='wrong';},
+    (h)=>{h.video.dataset.previewIdentity='wrong';},
+    (h)=>{h.video.currentSrc='blob:obsolete';},
+  ];
+  for(const [index,change] of changes.entries()){
+    const {proof,authority}=boundedNativeReportRace('loadeddata',change);
+    assert.equal(proof,null);
+    if(index<11)assert.equal(authority,null);
+    else assert.equal(authority,3.2902494331065757);
+  }
+  const explicit=boundedNativeReportRace('loadeddata',(h,c)=>{
+    h.action({type:'PLAYHEAD_SET',t:2.4});h.commit();c.decodePlayheadRef.current=2.4;
+    c.publicationScope.current={...c.publicationScope.current,seekVersion:c.state.playheadSeekVersion};
+  });
+  assert.equal(explicit.c.reportedVideoTimeRef.current,2.4);
+  assert.ok(explicit.h.writes.some(time=>Math.abs(time-.4)<1e-9),'explicit seek still positions decoder');
+});
+
+test('bounded reconciliation preserves actual current clock and a committed InteractiveAudio voice', async () => {
+  const p=boundedNativeReportRace('loadeddata');
+  const h=updateHarness();h.update();await flush();assert.equal(h.stats.commit,1);
+  // At the observed falling edge, the healthy graph would have advanced to
+  // 3.44 s and the native media to 3.472 s, still within the word boundary.
+  h.element.currentTime=3.472;
+  const before={...h.stats};
+  const clock=p.clock(10.44,3.472);
+  assert.equal(clock.playing,true);assert.ok(Math.abs(clock.time-3.44)<1e-9);
+  h.latest.current.playbackClock=()=>p.clock(10.44,h.element.currentTime);
+  h.update();await flush();
+  for(const key of ['pause','play','reset','commit','seek'])assert.equal(h.stats[key],before[key],key);
+  assert.equal(h.element.paused,false);
+  const boundary=p.clock(10.52,3.51);
+  assert.equal(boundary.playing,false);assert.equal(boundary.time,3.5);
+});
+
 
 for (const delayedUntilPassive of [false, true]) {
   test(`older native audio render is ignored when a newer tick arrives before ${delayedUntilPassive ? 'passive sync' : 'layout'}`, () => {
