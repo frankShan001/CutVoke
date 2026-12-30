@@ -55,11 +55,16 @@ meson_library libass -Dtest=disabled -Dcompare=disabled -Dprofile=disabled -Dfuz
   -Dfontconfig=disabled -Ddirectwrite=enabled -Dcoretext=disabled -Dlibunibreak=disabled
 meson_library rubberband -Dauto_features=disabled -Dfft=builtin -Dresampler=builtin
 
+# Header-only, pinned FFmpeg codec API. The NVIDIA display driver provides
+# the runtime DLLs; do not link or bundle CUDA SDK / proprietary driver files.
+make -C "$task_work/nv-codec-headers" install PREFIX="$task_prefix" LIBDIR=lib
+
 cd "$task_work/ffmpeg"
 ./configure --prefix="$task_prefix" --target-os=mingw32 --arch=x86_64 --cross-prefix=x86_64-w64-mingw32- \
   --pkg-config=pkg-config --pkg-config-flags=--static --disable-autodetect --disable-shared --enable-static \
   --disable-debug --disable-doc --disable-ffplay --enable-gpl --enable-version3 --enable-libx264 \
   --enable-zlib --enable-libass --enable-libfreetype --enable-libharfbuzz --enable-libfribidi --enable-librubberband \
+  --enable-ffnvcodec --enable-nvenc --disable-cuvid --disable-nvdec \
   --extra-cflags="-I$task_prefix/include -O2" --extra-ldflags="-L$task_prefix/lib $LDFLAGS" --extra-libs=-lstdc++
 cp ffbuild/config.log "$task_output/licenses/ffmpeg-config.log"
 make -j"$task_jobs"
@@ -83,6 +88,19 @@ python3 - "$task_work" "$task_output" <<'PY'
 from pathlib import Path
 import hashlib,json,shutil,sys
 work,out=map(Path,sys.argv[1:])
+# The pinned header repo has no standalone LICENSE: each header carries its
+# own complete MIT notice. Retain all notices alongside the full source archive.
+headers = sorted((work/'nv-codec-headers/include/ffnvcodec').glob('*.h'))
+assert len(headers) == 5, 'Unexpected pinned NV codec header layout'
+notices = out/'licenses/nv-codec-headers'
+notices.mkdir(exist_ok=True)
+for header in headers:
+    text=header.read_text('utf-8')
+    assert text.startswith('/*') and '*/' in text, header
+    notice=text.split('*/',1)[0]+'*/\n'
+    assert 'Permission is hereby granted' in notice and 'Copyright' in notice, header
+    (notices/(header.name+'.txt')).write_text(notice, 'utf-8')
+shutil.copyfile(work/'nv-codec-headers/README', notices/'README.txt')
 shutil.copyfile(work/'ffmpeg/ffbuild/config.log',work/'sources/config.log')
 shutil.copyfile(out/'licenses/toolchain.txt',work/'sources/toolchain.txt')
 shutil.make_archive(str(out/'Corresponding-Source'), 'zip', work/'sources')

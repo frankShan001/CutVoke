@@ -102,8 +102,8 @@ def expression(keyframes: List[Keyframe], time: str, default: float) -> str:
     if not keyframes:
         return f"{default:.12g}"
     kfs = sorted(keyframes, key=lambda keyframe: keyframe.time.to_fraction())
-    result = f"{kfs[-1].value:.12g}"
-    for a, b in reversed(list(zip(kfs, kfs[1:]))):
+    segments: list[tuple[float, str]] = []
+    for a, b in zip(kfs, kfs[1:]):
         start = float(a.time.to_fraction())
         end = float(b.time.to_fraction())
         if end <= start:
@@ -125,7 +125,22 @@ def expression(keyframes: List[Keyframe], time: str, default: float) -> str:
             steps.append(f"(3*(1-ld(3))*(1-ld(3))*ld(3)*{y1:.12g}+3*(1-ld(3))*ld(3)*ld(3)*{y2:.12g}+pow(ld(3),3))")
             progress = "(" + ";".join(steps) + ")"
         value = f"({a.value:.12g}+({b.value - a.value:.12g})*({progress}))"
-        result = f"if(lt({time},{end:.12g}),{value},{result})"
+        segments.append((end, value))
+
+    # Each leaf is the original segment value expression or the final hold.
+    # A balanced search avoids hitting FFmpeg's expression-recursion limit
+    # on dense lanes. Keep strict end comparisons and lazy if() branches:
+    # only the chosen segment (including its Bezier registers) is evaluated.
+    tail = f"{kfs[-1].value:.12g}"
+
+    def branch(start: int, stop: int) -> str:
+        if stop - start == 1:
+            return segments[start][1] if start < len(segments) else tail
+        middle = (start + stop) // 2
+        boundary = segments[middle - 1][0]
+        return f"if(lt({time},{boundary:.12g}),{branch(start, middle)},{branch(middle, stop)})"
+
+    result = branch(0, len(segments) + 1)
     first = float(kfs[0].time.to_fraction())
     return f"if(lte({time},{first:.12g}),{kfs[0].value:.12g},{result})"
 
