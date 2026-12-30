@@ -79,7 +79,7 @@ def admit_window(renderer, session, seq, graph, inputs, *, cursor, duration,
     if not session.compiled_enabled:
         return None
     ctx = renderer._render_ctx
-    if (alpha or not inputs or chunk_audio or caption_cwd or quality not in ('high', 'medium', 'low', 'preview')
+    if (not inputs or chunk_audio or caption_cwd or quality not in ('high', 'medium', 'low', 'preview')
             or getattr(ctx, 'gpu', None) is not None or getattr(ctx, 'pixel_gpu', None) is not None
             or getattr(ctx, 'bounded_origin', None) is not None or getattr(ctx, 'clip_clocks', {})
             or getattr(ctx, 'preview_scale', 1) != 1
@@ -99,6 +99,18 @@ def admit_window(renderer, session, seq, graph, inputs, *, cursor, duration,
         import os
         import subprocess
         from cutvoke.rendering.render import _is_image_src, _setpts_clears_frame_rate, RenderError, RenderCancelled
+        if alpha:
+            # The existing transparent FFV1 path keeps packed RGBA/BGRA.
+            # Selective reuse is proven only for ordinary static PNG pictures;
+            # prepared media, non-PNG/animated pictures and mixed input graphs
+            # retain the existing full-snapshot recovery contract.
+            def png_path(path):
+                # Do not admit image2-style sequences: their numbered files
+                # would not be covered by the literal source content digest.
+                return '%' not in path and os.path.splitext(path)[1].lower() == '.png'
+            if any(not png_path(clip.asset_ref.source_path)
+                   for track in seq.tracks if track.kind == 'video' for clip in track.clips):
+                return None
         if any(clip.keyframes and not _is_image_src(clip.asset_ref.source_path)
                for track in seq.tracks for clip in track.clips):
             return None  # Non-image animated clips retain full-snapshot recovery.
@@ -111,6 +123,14 @@ def admit_window(renderer, session, seq, graph, inputs, *, cursor, duration,
             digest = session.source_digest(path)
             if digest is None:
                 return None
+            if alpha:
+                if not png_path(path):
+                    return None
+                info = renderer.probe_media(path)
+                if (not info.get('has_video') or info.get('has_audio')
+                        or info.get('video_codec') != 'png'
+                        or info.get('format') != 'png_pipe'):
+                    return None
             args = ['-threads', '2']
             if _is_image_src(path):
                 args += ['-loop', '1', '-framerate', f'{rate.numerator}/{rate.denominator}']
@@ -137,6 +157,8 @@ def admit_window(renderer, session, seq, graph, inputs, *, cursor, duration,
             f'trim-start-frame={math.ceil(start * float(rate) - 1e-7)}',
             f'trim-end-frame={math.ceil((start + duration) * float(rate) - 1e-7)}',
             f'setpts-clears-fps={_setpts_clears_frame_rate(renderer.ffmpeg)}')
+        if alpha:
+            outputs += ('pixel-format=bgra',)
         return CompiledWindowIdentity(graph, tuple(ordered), origin, (cursor, cursor + duration),
             (rate.numerator, rate.denominator), (seq.width, seq.height),
             renderer._working_video_filter(), getattr(ctx, 'working_color', 'bt709'),
