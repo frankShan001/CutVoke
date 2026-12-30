@@ -128,6 +128,7 @@
   "Ctrl/⌘ 单击，Shift 连选，空白拖动框选": "Strg/⌘-Klick; Umschalt für Bereich; leeren Bereich für Rahmenauswahl ziehen",
   "CutVoke 编辑器": "CutVoke Editor",
   "Ed25519 公钥 PEM 文件": "Ed25519 öffentliche Schlüssel PEM Datei",
+  "GPU 与 CPU 的画质档并不等价。速度、体积和画质因素材而异；视频码率是目标值，不是文件大小上限。": "GPU- und CPU-Qualitätsvorgaben sind nicht gleichwertig. Geschwindigkeit, Dateigröße und Bildqualität hängen vom Material ab. Die Video-Bitrate ist ein Zielwert, keine Dateigrößenbegrenzung.",
   "GPU 初始化失败，正在回退到 CPU": "GPU-Initialisierung fehlgeschlagen; Wechsel zur CPU",
   "GPU 加速": "GPU-Beschleunigung",
   "GPU 推理失败，正在回退到 CPU": "GPU-Inferenz fehlgeschlagen; Wechsel zur CPU",

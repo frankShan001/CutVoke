@@ -102,6 +102,7 @@ async function harness(draft = null, deferJobs = false, selectedRange = null, { 
   await act(async () => { tree = create(view()); });
   const input = () => tree.root.findAllByType('input').find(n => n.props['aria-label'] === '输出文件路径');
   const find = label => tree.root.findAllByType('input').find(n => n.props['aria-label'] === label);
+  const select = label => tree.root.findAllByType('select').find(n => n.props['aria-label'] === label);
   const prefill = () => tree.root.findAllByType('button').find(n => n.props.children === '使用所选片段的时间范围');
   const submit = (label = '开始导出') => tree.root.findAllByType('button').find(n => n.props['aria-label'] === label);
   const button = label => tree.root.findAllByType('button').find(n => n.props.children === label);
@@ -111,7 +112,7 @@ async function harness(draft = null, deferJobs = false, selectedRange = null, { 
     tree.update(view());
   });
   const shareField = () => tree.root.findAllByType('textarea').find(n => n.props['aria-label'] === '复制分享文案');
-  return { input, find, prefill, submit, button, shareField, revise, queued, exportOptions, copied, memory, actionsSeen,
+  return { input, find, select, prefill, submit, button, shareField, revise, queued, exportOptions, copied, memory, actionsSeen,
     exactText: value => tree.root.findAll(n => typeof n.type === "string" && n.props.children === value),
     reopen: async () => {
       await act(async () => tree.unmount());
@@ -187,6 +188,41 @@ test('explicitly cleared input stays empty after blur', async () => {
 const exportJob = status => ({ jobId: 'job-one', status, outPath: '/project/exports/history.mp4',
   quality: 'low', createdAt: Date.now() / 1000,
   result: status === 'succeeded' ? { output_path: '/project/exports/history.mp4', duration: 2, width: 320, height: 180 } : null });
+
+const encodingHint = 'GPU 与 CPU 的画质档并不等价。速度、体积和画质因素材而异；视频码率是目标值，不是文件大小上限。';
+
+test('H.264 encoding caveat describes quality and bitrate without changing the export request', async () => {
+  const h = await harness({ outPath: '/draft.mp4', quality: 'medium', videoBitrate: '1800', audioBitrate: '128' },
+    false, null, { flush: async () => true });
+  try {
+    const notes = h.exactText(encodingHint);
+    assert.equal(notes.length, 1);
+    assert.ok(notes[0].props.id);
+    assert.equal(h.select('画质').props['aria-describedby'], notes[0].props.id);
+    assert.equal(h.find('视频码率（kbps）').props['aria-describedby'], notes[0].props.id);
+    await act(async () => h.submit().props.onClick());
+    assert.deepEqual(h.exportOptions, [{ transparent: false, videoBitrateKbps: 1800, audioBitrateKbps: 128, overwrite: true }]);
+  } finally { await h.close(); }
+});
+
+test('switching to transparent export removes the H.264 caveat and bitrate request', async () => {
+  const h = await harness({ outPath: '/draft.mp4', videoBitrate: '1800', audioBitrate: '128' },
+    false, null, { flush: async () => true });
+  try {
+    const toggle = () => h.find('透明背景（ProRes 4444）');
+    await act(async () => toggle().props.onChange({ target: { checked: true } }));
+    assert.equal(h.input().props.value, '/draft.mov');
+    assert.equal(h.exactText(encodingHint).length, 0);
+    assert.equal(h.select('画质').props['aria-describedby'], undefined);
+    assert.equal(h.find('视频码率（kbps）'), undefined);
+    await act(async () => toggle().props.onChange({ target: { checked: false } }));
+    assert.equal(h.exactText(encodingHint).length, 1);
+    assert.equal(h.find('视频码率（kbps）').props.value, '1800');
+    await act(async () => toggle().props.onChange({ target: { checked: true } }));
+    await act(async () => h.submit().props.onClick());
+    assert.deepEqual(h.exportOptions, [{ transparent: true, overwrite: true }]);
+  } finally { await h.close(); }
+});
 
 test('completed receipts display the reported encoder and only an explicit fallback', async () => {
   const cases = [
