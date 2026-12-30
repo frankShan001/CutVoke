@@ -780,6 +780,68 @@ test('native publication continues while old bounded blob is pending replacement
   assert.deepEqual(h.resetEvents,[]);
   assert.deepEqual(h.writes,[]);
 });
+test('uncached next bounded window keeps native publication through empty src and new decoder',()=>{
+  let pending, prior, pendingProof, pendingMatches;
+  const {h,c}=boundedNativeReportRace('bind',(h,c)=>{
+    // A native tick crosses the 2s window boundary. Committing that report
+    // requests B, but usePreviewSegments has no blob yet. PreviewVideoPool
+    // binds null for the empty src. The native clock continues independently.
+    c.mediaEndSecs=7;
+    c.auditionBoundary.current=time=>time>=6?6:null;
+    h.tick(4.01,700);h.commit();c.decodePlayheadRef.current=c.decodePlayhead;
+    prior=c.lastAudioPublication.current;
+    const source='/api/v1/projects/p/preview-window?index=2',media='blob:bounded-2';
+    c.windowStart=4;c.windowEnd=6;
+    c.windowBoundsRef.current={source,start:4,end:6};
+    c.publicationScope.current={...c.publicationScope.current,source,mediaUrl:'',start:4,end:6};
+    c.exports.bind(null);assert.equal(c.videoRef.current,null);
+    h.tick(4.3,800);h.tick(4.6,900);
+    pending=c.lastAudioPublication.current;
+    pendingProof=c.nativeBoundedClockTime();
+    pendingMatches=c.matchesBoundedDecoder(null);
+    assert.equal(c.reportedVideoTimeRef.current,4.6);
+    // B's decoder is a genuinely different pool node. The older committed
+    // render still points to the boundary when its bind callback arrives.
+    c.publicationScope.current={...c.publicationScope.current,mediaUrl:media};
+    let cursor=.01;
+    h.video={...h.video,dataset:{previewSource:source,previewIdentity:'p:stable'},
+      currentSrc:media,get currentTime(){return cursor;},set currentTime(t){h.writes.push(t);cursor=t;}};
+  },true);
+  assert.equal(c.audioTransportRef.current.active,true,'empty-src handoff must not retire current graph clock');
+  assert.equal(c.reportedVideoTimeRef.current,4.6);
+  assert.equal(pendingProof,4.6);
+  assert.equal(pendingMatches,false);
+  assert.equal(pending.stamp.epoch,prior.stamp.epoch);
+  assert.equal(pending.stamp.ordinal,prior.stamp.ordinal+2);
+  assert.equal(pending.mediaSource,prior.mediaSource,'retain prior verified decoder while B has no node');
+  assert.deepEqual(h.resetEvents,[]);
+  assert.ok(h.writes.some(time=>Math.abs(time-.6)<1e-9),'new decoder aligns to current clock');
+  assert.ok(h.writes.every(time=>time>=.6-1e-9),'no seek back to old boundary');
+});
+
+test('empty-src bounded handoff authority still requires verified prior native generation',()=>{
+  const changes=[
+    (h,c)=>{h.action({type:'PLAYHEAD_SET',t:4.25});h.commit();
+      c.publicationScope.current={...c.publicationScope.current,seekVersion:c.state.playheadSeekVersion};},
+    (_h,c)=>{c.publicationScope.current={...c.publicationScope.current,projectId:'different'};},
+    (_h,c)=>{c.publicationScope.current={...c.publicationScope.current,previewIdentity:'different'};},
+    (_h,c)=>{c.audioTransportRef.current.epoch={};},
+    (_h,c)=>{c.nativeAudioClockRef.current=()=>11;},
+    (_h,c)=>{c.lastAudioPublication.current={...c.lastAudioPublication.current,mediaSource:'blob:unverified'};},
+  ];
+  for(const change of changes){
+    let authority;
+    boundedNativeReportRace('bind',(h,c)=>{
+      const source='/api/v1/projects/p/preview-window?index=2';
+      c.publicationScope.current={...c.publicationScope.current,source,mediaUrl:'',start:4,end:6};
+      c.exports.bind(null);
+      change(h,c);authority=c.nativeBoundedClockTime();
+      assert.equal(c.matchesBoundedDecoder(null),false);
+    });
+    assert.equal(authority,null);
+  }
+});
+
 test('out-of-window native cursor is retained without seeking an exhausted bounded decoder',()=>{
   const {h,c,newer}=boundedNativeReportRace('bind',(_h,c)=>{
     c.windowBoundsRef.current={...c.windowBoundsRef.current,end:3.1};

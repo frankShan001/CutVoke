@@ -424,7 +424,7 @@ export function Player() {
   // Do not extend this authority to an explicit seek or a different timeline.
   const nativeBoundedClockTime = useCallback((): number | null => {
     const latest = lastAudioPublication.current, transport = audioTransportRef.current, scope = publicationScope.current;
-    if (!latest || !scope.projectId || !scope.mediaUrl || scope.mode !== "video" ||
+    if (!latest || !scope.projectId || scope.mode !== "video" ||
         !scope.source.includes("/preview-window?") || !latest.scope.source.includes("/preview-window?") ||
         latest.scope.projectId !== scope.projectId || latest.scope.previewIdentity !== scope.previewIdentity ||
         latest.scope.mode !== "video" || latest.scope.seekVersion !== scope.seekVersion ||
