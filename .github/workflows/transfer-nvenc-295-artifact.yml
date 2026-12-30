@@ -1,0 +1,179 @@
+# Transport-only branch for the physical NVENC acceptance test. Never merge.
+name: Transfer exact NVENC test artifact
+on:
+  push:
+    branches:
+      - test/transfer-nvenc-295-artifact
+    paths:
+      - '.github/workflows/transfer-nvenc-295-artifact.yml'
+permissions:
+  actions: read
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download the existing public CI artifact and check exact bytes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          gh api repos/frankShan001/CutVoke/actions/artifacts/18190869217/zip > original.zip
+          test "$(stat --format=%s original.zip)" = 454799617
+          echo "9326d5fa63341a0391fafb49a3fe24aabe7acda6bb7918a260721400621e46f6  original.zip" | sha256sum --check -
+          mkdir parts
+          split --bytes=24M --numeric-suffixes=0 --suffix-length=2 --additional-suffix=.bin original.zip parts/part-
+          test "$(find parts -type f | wc -l)" = 19
+          sha256sum parts/part-*.bin
+      - name: Retain part 00
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-00
+          path: parts/part-00.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 01
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-01
+          path: parts/part-01.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-02
+          path: parts/part-02.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 03
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-03
+          path: parts/part-03.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 04
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-04
+          path: parts/part-04.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 05
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-05
+          path: parts/part-05.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 06
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-06
+          path: parts/part-06.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 07
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-07
+          path: parts/part-07.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 08
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-08
+          path: parts/part-08.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 09
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-09
+          path: parts/part-09.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 10
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-10
+          path: parts/part-10.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 11
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-11
+          path: parts/part-11.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 12
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-12
+          path: parts/part-12.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 13
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-13
+          path: parts/part-13.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 14
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-14
+          path: parts/part-14.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 15
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-15
+          path: parts/part-15.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 16
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-16
+          path: parts/part-16.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 17
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-17
+          path: parts/part-17.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Retain part 18
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: nvenc295-part-18
+          path: parts/part-18.bin
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
