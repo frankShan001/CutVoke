@@ -749,6 +749,11 @@ class ProjectStore:
 
     @staticmethod
     def _export_row_to_dict(row) -> dict:
+        result = json.loads(row[7]) if row[7] else None
+        if isinstance(result, dict):
+            # Replay evidence is a private database implementation detail, not
+            # part of HTTP/MCP job history or an agent's project archive.
+            result.pop("outputIdentity", None)
         return {
             "jobId": row[0],
             "projectId": row[1],
@@ -757,7 +762,7 @@ class ProjectStore:
             "outPath": row[4],
             "quality": row[5],
             "status": row[6],
-            "result": json.loads(row[7]) if row[7] else None,
+            "result": result,
             "error": json.loads(row[8]) if row[8] else None,
             "createdAt": row[9],
             "updatedAt": row[10],
@@ -773,7 +778,7 @@ class ProjectStore:
         outcome 取值（调用方据此决定是否真的渲染）：
           - "claimed"    新任务，调用方负责渲染并调用 finish_export_job
           - "retry"      同键任务此前失败，本次重试（已重置为 running）
-          - "cached"     已有成功结果，**不要重复渲染**，直接复用 job.result
+          - "cached"     已有成功历史，**不要重复渲染**；同步调用方须用私有 outputIdentity 验证当前成片，才可复用 job.result
           - "in_flight"  同键任务正在渲染中，调用方应返回「进行中」而非重复渲染
 
         幂等语义：
@@ -819,7 +824,10 @@ class ProjectStore:
         """按已有任务行的状态决定本次 outcome（须在事务内调用）。"""
         job = self._export_row_to_dict(row)
         if job["status"] == "succeeded":
-            return {"outcome": "cached", "job": job}
+            raw_result = json.loads(row[7]) if row[7] else None
+            return {"outcome": "cached", "job": job,
+                    "outputIdentity": raw_result.get("outputIdentity")
+                    if isinstance(raw_result, dict) else None}
         if job["status"] == "running":
             return {"outcome": "in_flight", "job": job}
         # failed -> 允许重试：清空错误、重置为 running，沿用原 jobId
@@ -836,17 +844,24 @@ class ProjectStore:
     def finish_export_job(self, job_id: str, *, status: str,
                           result: Optional[dict] = None,
                           error: Optional[dict] = None,
-                          expected_status: Optional[str] = None) -> bool:
+                          expected_status: Optional[str] = None,
+                          output_identity: Optional[dict] = None) -> bool:
         """落定导出结果（succeeded / failed / cancelled）。
 
         expected_status 用于状态机 CAS，避免取消请求被稍后的成功回写覆盖。
-        返回是否真的更新了任务行。
+        返回是否真的更新了任务行。output_identity 与同步导出成功结果同事务持久化，
+        仅供 claim_export_job 内部核对；公共账本不会返回此证明。
         """
+        stored_result = dict(result) if result else None
+        if stored_result is not None:
+            stored_result.pop("outputIdentity", None)
+            if status == "succeeded" and output_identity is not None:
+                stored_result["outputIdentity"] = output_identity
         with self._transaction():
             where = "WHERE job_id=?"
             params: list = [
                 status,
-                json.dumps(result, ensure_ascii=False) if result else None,
+                json.dumps(stored_result, ensure_ascii=False) if stored_result else None,
                 json.dumps(error, ensure_ascii=False) if error else None,
                 time.time(),
                 job_id,

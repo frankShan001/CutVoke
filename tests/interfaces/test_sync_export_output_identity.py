@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import threading
@@ -23,6 +24,7 @@ from cutvoke.domain.model import AssetReference, Clip, Track
 from cutvoke.domain.rational import Rational as R
 from cutvoke.editing.service import EditService
 from cutvoke.interfaces.httpapi import HttpApi, build_handler
+from cutvoke.interfaces.mcp_server import MCPServer
 from cutvoke.rendering.render import RenderService
 from cutvoke.storage.store import ProjectStore
 
@@ -76,6 +78,17 @@ class SyncExportOutputIdentityTests(unittest.TestCase):
                 return response.status, json.load(response)
         except urllib.error.HTTPError as error:
             return error.code, json.load(error)
+
+    @staticmethod
+    def get(base, route):
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(base + route, timeout=45) as response:
+            return response.status, json.load(response)
+
+    def raw_result(self, job_id):
+        with contextlib.closing(sqlite3.connect(self.database)) as db:
+            value, = db.execute("SELECT result_json FROM export_jobs WHERE job_id=?", (job_id,)).fetchone()
+            return json.loads(value)
 
     @staticmethod
     def observed(path):
@@ -140,6 +153,110 @@ class SyncExportOutputIdentityTests(unittest.TestCase):
                 self.assertEqual(row["status"], "succeeded")
                 self.assertEqual((row["result"]["width"], row["result"]["duration"]), (width, duration))
 
+    def test_private_proof_is_not_exposed_by_http_mcp_or_project_history(self):
+        path = self.root / "history.mp4"
+        body = {"outPath": str(path), "quality": "low", "jobId": "history"}
+        with self.server() as base:
+            status, first = self.request(base, "a", body)
+            self.assertEqual(status, 200, first)
+            self.assertNotIn("outputIdentity", first)
+            actual = self.observed(path)[0]
+            raw = self.raw_result("history")
+            self.assertEqual(raw["outputIdentity"]["sha256"], actual)
+            for route in ("/jobs/history", "/jobs?projectId=a", "/projects/a/exports"):
+                status, response = self.get(base, route)
+                self.assertEqual(status, 200, response)
+                rows = response.get("jobs", [response])
+                row = next(r for r in rows if r["jobId"] == "history")
+                self.assertEqual(row["status"], "succeeded")
+                self.assertEqual(row["result"]["videoEncoder"], "libx264")
+                self.assertNotIn("outputIdentity", row["result"])
+            status, replay = self.request(base, "a", body)
+            self.assertEqual(status, 200, replay)
+            self.assertTrue(replay["cached"])
+            self.assertNotIn("outputIdentity", replay)
+        with contextlib.closing(ProjectStore(str(self.database))) as store:
+            historical = store.production_snapshot("a")["exports"]
+            row = next(r for r in historical if r["jobId"] == "history")
+            self.assertNotIn("outputIdentity", row["result"])
+            svc = EditService(store)
+            mcp = MCPServer(svc, RenderService(gpu_effects=False), media_dir=str(self.root / "media"))
+            try:
+                mcp_job = mcp.call_tool("export_job", {"projectId": "a", "jobId": "history"})
+                self.assertTrue(mcp_job["ok"], mcp_job)
+                self.assertEqual(mcp_job["result"]["videoEncoder"], "libx264")
+                self.assertNotIn("outputIdentity", mcp_job["result"])
+                jobs = mcp.call_tool("command_apply", {"projectId": "a", "type": "export.jobs",
+                    "expectedRevision": "0", "commandId": "read-history", "payload": {"projectId": "a"}})
+                self.assertTrue(jobs["ok"], jobs)
+                row = next(r for r in jobs["changedEntities"][0]["jobs"] if r["jobId"] == "history")
+                self.assertNotIn("outputIdentity", row["result"])
+            finally:
+                mcp.close()
+        self.assertEqual(self.raw_result("history")["outputIdentity"]["sha256"], actual)
+
+    def test_unsupported_file_proof_reports_completed_history_not_current_success(self):
+        from cutvoke.rendering import export_identity
+        path = self.root / "unverified.mp4"
+        request = {"outPath": str(path), "jobId": "unverified"}
+        with self.server() as base:
+            with patch.object(export_identity, "file_identity", return_value=None):
+                status, result = self.request(base, "a", request)
+            self.assert_conflict(status, result)
+            self.assertIn("completed", result["error"]["message"])
+            self.assertIn("cannot be verified", result["error"]["message"])
+            actual = self.observed(path)
+            self.assertEqual(actual[2]["width"], 320)
+            status, historical = self.get(base, "/jobs/unverified")
+            self.assertEqual(status, 200, historical)
+            self.assertEqual(historical["status"], "succeeded")
+            self.assertNotIn("outputIdentity", self.raw_result("unverified"))
+            self.assert_conflict(*self.request(base, "a", request))
+            self.assertEqual(self.observed(path), actual)
+
+    def test_cached_replay_reads_share_export_limiter_without_changing_ledger(self):
+        from cutvoke.rendering import export_identity
+        path = self.root / "limiter.mp4"
+        request = {"outPath": str(path), "jobId": "limited"}
+        entered_two, release = threading.Event(), threading.Event()
+        count = [0]
+        gate_lock = threading.Lock()
+        original = export_identity.matches_identity
+
+        def gate(*args, **kwargs):
+            with gate_lock:
+                count[0] += 1
+                if count[0] == 2:
+                    entered_two.set()
+            if not release.wait(25):
+                raise RuntimeError("cached verification did not release limiter")
+            return original(*args, **kwargs)
+
+        with self.server() as base:
+            status, first = self.request(base, "a", request)
+            self.assertEqual(status, 200, first)
+            actual, historical = self.observed(path), self.raw_result("limited")
+            with patch.object(export_identity, "matches_identity", gate), ThreadPoolExecutor(3) as pool:
+                pending = [pool.submit(self.request, base, "a", request) for _ in range(2)]
+                try:
+                    self.assertTrue(entered_two.wait(25))
+                    busy_status, busy = pool.submit(self.request, base, "a", request).result(timeout=10)
+                    self.assertEqual(busy_status, 429, busy)
+                    self.assertEqual(busy["error"]["code"], "EXPORT_SLOT_EXHAUSTED")
+                    self.assertEqual(self.raw_result("limited"), historical)
+                finally:
+                    release.set()
+                for work in pending:
+                    status, row = work.result(timeout=25)
+                    self.assertEqual(status, 200, row)
+                    self.assertTrue(row["cached"])
+            self.assertEqual(count[0], 2)
+            self.assertEqual(self.observed(path), actual)
+            self.assertEqual(self.raw_result("limited"), historical)
+            status, replay = self.request(base, "a", request)
+            self.assertEqual(status, 200, replay)
+            self.assertTrue(replay["cached"])
+
     def test_missing_legacy_proof_fails_closed_and_exact_new_replay_works(self):
         path = self.root / "legacy.mp4"
         body = {"outPath": str(path), "quality": "medium", "jobId": "legacy"}
@@ -149,9 +266,11 @@ class SyncExportOutputIdentityTests(unittest.TestCase):
             original = self.observed(path)
         # Simulate a genuine historical row from an older engine, preserving its hash and job ID.
         with contextlib.closing(ProjectStore(str(self.database))) as store:
+            self.assertIn("outputIdentity", self.raw_result("legacy"))
             old = dict(store.get_export_job("legacy")["result"])
-            old.pop("outputIdentity", None)
+            self.assertNotIn("outputIdentity", old)
             store.finish_export_job("legacy", status="succeeded", result=old)
+            self.assertNotIn("outputIdentity", self.raw_result("legacy"))
         with self.server() as base:
             self.assert_conflict(*self.request(base, "a", body))
             self.assertEqual(self.observed(path), original)
@@ -213,7 +332,7 @@ class SyncExportOutputIdentityTests(unittest.TestCase):
             if job_id == a["jobId"] and options.get("status") == "succeeded":
                 # A has completed publication and gathered its own proof,
                 # but B publishes and persists its result before A commits.
-                recorded.append(options["result"].get("outputIdentity"))
+                recorded.append(options.get("output_identity"))
                 before_a_commit.set()
                 if not allow_a.wait(25):
                     raise RuntimeError("ledger test timed out")
@@ -231,7 +350,11 @@ class SyncExportOutputIdentityTests(unittest.TestCase):
                 finally:
                     allow_a.set()
                 status, older = pending.result(timeout=35)
-                self.assertEqual(status, 200, older)
+                self.assert_conflict(status, older)
+            historical_status, historical = self.get(base, "/jobs/late-a")
+            self.assertEqual(historical_status, 200, historical)
+            self.assertEqual(historical["status"], "succeeded")
+            self.assertNotIn("outputIdentity", historical["result"])
             self.assertNotEqual(a_bytes[0], b_bytes[0])
             self.assertEqual(recorded[0]["sha256"], a_bytes[0])
             self.assert_conflict(*self.request(base, "a", a))
@@ -271,8 +394,12 @@ class SyncExportOutputIdentityTests(unittest.TestCase):
                 finally:
                     allow_a.set()
                 status, older = pending.result(timeout=35)
-                self.assertEqual(status, 200, older)
-            self.assertEqual((older["width"], newer["width"]), (320, 384))
+                self.assert_conflict(status, older)
+            historical_status, historical = self.get(base, "/jobs/concurrent-a")
+            self.assertEqual(historical_status, 200, historical)
+            self.assertEqual(historical["status"], "succeeded")
+            self.assertEqual((historical["result"]["width"], newer["width"]), (320, 384))
+            self.assertNotIn("outputIdentity", self.raw_result("concurrent-a"))
             self.assert_conflict(*self.request(base, "a", a))
             status, still_newer = self.request(base, "b", b)
             self.assertEqual(status, 200, still_newer)

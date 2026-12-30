@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -67,6 +68,32 @@ class ExportIdentityTests(unittest.TestCase):
         self.assertTrue(export_identity.matches_identity(dest, bound))
         self.assertFalse(export_identity.matches_identity(dest, None))
         self.assertFalse(export_identity.matches_identity(dest, {"sha256": "x", "stamp": []}))
+
+    def test_windows_common_birthtime_or_conservative_legacy_ctime(self):
+        common = dict(st_dev=1, st_ino=2, st_size=3, st_mtime_ns=4)
+        with patch.object(export_identity.sys, "platform", "win32"):
+            # Python 3.12+ may expose different ctime semantics for stat/fstat;
+            # a common explicit birthtime establishes matching file identity.
+            path = SimpleNamespace(**common, st_ctime_ns=5, st_birthtime_ns=5)
+            fd = SimpleNamespace(**common, st_ctime_ns=6, st_birthtime_ns=5)
+            self.assertTrue(export_identity._same_open_file(path, fd))
+            # Python 3.10/3.11 without birthtime can prove identity only when
+            # their available ctime semantics agree; otherwise fail closed.
+            legacy_path = SimpleNamespace(**common, st_ctime_ns=5)
+            legacy_same = SimpleNamespace(**common, st_ctime_ns=5)
+            legacy_different = SimpleNamespace(**common, st_ctime_ns=6)
+            self.assertTrue(export_identity._same_open_file(legacy_path, legacy_same))
+            self.assertFalse(export_identity._same_open_file(legacy_path, legacy_different))
+
+    def test_concurrent_replacement_sharing_denial_fails_closed(self):
+        file = self.root / "sharing.mp4"
+        file.write_bytes(b"unchanged bytes")
+        proof = export_identity.file_identity(file)
+        self.assertIsNotNone(proof)
+        with patch.object(export_identity.os, "open", side_effect=PermissionError("sharing violation")):
+            self.assertFalse(export_identity.matches_identity(file, proof))
+        self.assertTrue(export_identity.matches_identity(file, proof))
+        self.assertEqual(file.read_bytes(), b"unchanged bytes")
 
     def test_regular_file_only(self):
         path = self.root / "directory"
