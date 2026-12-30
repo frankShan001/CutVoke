@@ -15,7 +15,8 @@ function bindPlayerSeek(context) {
   context.seekPreviewVideo = exports.seekPreviewVideo;
   context.previewLoadSeekSite = exports.previewLoadSeekSite;
   context.loopRef ??= { current: { enabled: false } };
-  context.nativeBoundedDecoderTime ??= () => null;
+  context.nativeBoundedClockTime ??= () => null;
+  context.matchesBoundedDecoder ??= () => false;
   context.qaSeekReads = 0;
   context.readSeekEvidence = () => { context.qaSeekReads++; return {}; };
   return context;
@@ -653,7 +654,7 @@ function boundedNativeReportRace(delivery, change = () => {}, beforeCommit = fal
   const file = ts.createSourceFile('Player.tsx', player, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const body = {};
   const visit = node => {
-    if (ts.isVariableDeclaration(node) && ['onVideoLoaded','bindPreviewVideo','nativeBoundedDecoderTime','audioPlaybackClock'].includes(node.name.getText(file))) {
+    if (ts.isVariableDeclaration(node) && ['onVideoLoaded','bindPreviewVideo','nativeBoundedClockTime','matchesBoundedDecoder','audioPlaybackClock'].includes(node.name.getText(file))) {
       body[node.name.getText(file)] = node.initializer.arguments[0].getText(file);
     }
     ts.forEachChild(node,visit);
@@ -684,17 +685,38 @@ function boundedNativeReportRace(delivery, change = () => {}, beforeCommit = fal
   assert.equal(c.state.playhead,old);
   h.setCursor(1.393737);h.writes.length=0;
   runInNewContext(ts.transpileModule(`
-    ${body.nativeBoundedDecoderTime ? `globalThis.nativeBoundedDecoderTime = ${body.nativeBoundedDecoderTime};` : ''}
+    ${body.nativeBoundedClockTime ? `globalThis.nativeBoundedClockTime = ${body.nativeBoundedClockTime};` : ''}
+    ${body.matchesBoundedDecoder ? `globalThis.matchesBoundedDecoder = ${body.matchesBoundedDecoder};` : ''}
     exports.loaded = ${body.onVideoLoaded};
     exports.bind = ${body.bindPreviewVideo};
     exports.clock = ${body.audioPlaybackClock};`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,c);
   change(h,c);
-  const proof=c.nativeBoundedDecoderTime(h.video);
-  if(delivery==='bind')c.exports.bind(h.video);
+  const authority=c.nativeBoundedClockTime();
+  const proof=c.matchesBoundedDecoder(h.video)?authority:null;
+  if(delivery==='pool-bind'){
+    const pool=readFileSync(new URL('../src/components/PreviewVideoPool.tsx',import.meta.url),'utf8');
+    const poolFile=ts.createSourceFile('PreviewVideoPool.tsx',pool,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
+    const effects=[];
+    const collect=node=>{
+      if(ts.isCallExpression(node)&&node.expression.getText(poolFile)==='useLayoutEffect'){
+        const body=node.arguments[0].getText(poolFile);
+        if(body.includes('setEntries(previous')||body.includes('bindVideo(current)')) effects.push(body);
+      }
+      ts.forEachChild(node,collect);
+    };collect(poolFile);assert.equal(effects.length,2);
+    let pendingEntries;
+    const entries=[{source,src:media,bytes:100}];
+    const host={source,src:c.publicationScope.current.mediaUrl,bytes:100,entries,
+      nodes:{current:new Map([[source,h.video]])},refs:{current:new Map()},
+      setEntries:fn=>{pendingEntries=fn(entries);},bindVideo:c.exports.bind};
+    runInNewContext(ts.transpileModule(`(${effects[0]})();(${effects[1]})();`,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,host);
+    assert.equal(pendingEntries[0].src,host.src);
+    assert.equal(h.video.currentSrc,media,'pool bind occurred before new entry committed');
+  }else if(delivery==='bind')c.exports.bind(h.video);
   else c.exports.loaded({type:'loadeddata',currentTarget:h.video});
   if(beforeCommit){h.layout();h.external();}
   h.commit();c.decodePlayheadRef.current=c.decodePlayhead;h.layout();h.external();
-  return {h,c,old,newer,proof, clock:(device,media)=>{deviceTime=device;nativeTime=media;return c.exports.clock(false);}};
+  return {h,c,old,newer,proof,authority, clock:(device,media)=>{deviceTime=device;nativeTime=media;return c.exports.clock(false);}};
 }
 
 for(const delivery of ['loadeddata','bind']) test(`stale bounded decoder ${delivery} cannot retire a newer native audition clock`, () => {
@@ -720,6 +742,53 @@ test('a same-generation bounded media replacement retains native publication bef
   assert.ok(h.writes.every(t=>t>=newer-2-.00001));
 });
 
+test('pooled bounded src replacement cannot rewind native report before DOM commit',()=>{
+  const {h,c,newer}=boundedNativeReportRace('pool-bind',(_h,c)=>{
+    c.publicationScope.current={...c.publicationScope.current,mediaUrl:'blob:replacement'};
+  },true);
+  assert.equal(c.reportedVideoTimeRef.current,newer);
+  assert.equal(c.audioTransportRef.current.active,true);
+  assert.deepEqual(h.resetEvents,[]);
+  assert.deepEqual(h.writes,[],'old decoder must not be seeked for new blob');
+});
+test('stale loadeddata on previous bounded blob cannot overwrite native report',()=>{
+  const {h,c,newer}=boundedNativeReportRace('loadeddata',(_h,c)=>{
+    c.publicationScope.current={...c.publicationScope.current,mediaUrl:'blob:replacement'};
+  },true);
+  assert.equal(c.reportedVideoTimeRef.current,newer);
+  assert.equal(c.audioTransportRef.current.active,true);
+  assert.deepEqual(h.resetEvents,[]);
+  assert.deepEqual(h.writes,[]);
+});
+test('older commit from prior bounded decoder publication must not reset same native generation',()=>{
+  const {h,c}=boundedNativeReportRace('bind',(h,c)=>{
+    c.publicationScope.current={...c.publicationScope.current,mediaUrl:'blob:replacement'};
+    h.video.currentSrc='blob:replacement';
+    h.setCursor(1.45);h.tick(3.45,700);
+  },true);
+  assert.equal(c.audioTransportRef.current.active,true);
+  assert.deepEqual(h.resetEvents,[]);
+});
+
+test('native publication continues while old bounded blob is pending replacement, with no obsolete decoder seek',()=>{
+  const {h,c}=boundedNativeReportRace('pool-bind',(h,c)=>{
+    c.publicationScope.current={...c.publicationScope.current,mediaUrl:'blob:replacement'};
+    h.setCursor(.1);h.tick(3.45,700);
+  },true);
+  assert.equal(c.audioTransportRef.current.active,true);
+  assert.equal(c.reportedVideoTimeRef.current,3.45);
+  assert.deepEqual(h.resetEvents,[]);
+  assert.deepEqual(h.writes,[]);
+});
+test('out-of-window native cursor is retained without seeking an exhausted bounded decoder',()=>{
+  const {h,c,newer}=boundedNativeReportRace('bind',(_h,c)=>{
+    c.windowBoundsRef.current={...c.windowBoundsRef.current,end:3.1};
+  },true);
+  assert.equal(c.audioTransportRef.current.active,true);
+  assert.equal(c.reportedVideoTimeRef.current,newer);
+  assert.deepEqual(h.writes,[]);
+});
+
 test('bounded decoder authority is not transferable to an explicit seek, clock, project, or source', () => {
   const changes = [
     (h,c)=>{h.action({type:'PLAYHEAD_SET',t:2.4});h.commit();c.decodePlayheadRef.current=2.4;
@@ -739,9 +808,11 @@ test('bounded decoder authority is not transferable to an explicit seek, clock, 
     (h)=>{h.video.dataset.previewIdentity='wrong';},
     (h)=>{h.video.currentSrc='blob:obsolete';},
   ];
-  for(const change of changes){
-    const {proof}=boundedNativeReportRace('loadeddata',change);
+  for(const [index,change] of changes.entries()){
+    const {proof,authority}=boundedNativeReportRace('loadeddata',change);
     assert.equal(proof,null);
+    if(index<11)assert.equal(authority,null);
+    else assert.equal(authority,3.2902494331065757);
   }
   const explicit=boundedNativeReportRace('loadeddata',(h,c)=>{
     h.action({type:'PLAYHEAD_SET',t:2.4});h.commit();c.decodePlayheadRef.current=2.4;

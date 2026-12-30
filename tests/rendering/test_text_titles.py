@@ -41,6 +41,38 @@ class TextTitleTests(unittest.TestCase):
         self.assertLess(ass.index("Style: C0,"), ass.index("[Events]"))
         self.assertIn("Style: C0,Noto Sans SC,64,&H004AD2FF", ass)
 
+    def test_ass_declares_rgb_style_colors(self) -> None:
+        ass = build_ass([Caption("rgb", "Title", Rational.of(0), Rational.of(1), color="#ffe14a")], 640, 360)
+        self.assertIn("YCbCr Matrix: None", ass.split("[V4+ Styles]", 1)[0])
+
+    def test_exported_title_keeps_authored_rgb_color(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            service = EditService()
+            service.create_project("titles", width=640, height=360, fps=Rational.of(15))
+            background = Path(root) / "background.png"
+            Image.new("RGB", (640, 360), (20, 30, 60)).save(background)
+            _command(service, "clip.insert", {
+                "trackId": "video", "createTrackKind": "video", "sourcePath": str(background),
+                "timelineStart": _rat(0), "timelineEnd": _rat(1),
+            }, 1)
+            _command(service, "clip.insert", {
+                "createTrackKind": "text", "trackId": "text-1", "clipId": "title-1",
+                "timelineStart": _rat(0), "timelineEnd": _rat(1),
+                "text": {"content": "HHHH", "fontSize": 200, "color": "#ffe14a", "bold": True},
+            }, 2)
+            output = Path(root) / "rgb.mp4"
+            RenderService().render(service.get_project("titles"), str(output))
+            frame = Path(root) / "rgb.png"
+            subprocess.run(["ffmpeg", "-v", "error", "-ss", "0.5", "-i", str(output), "-frames:v", "1",
+                            "-vf", "scale=in_color_matrix=bt709:in_range=tv,format=rgb24", str(frame)],
+                           check=True, capture_output=True)
+            with Image.open(frame) as image:
+                pixels = image.convert("RGB").getcolors(image.width * image.height)
+            bright = [(count, color) for count, color in pixels if color[0] > 200 and color[2] < 130]
+            self.assertTrue(bright, "title fill is missing from the exported frame")
+            fill = max(bright)[1]
+            self.assertLessEqual(max(abs(a - b) for a, b in zip(fill, (255, 225, 74))), 6, fill)
+
     def test_long_typewriter_cue_keeps_loop_animation_running_and_editable(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             database = str(Path(temporary) / "projects.sqlite")
