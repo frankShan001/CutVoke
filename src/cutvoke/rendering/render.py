@@ -1204,6 +1204,10 @@ class RenderError(Exception):
     """渲染失败（工程不合法、ffmpeg 非零、ffprobe 验证不通过等）。"""
 
 
+class ExportSourceConflict(RenderError):
+    """A video destination collides with, or cannot be distinguished from, source media."""
+
+
 def _try_exclusive_rename(source, destination) -> bool:
     """Use an OS no-replace rename; return False only for unavailable support."""
     if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
@@ -1262,16 +1266,80 @@ def _publish_verified_video(source, destination, *, overwrite: bool) -> None:
         raise RenderError(f"cannot safely publish without overwriting output {destination}: {error}") from error
 
 
-def _publish_export_output(source, destination, *, overwrite, capture_identity, cancel_event):
-    """Capture identity only for callers that durably memoize their receipts."""
-    if not capture_identity:
-        _publish_verified_video(source, destination, overwrite=overwrite)
-        return None
-    from cutvoke.rendering.export_identity import file_identity, published_identity
-    staged = file_identity(source, cancel=cancel_event)
+def _export_source_paths(project: Project) -> tuple[str, ...]:
+    # A render window or a materialized compound can omit the original inputs.
+    # Walk the frozen project before preparation, including unused sequences,
+    # hidden clips and declared file slots on currently disabled effects.
+    from cutvoke.domain.effect_files import effect_file_paths
+    pending = [project.sequence, *project.sequences]
+    seen, paths = set(), {}
+    while pending:
+        sequence = pending.pop()
+        if id(sequence) in seen:
+            continue
+        seen.add(id(sequence))
+        for track in sequence.tracks:
+            for clip in track.clips:
+                if clip.asset_ref.source_path:
+                    paths[clip.asset_ref.source_path] = None
+                for effect in clip.effects:
+                    for path, _kind in effect_file_paths(effect):
+                        paths[path] = None
+                if clip.nested is not None:
+                    pending.append(clip.nested)
+    return tuple(paths)
+
+
+def _export_path_identity(path):
+    names = {os.path.normcase(os.path.abspath(path)),
+             os.path.normcase(os.path.realpath(path))}
+    try:
+        info = os.stat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return names, None, False
+    except OSError:
+        return names, None, True
+    # Filesystems without reliable file IDs cannot establish hard-link safety.
+    identity = (info.st_dev, info.st_ino) if info.st_ino else None
+    return names, identity, identity is None
+
+
+class _ExportSourceGuard:
+    def __init__(self, project):
+        self.initial = {path: _export_path_identity(path) for path in _export_source_paths(project)}
+
+    def check(self, destination, *, refresh=False):
+        if not self.initial:
+            return
+        names, identity, uncertain = _export_path_identity(destination)
+        if uncertain:
+            raise ExportSourceConflict(f"EXPORT_SOURCE_CONFLICT: cannot verify destination identity: {destination}")
+        for path, initial in self.initial.items():
+            signatures = (initial, _export_path_identity(path)) if refresh else (initial,)
+            for source_names, source_identity, source_uncertain in signatures:
+                if names & source_names or (identity is not None and identity == source_identity):
+                    raise ExportSourceConflict(f"EXPORT_SOURCE_CONFLICT: destination aliases a project source: {path}")
+                if identity is not None and source_uncertain:
+                    raise ExportSourceConflict(f"EXPORT_SOURCE_CONFLICT: cannot verify that destination is separate from source: {path}")
+
+
+def _publish_export_output(source, destination, *, overwrite, capture_identity, cancel_event,
+                           source_guard=None):
+    """Capture receipt identity and recheck source aliases immediately before publication."""
+    if capture_identity:
+        from cutvoke.rendering.export_identity import file_identity, published_identity
+        staged = file_identity(source, cancel=cancel_event)
+        if cancel_event is not None and cancel_event.is_set():
+            raise RenderCancelled("render cancelled before publication")
+    if source_guard is not None:
+        # Detect changed aliases introduced during the encode or receipt hash.
+        # This is a last-moment check, not an atomic lock against other programs.
+        source_guard.check(destination, refresh=True)
     if cancel_event is not None and cancel_event.is_set():
         raise RenderCancelled("render cancelled before publication")
     _publish_verified_video(source, destination, overwrite=overwrite)
+    if not capture_identity:
+        return None
     # Another publisher may win before this verification. In that case no
     # evidence is better than falsely assigning the other request's bytes.
     return published_identity(destination, staged)
@@ -1327,6 +1395,25 @@ def _scope_export_encoder_outcome(method):
                     setattr(ctx, field, value)
                 elif hasattr(ctx, field):
                     delattr(ctx, field)
+    return scoped
+
+
+def _scope_export_source_protection(method):
+    signature = inspect.signature(method)
+    @wraps(method)
+    def scoped(self, project, out_path, *args, **kwargs):
+        cancel = signature.bind(self, project, out_path, *args, **kwargs).arguments.get("cancel_event")
+        if cancel is not None and cancel.is_set():
+            raise RenderCancelled("render cancelled before preparation")
+        guard = _ExportSourceGuard(project)
+        guard.check(out_path)
+        ctx = self._render_ctx
+        previous = getattr(ctx, "export_source_guard", None)
+        ctx.export_source_guard = guard
+        try:
+            return method(self, project, out_path, *args, **kwargs)
+        finally:
+            ctx.export_source_guard = previous
     return scoped
 
 
@@ -1470,7 +1557,7 @@ def _prepare_static_masks(method):
                                         lightMemoryCacheHits=sum(bool(item.get('memoryHit')) for item in metrics),
                                         lightDiskCacheHits=sum(bool(item.get('diskHit')) for item in metrics))
                                 return result
-                            except RenderCancelled:
+                            except (RenderCancelled, ExportSourceConflict):
                                 raise
                             except RenderError:
                                 if gpu is None or not gpu.kernels:
@@ -1937,6 +2024,7 @@ class RenderService:
     # 公共入口
     # ------------------------------------------------------------------
     @_scope_export_encoder_outcome
+    @_scope_export_source_protection
     @_prepare_static_masks
     def render(self, project: Project, out_path: str, quality: str = "high",
                overlay_position: tuple[int, int] = (0, 0),
@@ -2129,7 +2217,8 @@ class RenderService:
                 raise RenderCancelled("render cancelled before publication")
             output_identity = _publish_export_output(tmp_path, out_path, overwrite=overwrite,
                                                      capture_identity=capture_output_identity,
-                                                     cancel_event=cancel_event)
+                                                     cancel_event=cancel_event,
+                                                     source_guard=getattr(self._render_ctx, "export_source_guard", None))
         finally:
             if stage is not None:
                 stage.cleanup()
@@ -2376,7 +2465,8 @@ class RenderService:
             check_cancel()
             output_identity = _publish_export_output(final, out_path, overwrite=overwrite,
                                                      capture_identity=capture_output_identity,
-                                                     cancel_event=cancel_event)
+                                                     cancel_event=cancel_event,
+                                                     source_guard=getattr(self._render_ctx, "export_source_guard", None))
         return {"output_path":out_path, "duration":probe["duration"],
                 "width":probe["width"], "height":probe["height"],
                 "has_audio":has_audio, "has_alpha":_pix_fmt_has_alpha(probe.get("pix_fmt")),
