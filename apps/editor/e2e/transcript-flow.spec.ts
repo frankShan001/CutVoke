@@ -97,6 +97,102 @@ test('Chinese word selection locates exact timing and ordinary caption editing n
   expect((await read(request, id)).sequence.tracks).toEqual(before.sequence.tracks);
 });
 
+
+// A real bounded decoder response arriving after native playback has started
+// must not make its older visual cursor become audio/transport authority.
+test('delayed bounded decoder arrives during a native word audition without retiring its clock', async ({ page, request }) => {
+  const id = await fixture(request);
+  await apply(request,id,'caption.add',{captionId:'long-audition',text:'延长试听',start:r(3),end:r(9,2),words:[
+    {text:'延长试听', start:r(3), end:r(9,2)}
+  ]});
+  // Keep the same real bounded media path throughout this scenario instead of
+  // letting a prepared whole-project video hide the decoder race.
+  await page.route(`**/projects/${id}/preview-jobs`,route=>route.fulfill({status:404,json:{}}));
+  let release!: () => void;
+  const gate = new Promise<void>(resolve=>{release=resolve;});
+  let fetched=0, served=0;
+  await page.route(url=>url.pathname.endsWith(`/projects/${id}/preview-window`) &&
+    url.searchParams.get('index')==='1', async route=>{
+    // A prefetched copy must not bypass the same foreground-media gate.
+    const response=await route.fetch();
+    // Preserve the application's own retry behavior on non-success responses.
+    if(!response.ok()){await route.fulfill({response}).catch(()=>{});return;}
+    fetched++;
+    await gate;
+    // A speculative prefetch can be abandoned while a foreground lease starts.
+    // Require a delivered response and trusted load below, not merely this fetch.
+    await route.fulfill({response}).then(()=>{served++;}).catch(()=>{});
+  });
+  await page.addInitScript(()=>{
+    const captured:HTMLAudioElement[]=[];
+    const clocks:Array<{time:number;playing:boolean}>=[];
+    const resets:Array<{reason:string;playing:boolean;nativeReady:boolean}>=[];
+    const loaded:Array<{running:boolean;trusted:boolean}>=[];
+    (window as any).__cutvokeAudioClockResetEvidence=true;
+    window.Audio=new Proxy(window.Audio,{construct(target,args){
+      const audio=Reflect.construct(target,args) as HTMLAudioElement;
+      captured.push(audio);return audio;
+    }});
+    window.addEventListener('cutvoke:transport-clock',event=>{
+      const {time,playing}=(event as CustomEvent).detail;
+      if(clocks.length<512)clocks.push({time,playing});
+    });
+    window.addEventListener('cutvoke:audio-clock-reset',event=>{
+      const {reason,playing,nativeReady}=(event as CustomEvent).detail;
+      resets.push({reason,playing,nativeReady});
+    });
+    document.addEventListener('loadeddata',event=>{
+      const video=event.target;
+      if(video instanceof HTMLVideoElement &&
+          video.dataset.previewSource?.includes('/preview-window?') &&
+          new URL(video.dataset.previewSource,document.baseURI).searchParams.get('index')==='1')
+        loaded.push({trusted:event.isTrusted,running:captured.some(voice=>!voice.paused&&!voice.muted&&voice.currentTime>=3)});
+    },true);
+    (window as any).__boundedAuditionEvidence=()=>({clocks,resets,loaded,voices:captured.map(voice=>({
+      time:voice.currentTime,paused:voice.paused,muted:voice.muted
+    }))});
+  });
+  try {
+    const panel=await open(page,id);
+    await expect(page.getByTestId('live-audio-meter')).toHaveAttribute('data-ready','true',{timeout:20_000});
+    await page.evaluate(()=>{
+      const raf=window.requestAnimationFrame.bind(window), cancel=window.cancelAnimationFrame.bind(window);
+      const delayed=new Map<number,number>();
+      window.requestAnimationFrame=callback=>{
+        const id=raf(()=>{delayed.set(id,window.setTimeout(()=>{delayed.delete(id);callback(performance.now());},250));});
+        return id;
+      };
+      window.cancelAnimationFrame=id=>{cancel(id);const timer=delayed.get(id);if(timer!==undefined)clearTimeout(timer);};
+    });
+    await panel.locator('select').selectOption('words');
+    await panel.getByRole('button',{name:'延长试听',exact:true}).click();
+    // Wait for genuine media on the server, but do not deliver it to the
+    // decoder until the detached native voices have actually started.
+    await expect.poll(()=>fetched,{timeout:20_000}).toBeGreaterThan(0);
+    const snapshot=()=>page.evaluate(()=>(window as any).__boundedAuditionEvidence()) as Promise<{
+      clocks:Array<{time:number;playing:boolean}>;
+      resets:Array<{reason:string;playing:boolean;nativeReady:boolean}>;
+      loaded:Array<{running:boolean;trusted:boolean}>;
+      voices:Array<{time:number;paused:boolean;muted:boolean}>}>;
+    await panel.getByRole('button',{name:'试听 3.00–4.50 秒',exact:true}).click();
+    await expect.poll(async()=>(await snapshot()).voices.some(voice=>!voice.paused&&!voice.muted&&voice.time>=3&&voice.time<4.5),
+      {intervals:[10,20,30]}).toBe(true);
+    release();
+    await expect.poll(()=>served).toBeGreaterThan(0);
+    await expect.poll(async()=>(await snapshot()).loaded.some(event=>event.trusted&&event.running)).toBe(true);
+    await expect(page.locator('.player__play')).toHaveAttribute('aria-label','播放');
+    await expect(page.locator('.statusbar__msg')).toHaveText('已暂停');
+    await expect.poll(async()=>(await snapshot()).clocks.at(-1)?.time).toBe(4.5);
+    await expect.poll(async()=>(await snapshot()).voices.every(voice=>voice.paused&&Math.abs(voice.time-4.5)<.1)).toBe(true);
+    const evidence=await snapshot();
+    const first=evidence.clocks.findIndex(clock=>clock.playing&&clock.time>=3&&clock.time<4.5);
+    expect(first).toBeGreaterThanOrEqual(0);
+    expect(evidence.clocks.slice(first).filter(clock=>!clock.playing&&clock.time<4.5)).toHaveLength(0);
+    expect(Math.max(...evidence.clocks.filter(clock=>clock.playing&&clock.time>=3).map(clock=>clock.time))).toBeLessThan(4.58);
+    expect(evidence.resets.filter(reset=>reset.reason==='playhead-layout'&&reset.playing&&reset.nativeReady)).toHaveLength(0);
+  } finally { release(); }
+});
+
 for (const scenario of ['normal', 'delayed-frames', 'checkpoint-after-close'] as const) {
 const delayedFrames = scenario === 'delayed-frames';
 const checkpointAfterClose = scenario === 'checkpoint-after-close';

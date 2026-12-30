@@ -118,7 +118,9 @@ export function Player() {
   const onNativeAudioClock = useCallback((clock: (() => number) | null) => { nativeAudioClockRef.current = clock; }, []);
   const audioTransportRef = useRef({ active: false, time: 0, started: 0, clock: null as (() => number) | null, epoch: {} });
   const lastAudioPublication = useRef<{
-    stamp: AudioPlayheadPublication; clockEpoch: object; scope: object; video: HTMLVideoElement; mediaSource: string; time: number;
+    stamp: AudioPlayheadPublication; clockEpoch: object;
+    scope: { projectId: string | null; source: string; mode: PlayMode; previewIdentity: string; seekVersion: number };
+    video: HTMLVideoElement; mediaSource: string; time: number;
   } | null>(null);
   // Native audio can consume a genuine composed-video ended event before
   // the mixer loses ownership. Retain the exact provenance for that fallback.
@@ -416,17 +418,36 @@ export function Player() {
     frame = requestAnimationFrame(publish);
     return () => cancelAnimationFrame(frame);
   }, [audioPlaybackClock, mediaEndSecs]);
+  // Bounded decoder metadata/ref callbacks may arrive after a newer native
+  // clock publication, while their React decode cursor is still stale. The
+  // decoder is only a picture consumer in that committed native generation.
+  // Do not extend this authority to an explicit seek or a different timeline.
+  const nativeBoundedDecoderTime = useCallback((video: HTMLVideoElement | null): number | null => {
+    const latest = lastAudioPublication.current, transport = audioTransportRef.current, scope = publicationScope.current;
+    if (!video || !latest || !scope.projectId || !scope.mediaUrl || scope.mode !== "video" ||
+        !scope.source.includes("/preview-window?") || !latest.scope.source.includes("/preview-window?") ||
+        latest.scope.projectId !== scope.projectId || latest.scope.previewIdentity !== scope.previewIdentity ||
+        latest.scope.mode !== "video" || latest.scope.seekVersion !== scope.seekVersion ||
+        scope.seekVersion !== playheadSeekVersionRef.current || latest.stamp.seekVersion !== scope.seekVersion ||
+        !playingRef.current || scrubbingRef.current || loopRef.current.enabled || !nativeAudioRef.current ||
+        !transport.active || !transport.clock || transport.clock !== nativeAudioClockRef.current ||
+        latest.clockEpoch !== transport.epoch || latest.time !== reportedVideoTimeRef.current ||
+        video.dataset.previewSource !== scope.source || video.dataset.previewIdentity !== scope.previewIdentity ||
+        video.currentSrc !== new URL(scope.mediaUrl, document.baseURI).href) return null;
+    return latest.time;
+  }, []);
   // React can commit an older audio publication after the RAF has already
   // advanced the same clock. Provenance distinguishes that from seek intent.
   const isSupersededAudioPublication = useCallback((shown: AudioPlayheadPublication | undefined) => {
     const latest = lastAudioPublication.current, transport = audioTransportRef.current;
     return !!shown && !!latest && playingRef.current && !scrubbingRef.current && transport.active &&
       transport.clock === nativeAudioClockRef.current && transport.epoch === latest.clockEpoch &&
-      latest.scope === publicationScope.current && latest.video === videoRef.current &&
-      latest.video.dataset.previewSource === windowBoundsRef.current.source && latest.mediaSource === latest.video.currentSrc && latest.time === reportedVideoTimeRef.current &&
+      ((latest.scope === publicationScope.current && latest.video === videoRef.current &&
+        latest.video.dataset.previewSource === windowBoundsRef.current.source && latest.mediaSource === latest.video.currentSrc &&
+        latest.time === reportedVideoTimeRef.current) || nativeBoundedDecoderTime(videoRef.current) !== null) &&
       shown.seekVersion === playheadSeekVersionRef.current && shown.seekVersion === latest.stamp.seekVersion &&
       shown.epoch === latest.stamp.epoch && shown.ordinal < latest.stamp.ordinal;
-  }, []);
+  }, [nativeBoundedDecoderTime]);
   useLayoutEffect(() => {
     const resetEpoch = preparedSeekResetEpoch.current;
     preparedSeekResetEpoch.current = null;
@@ -442,14 +463,15 @@ export function Player() {
     if (video) video.muted = nativeAudioRef.current;
     if (video && video.readyState >= 1 && !ownsNativePreparedHandoff()) {
       const { start, end } = windowBoundsRef.current;
-      const target = Math.min(end, Math.max(start, decodePlayheadRef.current));
-      if (Math.abs(video.currentTime - (target - start)) > 0.03)
+      const nativeTime = nativeBoundedDecoderTime(video);
+      const target = nativeTime ?? Math.min(end, Math.max(start, decodePlayheadRef.current));
+      if (target >= start && target <= end && Math.abs(video.currentTime - (target - start)) > 0.03)
         seekPreviewVideo(video, target - start, "bind", () => readSeekEvidence(video));
-      reportedVideoTimeRef.current = target;
+      if (nativeTime === null) reportedVideoTimeRef.current = target;
     }
     bindVideo(video);
     if (video) recordPreviewPhase("bound", video, () => readSeekEvidence(video));
-  }, [bindVideo, readSeekEvidence, ownsNativePreparedHandoff]);
+  }, [bindVideo, readSeekEvidence, ownsNativePreparedHandoff, nativeBoundedDecoderTime]);
   useEffect(() => { if (videoRef.current) videoRef.current.muted = nativeAudioReady; }, [nativeAudioReady]);
   useEffect(() => {
     const pause = () => { playingRef.current = false; setPlaying(false); videoRef.current?.pause(); };
@@ -690,7 +712,9 @@ export function Player() {
     setMode("video");
     const v = videoRef.current;
     if (!v || Number.isNaN(v.duration) || v.duration <= 0) return;
-    const target = Math.min(windowEnd, Math.max(windowStart, decodePlayheadRef.current));
+    const nativeTime = nativeBoundedDecoderTime(v);
+    const target = nativeTime ?? Math.min(windowEnd, Math.max(windowStart, decodePlayheadRef.current));
+    if (target < windowStart || target > windowEnd) return;
     const localTarget = Math.max(0, target - windowStart);
     if (Math.abs(v.currentTime - localTarget) > 0.03) {
       try {
@@ -700,10 +724,10 @@ export function Player() {
       }
     }
     setVideoTime(target);
-    reportedVideoTimeRef.current = target;
+    if (nativeTime === null) reportedVideoTimeRef.current = target;
     if (v.readyState >= 2 && !v.seeking) confirmFrame(v);
     if (playingRef.current && !scrubbingRef.current && v.paused && target < mediaEndSecs - 0.01) requestVideoPlay(v);
-  }, [mediaEndSecs, windowStart, windowEnd, requestVideoPlay, confirmFrame, readSeekEvidence, ownsNativePreparedHandoff]);
+  }, [mediaEndSecs, windowStart, windowEnd, requestVideoPlay, confirmFrame, readSeekEvidence, ownsNativePreparedHandoff, nativeBoundedDecoderTime]);
   const onVideoError = useCallback((video: HTMLVideoElement) => {
     if (video !== videoRef.current || video.dataset.previewSource !== videoUrl ||
         !video.error || video.error.code === 1) return;
