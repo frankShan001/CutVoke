@@ -164,7 +164,7 @@ test('delayed bounded decoder arrives during a native word audition without reti
       };
       window.cancelAnimationFrame=id=>{cancel(id);const timer=delayed.get(id);if(timer!==undefined)clearTimeout(timer);};
     });
-    await panel.locator('select').selectOption('words');
+    await panel.locator('select').selectOption('long-audition');
     await panel.getByRole('button',{name:'延长试听',exact:true}).click();
     // Wait for genuine media on the server, but do not deliver it to the
     // decoder until the detached native voices have actually started.
