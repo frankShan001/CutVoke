@@ -517,6 +517,8 @@ function CaptionEditingControls() {
               onChange={(e) => updateCaptionDraft({ ...captionDraft, text: e.target.value })}
               onKeyDown={(e) => {
                 if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                  // Let the IME finish choosing text before committing the draft.
+                  if (composing.current || e.nativeEvent.isComposing) return;
                   e.preventDefault();
                   commitCaptionDraft();
                 }
