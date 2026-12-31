@@ -632,5 +632,223 @@ class ImageExportSourceProtectionTests(unittest.TestCase):
                     self.assertFalse(witness[0].exists())
                     self.assertEqual(store.load(name).to_dict(), snapshot)
 
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
+class AudioExportSourceProtectionTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="cv-audio-source-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    @staticmethod
+    def observe(path):
+        import numpy as np
+        path = Path(path)
+        if not path.exists():
+            return None
+        stream = json.loads(subprocess.check_output([
+            "ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+            "stream=duration,sample_rate", "-of", "json", str(path)], timeout=20))["streams"][0]
+        pcm = np.frombuffer(subprocess.check_output([
+            "ffmpeg", "-v", "error", "-i", str(path), "-vn", "-ac", "1", "-ar", "48000",
+            "-t", "0.5", "-f", "f32le", "-"], timeout=20), dtype="<f4")
+        hz = np.argmax(np.abs(np.fft.rfft(pcm*np.hanning(len(pcm)))))*48000/len(pcm)
+        return hashlib.sha256(path.read_bytes()).hexdigest(), float(stream["duration"]), round(float(hz))
+
+    def assert_trimmed(self, path):
+        _, duration, hz = self.observe(path)
+        self.assertAlmostEqual(duration, 1.0, places=3)
+        self.assertLessEqual(abs(hz-880), 8)
+
+    @contextlib.contextmanager
+    def scenario(self, name, *, directory=True, temporary_name=False):
+        root = self.root/name
+        root.mkdir()
+        store = open_project_store(str(root/"catalog.sqlite")) if directory else ProjectStore(str(root/"legacy.sqlite"))
+        service = EditService(store)
+        renderer = RenderService(gpu_effects=False)
+        renderer.gpu_acceleration = False
+        api = HttpApi(service, renderer, media_dir=str(root/"media"))
+        project = service.create_project(name, width=160, height=90, fps=R.of(24))
+        exportdir = store.directory(name)/"exports" if directory else root
+        source = exportdir/("result.m4a.tmp.m4a" if temporary_name else "referenced.m4a")
+        image = exportdir/"picture.png"
+        Image.new("RGB", (160, 90), (0, 0, 255)).save(image)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                        "sine=frequency=440:sample_rate=48000:duration=2", "-f", "lavfi", "-i",
+                        "sine=frequency=880:sample_rate=48000:duration=2", "-filter_complex",
+                        "[0:a][1:a]concat=n=2:v=0:a=1[a]", "-map", "[a]", "-c:a", "aac", str(source)],
+                       check=True, timeout=30)
+        project.sequence.tracks = [
+            Track("v", "video", [Clip("picture", AssetReference("picture", str(image)),
+                                       R.of(0), R.of(1), R.of(0), linked=False)]),
+            Track("a", "audio", [Clip("tone", AssetReference("tone", str(source)),
+                                       R.of(0), R.of(1), R.of(2), linked=False)])]
+        store.save(project)
+        snapshot = store.load(name).to_dict()
+        before = self.observe(source)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), build_handler(api))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        base = f"http://127.0.0.1:{server.server_port}/api/v1/projects/{name}"
+        def send(target=None, overwrite=False, tag="export", *, preview=False):
+            route = "/interactive-audio" if preview else "/commands"
+            payload = {"clipId": "tone"} if preview else {
+                "type": "audio.export", "payload": {"outPath": str(target), "overwrite": overwrite},
+                "expectedRevision": snapshot["revision"], "commandId": name+"-"+tag,
+                "actor": {"kind": "human", "id": "synthetic"}}
+            req = urllib.request.Request(base+route, data=json.dumps(payload).encode(),
+                                         headers={"Content-Type": "application/json"})
+            try:
+                with opener.open(req, timeout=45) as response:
+                    return response.status, response.read() if preview else json.load(response)
+            except urllib.error.HTTPError as error:
+                return error.code, json.load(error)
+        try:
+            yield send, exportdir, source, before, store, snapshot, renderer, project
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(5)
+            api.close()
+            store.close()
+
+    def test_public_audio_export_protects_source_and_ordinary_overwrite(self):
+        for directory in (True, False):
+            with self.subTest(directory=directory):
+                name = f"audio-{directory}"
+                with self.scenario(name, directory=directory) as (send, outdir, source, before, store, snapshot, _r, _p):
+                    ordinary = outdir/"ordinary.m4a"
+                    status, receipt = send(ordinary, False, "ordinary")
+                    self.assertEqual(status, 200, receipt)
+                    self.assert_trimmed(ordinary)
+                    normal = self.observe(ordinary)
+                    status, receipt = send(ordinary, False, "no-overwrite")
+                    self.assertEqual(status, 400, receipt)
+                    self.assertEqual(self.observe(ordinary), normal)
+                    ordinary.write_bytes(b"unrelated old output")
+                    status, receipt = send(ordinary, True, "overwrite")
+                    self.assertEqual(status, 200, receipt)
+                    self.assert_trimmed(ordinary)
+                    self.assertEqual(self.observe(source), before)
+                    for overwrite in (False, True):
+                        status, receipt = send(source, overwrite, "source-"+str(overwrite))
+                        self.assertEqual(self.observe(source), before, f"source overwritten: {receipt}")
+                        self.assertEqual(status, 400, receipt)
+                        if overwrite:
+                            self.assertIn("EXPORT_SOURCE_CONFLICT", receipt["error"]["message"])
+                    self.assertEqual(store.load(name).to_dict(), snapshot)
+
+    def test_audio_export_does_not_use_predictable_staging_source(self):
+        name = "audio-old-stage"
+        with self.scenario(name, temporary_name=True) as (send, outdir, source, before, store, snapshot, _r, _p):
+            target = outdir/"result.m4a"
+            status, receipt = send(target)
+            self.assertEqual(self.observe(source), before, f"source harmed: {receipt}")
+            self.assertEqual(status, 200, receipt)
+            self.assert_trimmed(target)
+            self.assertEqual(store.load(name).to_dict(), snapshot)
+            self.assertFalse(list(outdir.glob(".cutvoke-audio-*")))
+
+    def test_audio_export_rejects_hardlink_and_symlink_alias(self):
+        for link in ("hardlink", "symlink"):
+            with self.subTest(link=link):
+                name = "audio-"+link
+                with self.scenario(name, directory=False) as (send, outdir, source, before, store, snapshot, _r, _p):
+                    target = outdir/"alias.m4a"
+                    try:
+                        if link == "hardlink":
+                            os.link(source, target)
+                        else:
+                            target.symlink_to(source)
+                    except (OSError, NotImplementedError) as error:
+                        self.skipTest(f"{link} unavailable: {error}")
+                    status, receipt = send(target, True)
+                    self.assertEqual(self.observe(source), before)
+                    self.assertTrue(os.path.samefile(source, target))
+                    self.assertEqual(status, 400, receipt)
+                    self.assertIn("EXPORT_SOURCE_CONFLICT", receipt["error"]["message"])
+                    self.assertEqual(store.load(name).to_dict(), snapshot)
+
+    def test_audio_export_late_source_alias_no_replace_and_cancel(self):
+        from cutvoke.rendering.render import RenderCancelled
+        for mode in ("alias", "ordinary-arrival", "cancel"):
+            with self.subTest(mode=mode):
+                name = "audio-late-"+mode
+                with self.scenario(name, directory=False) as (_send, outdir, source, before, store, snapshot, renderer, project):
+                    target = outdir/"late.m4a"
+                    event = threading.Event()
+                    sentinel = b"unrelated existing/arriving output"
+                    if mode == "cancel":
+                        target.write_bytes(sentinel)
+                    if mode == "alias":
+                        check = outdir/"capability"
+                        try:
+                            os.link(source, check)
+                            check.unlink()
+                        except (OSError, NotImplementedError) as error:
+                            self.skipTest(f"hardlinks unavailable: {error}")
+                    probe = renderer.probe_media
+                    witness = []
+                    def late(path, *args, **kwargs):
+                        result = probe(path, *args, **kwargs)
+                        p = Path(path)
+                        staged = (p.parent.parent == outdir and p.parent.name.startswith(".cutvoke-audio-")
+                                  and p.name == "audio.m4a")
+                        if staged or str(p) == str(target)+".tmp.m4a":
+                            self.assert_trimmed(p)
+                            witness.append(p)
+                            if mode == "alias":
+                                os.link(source, target)
+                            elif mode == "ordinary-arrival":
+                                target.write_bytes(sentinel)
+                            else:
+                                event.set()
+                        return result
+                    expected = RenderCancelled if mode == "cancel" else RenderError
+                    message = {"alias": "EXPORT_SOURCE_CONFLICT", "ordinary-arrival": "output appeared",
+                               "cancel": "cancelled"}[mode]
+                    with patch.object(renderer, "probe_media", late):
+                        with self.assertRaisesRegex(expected, message):
+                            renderer.render_audio_only(project, str(target), overwrite=mode!="ordinary-arrival",
+                                                       cancel_event=event)
+                    self.assertEqual(len(witness), 1)
+                    self.assertFalse(witness[0].exists())
+                    if mode == "alias":
+                        self.assertTrue(os.path.samefile(source, target))
+                    else:
+                        self.assertEqual(target.read_bytes(), sentinel)
+                    self.assertEqual(self.observe(source), before)
+                    self.assertEqual(store.load(name).to_dict(), snapshot)
+                    self.assertFalse(list(outdir.glob(".cutvoke-audio-*")))
+
+    def test_audio_export_pre_cancel_preserves_source(self):
+        from cutvoke.rendering.render import RenderCancelled
+        name = "audio-cancelled"
+        with self.scenario(name) as (_send, outdir, source, before, _store, _snapshot, renderer, project):
+            event = threading.Event()
+            event.set()
+            with self.assertRaises(RenderCancelled):
+                renderer.render_audio_only(project, str(source), overwrite=True, cancel_event=event)
+            self.assertEqual(self.observe(source), before)
+            self.assertFalse(list(outdir.glob(".cutvoke-audio-*")))
+
+    def test_actual_interactive_audio_preview_cache_miss_and_hit(self):
+        name = "audio-preview"
+        with self.scenario(name) as (send, outdir, source, before, store, snapshot, renderer, _project):
+            with patch.object(renderer, "render_audio_only", wraps=renderer.render_audio_only) as actual:
+                status, fresh = send(preview=True)
+                self.assertEqual(status, 200, fresh)
+                self.assertIsInstance(fresh, bytes)
+                status, cached = send(preview=True)
+                self.assertEqual(status, 200, cached)
+                self.assertEqual(fresh, cached)
+                self.assertEqual(actual.call_count, 1)
+            preview = outdir/"preview-check.m4a"
+            preview.write_bytes(fresh)
+            self.assert_trimmed(preview)
+            self.assertEqual(self.observe(source), before)
+            self.assertEqual(store.load(name).to_dict(), snapshot)
+
 if __name__ == "__main__":
     unittest.main()
