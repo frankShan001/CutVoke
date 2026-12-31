@@ -1,7 +1,7 @@
 import { msg, tr, useLocale } from "../i18n";
 /** Export requests and measured stage progress are restored from persisted jobs. */
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Upload, Copy, FolderOpen, Loader2, AlertTriangle, CheckCircle2 } from "lucide-react";
 import { Button, Field, Select, TextInput, Badge } from "./ui";
 import { useEditor, showError } from "../store/editor";
@@ -68,6 +68,7 @@ export function ExportVideoSection({ onClose }: { onClose: () => void }) {
   const [videoBitrate, setVideoBitrate] = useState(draft?.videoBitrate || "");
   const [audioBitrate, setAudioBitrate] = useState(draft?.audioBitrate || "");
   const [transparent, setTransparent] = useState(draft?.transparent || false);
+  const encodingHintId = useId();
   const [captionSidecar, setCaptionSidecar] = useState(false);
   const [job, setJob] = useState<ExportJob | null>(null);
   const [cancelling, setCancelling] = useState(false);
@@ -445,7 +446,7 @@ export function ExportVideoSection({ onClose }: { onClose: () => void }) {
         </div>
       </Field>
       <Field label={tr("画质")}>
-        <Select value={quality} disabled={busy} onChange={(e) => setQuality(e.target.value as ExportQuality)} aria-label={tr("画质")}>
+        <Select value={quality} disabled={busy} onChange={(e) => setQuality(e.target.value as ExportQuality)} aria-label={tr("画质")} aria-describedby={transparent ? undefined : encodingHintId}>
           <option value="high">{tr("高（清晰，导出较慢）")}</option>
           <option value="medium">{tr("中（画质与体积均衡）")}</option>
           <option value="low">{tr("低（体积小，适合预览）")}</option>
@@ -461,10 +462,11 @@ export function ExportVideoSection({ onClose }: { onClose: () => void }) {
           }} />{tr("透明背景（ProRes 4444）")}</label>
       {transparent ? <p className="cv-hint">{tr("保存为 .mov，保留透明通道；音频使用无损 PCM，文件体积较大。")}</p> : <div className="export-dialog__range-fields">
         <Field label={tr("视频码率（kbps）")}><TextInput type="number" min="1" max="1000000" step="1" value={videoBitrate} disabled={busy}
-          placeholder={tr("自动（按画质）")} aria-label={tr("视频码率（kbps）")} onChange={event => setVideoBitrate(event.target.value)} /></Field>
+          placeholder={tr("自动（按画质）")} aria-label={tr("视频码率（kbps）")} aria-describedby={encodingHintId} onChange={event => setVideoBitrate(event.target.value)} /></Field>
         <Field label={tr("音频码率（kbps）")}><TextInput type="number" min="1" max="1536" step="1" value={audioBitrate} disabled={busy}
           placeholder="192" aria-label={tr("音频码率（kbps）")} onChange={event => setAudioBitrate(event.target.value)} /></Field>
       </div>}
+      {!transparent && <p className="cv-hint export-dialog__encoding-hint" id={encodingHintId}>{tr("GPU 与 CPU 的画质档并不等价。速度、体积和画质因素材而异；视频码率是目标值，不是文件大小上限。")}</p>}
       <Button variant="secondary" onClick={useSelectedRange} disabled={busy || restoring || !selectableRange}>
         {tr("使用所选片段的时间范围")}
       </Button>

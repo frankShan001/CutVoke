@@ -128,6 +128,7 @@
   "Ctrl/⌘ 单击，Shift 连选，空白拖动框选": "Ctrl/⌘+clic; Mayús para intervalo; arrastra el espacio vacío para seleccionar",
   "CutVoke 编辑器": "Editor CutVoke",
   "Ed25519 公钥 PEM 文件": "Ed25519 archivo PEM de la clave pública",
+  "GPU 与 CPU 的画质档并不等价。速度、体积和画质因素材而异；视频码率是目标值，不是文件大小上限。": "Los ajustes de calidad de GPU y CPU no son equivalentes. La velocidad, el tamaño y la calidad varían según el material. La tasa de bits de vídeo es un objetivo, no un límite de tamaño.",
   "GPU 初始化失败，正在回退到 CPU": "Falló la inicialización de GPU; cambiando a CPU",
   "GPU 加速": "Aceleración por GPU",
   "GPU 推理失败，正在回退到 CPU": "Falló la inferencia en GPU; cambiando a CPU",

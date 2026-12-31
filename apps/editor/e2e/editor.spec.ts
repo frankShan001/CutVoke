@@ -3555,6 +3555,16 @@ test("timeline range export is queued and reports the selected duration", async 
   await expect(dialog).toBeVisible();
   const outputPath = await projectOutputPath(request, id, `${id}-range.mp4`);
   await dialog.getByLabel("输出文件路径").fill(outputPath);
+  const encodingHint = "GPU 与 CPU 的画质档并不等价。速度、体积和画质因素材而异；视频码率是目标值，不是文件大小上限。";
+  await expect(dialog.getByText(encodingHint, { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel("画质")).toHaveAccessibleDescription(encodingHint);
+  await expect(dialog.getByLabel("视频码率（kbps）")).toHaveAccessibleDescription(encodingHint);
+  const originalViewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 700 });
+  await expect(dialog.locator(".export-dialog__encoding-hint")).toBeVisible();
+  expect(await dialog.locator(".export-dialog__encoding-hint").evaluate(node =>
+    node.scrollWidth <= node.clientWidth)).toBe(true);
+  await page.setViewportSize(originalViewport);
   await dialog.getByLabel("画质").selectOption("medium");
   await dialog.getByLabel("视频码率（kbps）").fill("1800");
   await dialog.getByLabel("音频码率（kbps）").fill("128");
@@ -3686,6 +3696,8 @@ test("transparent export UI writes a real ProRes MOV and restores its options", 
   await dialog.getByLabel("透明背景（ProRes 4444）").check();
   await expect(dialog.getByLabel("输出文件路径")).toHaveValue(outputPath);
   await expect(dialog.getByLabel("视频码率（kbps）")).not.toBeVisible();
+  await expect(dialog.locator(".export-dialog__encoding-hint")).toHaveCount(0);
+  await expect(dialog.getByLabel("画质")).not.toHaveAttribute("aria-describedby");
   await dialog.getByLabel("仅导出时间范围").check();
   await dialog.getByLabel("导出开始时间").fill("0");
   await dialog.getByLabel("导出结束时间").fill("1");
