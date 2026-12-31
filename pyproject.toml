@@ -28,7 +28,7 @@ dev = ["pytest>=7", "tomli>=2; python_version < '3.11'", "numpy>=1.24", "Pillow>
 asr = ["faster-whisper==1.2.1", "OpenCC==1.4.2"]
 separation = ["demucs==4.1.0", "torch>=2.0,<2.6", "torchaudio>=2.0,<2.6", "soundfile>=0.12"]
 person = ["mediapipe==1.0.1"]
-graphics = ["moderngl==5.12.0"]
+graphics = ["moderngl==5.13.0"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
