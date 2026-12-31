@@ -2701,6 +2701,7 @@ class RenderService:
             project.sequence, out_path, start, duration, cancel_event, clock_end=start + duration)
         return {"has_audio": has_audio, "warnings": warnings}
 
+    @_scope_export_source_protection
     def render_audio_only(self, project: Project, out_path: str,
                           overwrite: bool = False,
                           cancel_event: Optional[threading.Event] = None,
@@ -2712,38 +2713,41 @@ class RenderService:
         warnings}。工程无音轨时抛 RenderError（不产出空音频误导）。
         """
         seq = project.sequence
-        graph, input_paths, expected_duration, has_audio, warnings, caption_cwd = (
-            self._compile(seq, (0, 0)))
-        if not has_audio:
-            if caption_cwd and os.path.isdir(caption_cwd):
-                shutil.rmtree(caption_cwd, ignore_errors=True)
-            raise RenderError("工程没有可导出的音轨（render_audio_only）")
-
-        out_dir = os.path.dirname(os.path.abspath(out_path))
-        if out_dir:
-            os.makedirs(out_dir, exist_ok=True)
-        if os.path.exists(out_path) and not overwrite:
-            raise RenderError(f"output exists (overwrite=False): {out_path}")
-        tmp_path = out_path + ".tmp.m4a"
-
-        cmd: list[str] = [self.ffmpeg, "-y", "-nostdin"]
-        for src in input_paths:
-            if _is_image_src(src):
-                fps_rat = seq.fps.to_fraction()
-                cmd += ["-loop", "1", "-framerate",
-                        f"{fps_rat.numerator}/{fps_rat.denominator}", "-i", src]
-            else:
-                cmd += ["-i", src]
-        filter_args, filter_script_path = _filter_graph_arguments(self.ffmpeg, graph, caption_cwd)
-        cmd += [*filter_args,
-                # 视频流必须被 filtergraph 消耗（-f null - 丢弃），否则
-                # outv 未连接 ffmpeg 报错；真正输出的只有音频 [outa]
-                "-map", "[outv]", "-f", "null", "-",
-                "-map", "[outa]",
-                "-c:a", "aac", "-b:a", "192k",
-                "-movflags", "+faststart",
-                tmp_path]
+        caption_cwd = filter_script_path = None
+        staging = None
         try:
+            graph, input_paths, expected_duration, has_audio, warnings, caption_cwd = (
+                self._compile(seq, (0, 0)))
+            if not has_audio:
+                raise RenderError("工程没有可导出的音轨（render_audio_only）")
+            out_dir = os.path.dirname(os.path.abspath(out_path))
+            if out_dir:
+                os.makedirs(out_dir, exist_ok=True)
+            if os.path.exists(out_path) and not overwrite:
+                raise RenderError(f"output exists (overwrite=False): {out_path}")
+            # Avoid using another export's temp file or a referenced audio
+            # asset as FFmpeg's overwrite target. Publish only verified media
+            # from our own same-volume staging directory.
+            staging = tempfile.TemporaryDirectory(prefix=".cutvoke-audio-", dir=out_dir,
+                                                  ignore_cleanup_errors=True)
+            tmp_path = os.path.join(staging.name, "audio.m4a")
+            cmd: list[str] = [self.ffmpeg, "-y", "-nostdin"]
+            for src in input_paths:
+                if _is_image_src(src):
+                    fps_rat = seq.fps.to_fraction()
+                    cmd += ["-loop", "1", "-framerate",
+                            f"{fps_rat.numerator}/{fps_rat.denominator}", "-i", src]
+                else:
+                    cmd += ["-i", src]
+            filter_args, filter_script_path = _filter_graph_arguments(self.ffmpeg, graph, caption_cwd)
+            cmd += [*filter_args,
+                    # 视频流必须被 filtergraph 消耗（-f null - 丢弃），否则
+                    # outv 未连接 ffmpeg 报错；真正输出的只有音频 [outa]
+                    "-map", "[outv]", "-f", "null", "-",
+                    "-map", "[outa]",
+                    "-c:a", "aac", "-b:a", "192k",
+                    "-movflags", "+faststart",
+                    tmp_path]
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     cwd=caption_cwd if caption_cwd else None)
@@ -2760,27 +2764,26 @@ class RenderService:
                 if proc.poll() is None:
                     proc.kill()
                     proc.communicate(timeout=10)
-                    with contextlib.suppress(OSError):
-                        os.remove(tmp_path)
+            if proc.returncode != 0:
+                raise RenderError(f"audio-only render failed: {err[-500:]}")
+            probe = self.probe_media(tmp_path)
+            _publish_export_output(tmp_path, out_path, overwrite=overwrite,
+                                   capture_identity=False, cancel_event=cancel_event,
+                                   source_guard=getattr(self._render_ctx, "export_source_guard", None))
+            return {
+                "output_path": out_path,
+                "duration": probe["duration"],
+                "has_audio": probe["has_audio"],
+                "warnings": warnings,
+            }
         finally:
+            if staging is not None:
+                staging.cleanup()
             if filter_script_path:
                 with contextlib.suppress(OSError):
                     os.remove(filter_script_path)
             if caption_cwd and os.path.isdir(caption_cwd):
                 shutil.rmtree(caption_cwd, ignore_errors=True)
-        if proc.returncode != 0:
-            if os.path.exists(tmp_path):
-                os.remove(tmp_path)
-            raise RenderError(f"audio-only render failed: {err[-500:]}")
-
-        probe = self.probe_media(tmp_path)
-        os.replace(tmp_path, out_path)
-        return {
-            "output_path": out_path,
-            "duration": probe["duration"],
-            "has_audio": probe["has_audio"],
-            "warnings": warnings,
-        }
 
     # ------------------------------------------------------------------
     # 预览帧抽取（F32 准确预览的最小形态：单帧）
