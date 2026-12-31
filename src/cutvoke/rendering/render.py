@@ -1401,8 +1401,10 @@ def _scope_export_encoder_outcome(method):
 def _scope_export_source_protection(method):
     signature = inspect.signature(method)
     @wraps(method)
-    def scoped(self, project, out_path, *args, **kwargs):
-        cancel = signature.bind(self, project, out_path, *args, **kwargs).arguments.get("cancel_event")
+    def scoped(self, *args, **kwargs):
+        bound = signature.bind(self, *args, **kwargs).arguments
+        project, out_path = bound["project"], bound["out_path"]
+        cancel = bound.get("cancel_event")
         if cancel is not None and cancel.is_set():
             raise RenderCancelled("render cancelled before preparation")
         guard = _ExportSourceGuard(project)
@@ -1411,7 +1413,7 @@ def _scope_export_source_protection(method):
         previous = getattr(ctx, "export_source_guard", None)
         ctx.export_source_guard = guard
         try:
-            return method(self, project, out_path, *args, **kwargs)
+            return method(self, *args, **kwargs)
         finally:
             ctx.export_source_guard = previous
     return scoped
@@ -2990,6 +2992,7 @@ class RenderService:
             frame_index = min(frame_index, last_frame)
         return float(frame_index / fps), frame_duration
 
+    @_scope_export_source_protection
     @_prepare_static_masks
     def extract_still(self, project: Project, timeline_time: float,
                       out_path: str, alpha: bool = False,
@@ -3012,11 +3015,16 @@ class RenderService:
                 frame_time + 2 * frame_duration)))
         frame_offset = frame_time - self._render_ctx.compile_origin
         graph += f";[outv]trim=start={frame_offset:.9f},setpts=PTS-STARTPTS[outv]"
-        tmp_path = out_path + ".tmp" + (os.path.splitext(out_path)[1] or ".png")
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
+        staging = None
         filter_script_path = None
         try:
+            # The previous predictable sibling name could itself be a source
+            # file (or another export's staging path). Own a unique same-volume
+            # directory instead and never remove a pre-existing sibling.
+            out_dir = os.path.dirname(os.path.abspath(out_path))
+            staging = tempfile.TemporaryDirectory(prefix=".cutvoke-still-", dir=out_dir,
+                                                  ignore_cleanup_errors=True)
+            tmp_path = os.path.join(staging.name, "still" + (os.path.splitext(out_path)[1] or ".png"))
             if alpha:
                 # 静帧容器（PNG）原生支持 alpha；显式转 rgba 避免编码器选 rgb24
                 graph = graph + ";[outv]format=rgba[outv]"
@@ -3051,15 +3059,12 @@ class RenderService:
                 raise RenderError(
                     f"transparent still export produced an image without "
                     f"alpha (pix_fmt={pix_fmt!r})")
-            os.replace(tmp_path, out_path)
-        except BaseException:
-            if os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-            raise
+            _publish_export_output(tmp_path, out_path, overwrite=True,
+                                   capture_identity=False, cancel_event=None,
+                                   source_guard=getattr(self._render_ctx, "export_source_guard", None))
         finally:
+            if staging is not None:
+                staging.cleanup()
             if filter_script_path:
                 with contextlib.suppress(OSError):
                     os.remove(filter_script_path)
