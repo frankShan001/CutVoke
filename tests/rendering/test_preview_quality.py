@@ -12,6 +12,7 @@ from cutvoke.rendering.render import RenderService
 from cutvoke.editing.service import EditService
 from cutvoke.rendering.preview_quality import snapshot
 from cutvoke.interfaces.httpapi import HttpApi
+from tests.support.composition_fixtures import frames, setup
 
 
 def test_preview_resamples_before_effects_and_preserves_canvas_geometry(tmp_path):
@@ -152,3 +153,53 @@ def test_browser_title_snapshot_preserves_duration_and_export_authority(tmp_path
         assert (result['width'], result['height']) == (1280, 720)
     finally:
         api.close()
+
+
+def test_scaled_preview_keeps_curved_title_centered_at_midpoint(tmp_path):
+    service, store, renderer, command = setup(tmp_path)
+    try:
+        command("sequence.configure", width=360, height=640)
+        command("clip.insert", trackId="t", createTrackKind="text", clipId="title",
+                text={"content": "SEE YOU TOMORROW", "fontSize": 33, "align": "center",
+                      "strokeWidth": 0, "shadow": 0},
+                timelineStart=R.of(0).to_json(), timelineEnd=R.of(1).to_json())
+        # Both endpoints are on the right. Only the curve passes through x=180.
+        command("clip.motionPath", clipId="title", points=[
+            {"at": 0, "x": 240, "y": 320, "outX": -80},
+            {"at": 1, "x": 240, "y": 320, "inX": -80}])
+        project = service.get_project("composition")
+        original = copy.deepcopy(project.to_dict())
+        poster, preview = tmp_path / "seek.png", tmp_path / "preview.mp4"
+        renderer.extract_frame(project, .5, str(poster), size=(180, 320))
+        renderer.render_preview_window(project, str(preview), 0, 1, preview_max_dimension=320)
+        video = frames(preview, 180, 320)
+
+        def center(rgb):
+            xs = np.nonzero(rgb.min(axis=2) > 130)[1]
+            return (xs.min() + xs.max() + 1) / 2
+
+        assert abs(center(video[0]) - 120) < 2
+        assert abs(center(video[5]) - 90) < 2
+        assert abs(center(np.asarray(Image.open(poster).convert("RGB"))) - 90) < 2
+        assert project.to_dict() == original
+    finally:
+        service.close()
+        store.close()
+
+
+def test_scaled_preview_keeps_bound_video_motion_between_endpoints(tmp_path):
+    service, store, renderer, command = setup(tmp_path)
+    try:
+        # First and last offsets are 32px. At .5s the clip returns to the top.
+        command("clip.bind", clipId="base", param="y", binding={
+            "source": {"type": "sine", "amplitude": 16, "value": 16,
+                       "frequency": 1, "phase": 90}})
+        project = service.get_project("composition")
+        preview = tmp_path / "preview.mp4"
+        renderer.render_preview_window(project, str(preview), 0, 1, preview_max_dimension=48)
+        red = frames(preview, 48, 32)[:, :, 24, 0]
+        assert red[0, 4] < 10 and red[0, 20] > 150
+        assert red[5, 4] > 150
+    finally:
+        service.close()
+        store.close()
