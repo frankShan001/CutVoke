@@ -2131,13 +2131,25 @@ class RenderService:
             raise RenderCancelled("render cancelled before compilation")
         # Only dense long timelines pay for temporary lossless media and a
         # final encoding pass. Small projects retain their direct export path.
-        clip_count = sum(len(_flatten_compound([c for c in t.clips if not c.hidden])[0])
-                         for t in seq.tracks if t.visible and t.kind in {"video", "audio"})
+        clip_counts = [(t, len(_flatten_compound([c for c in t.clips if not c.hidden])[0]))
+                       for t in seq.tracks if t.visible and t.kind in {"video", "audio"}]
+        clip_count = sum(count for _track, count in clip_counts)
         if clip_count > 24:
             full_duration = self._sequence_duration(seq)
             start = output_start or 0.0
             duration = output_duration if requested_range else full_duration
-            if duration > 8:
+            # Muted audio is still part of the project/mixer but produces no
+            # media inputs. Do not let it push a proven ordinary picture-led
+            # MP4 export over the existing window threshold.
+            active_clip_count = sum(count for track, count in clip_counts
+                                    if not (track.kind == "audio" and track.muted))
+            ordinary_direct = (duration > 8 and active_clip_count <= 24
+                               and not requested_range and not alpha and not color_chain
+                               and os.path.splitext(out_path)[1].lower() == ".mp4"
+                               and self._ordinary_muted_audio_dispatch(seq, cancel_event))
+            if cancel_event is not None and cancel_event.is_set():
+                raise RenderCancelled("render cancelled before compilation")
+            if duration > 8 and not ordinary_direct:
                 return self._render_in_windows(
                     seq, out_path, quality, overlay_position, cancel_event,
                     alpha, color_chain, (color_space or ('bt709' if not alpha else None)) if tm == "none" else None,
@@ -3181,6 +3193,79 @@ class RenderService:
     # ------------------------------------------------------------------
     # 编译：工程快照 -> ffmpeg filter_complex + 输入列表
     # ------------------------------------------------------------------
+    def _ordinary_muted_audio_dispatch(self, seq: Sequence, cancel_event=None) -> bool:
+        """Conservatively admit the ordinary picture-led hard-cut boundary.
+
+        The pre-preparation simple snapshot excludes compositions, generated
+        sources, effects and other rewrites. This is a graph-shape guard, not
+        a dependency on whether a recovery window can be reused. Keep every
+        track and clip in the existing compiler and mixer.
+        """
+        max_pixels = 1920 * 1080  # bound the admitted direct path to the verified pixel budget
+        if (getattr(self._render_ctx, "recovery_snapshot", None) is None
+                or not (0 < seq.width * seq.height <= max_pixels)
+                or seq.multicam or seq.captions or seq.audio_buses or seq.master_audio
+                or seq.reframe != "stretch" or any(t.audio_mix or t.role for t in seq.tracks)):
+            return False
+        visible = [(t, [c for c in t.clips if not c.hidden]) for t in seq.tracks if t.visible]
+        if any(clips and t.kind not in {"video", "audio"} for t, clips in visible):
+            return False
+        video = [clips for t, clips in visible if t.kind == "video" and clips]
+        if len(video) != 1:
+            return False
+        pictures = sorted(video[0], key=lambda c: c.timeline_start)
+        if any(c.nested is not None or c.sequence_ref or c.role or c.effects
+               or c.compositing or c.keyframes or c.speed != Rational.of(1)
+               or c.speed_curve is not None or c.freeze_at is not None
+               or c.frame_interpolation != "none"
+               for _t, clips in visible for c in clips):
+            return False
+        rate = seq.fps.to_fraction()
+        sources = {c.asset_ref.source_path for c in pictures}
+        if len(sources) != 1:
+            return False  # preserve the previous strategy for mixed sources
+        source = next(iter(sources))
+        end = source_end = Rational.of(0)
+        for clip in pictures:
+            if (clip.timeline_start != end or clip.timeline_end <= end
+                    or clip.source_start < source_end
+                    or any((clock.to_fraction() * rate).denominator != 1
+                           for clock in (clip.timeline_start, clip.timeline_end, clip.source_start))):
+                return False
+            end = clip.timeline_end
+            source_end = clip.source_start + clip.duration
+        try:
+            info = self.probe_media(source)
+            available = float(info.get("video_duration", 0.0))
+            first = min(c.source_start for c in pictures)
+            last = max(c.source_start + c.duration for c in pictures)
+            if (not info.get("has_video") or info.get("has_audio")
+                    or not (0 < info.get("width", 0) * info.get("height", 0) <= max_pixels)
+                    or not info.get("pix_fmt") or _pix_fmt_has_alpha(info["pix_fmt"])
+                    or info.get("webm_alpha")
+                    or info.get("video_start_time") != 0.0
+                    or Fraction(info.get("avg_frame_rate", "0")) != rate
+                    or Fraction(info.get("r_frame_rate", "0")) != rate
+                    or not math.isfinite(available) or available <= 0
+                    or float(last.to_fraction()) > available + 1e-6):
+                return False
+            # Metadata rates can agree even for VFR. Verify the source clock
+            # once across the selected span; the existing bounded probe fails
+            # closed if it cannot establish a regular lattice.
+            if cancel_event is not None and cancel_event.is_set():
+                raise RenderCancelled("render cancelled before source clock verification")
+            if not self._regular_timestamps(source, float(first.to_fraction()),
+                                            float((last - first).to_fraction()), rate):
+                return False
+        except RenderCancelled:
+            raise
+        except (OSError, RenderError, ValueError, TypeError, ZeroDivisionError):
+            return False
+        # A picture must anchor the duration. Audio-only or overhanging audio
+        # may have different declared vs available extent in these two paths.
+        return not any(c.timeline_end > end for t, clips in visible
+                       if t.kind == "audio" for c in clips)
+
     def _sequence_duration(self, seq: Sequence) -> float:
         """Find the real timeline end without probing every earlier source.
 
