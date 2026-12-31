@@ -1,5 +1,8 @@
 """Render-only preview geometry; the editable project and export stay full size."""
 import copy
+from dataclasses import replace
+
+from cutvoke.domain.controllers import ExpressionLane
 
 
 MAX_DIMENSION = 1280
@@ -18,6 +21,17 @@ def dimensions(sequence, maximum=MAX_DIMENSION):
     def even_dimension(value):
         return max(2, 2 * int(value * maximum // (2 * longest)))
     return even_dimension(sequence.width), even_dimension(sequence.height)
+
+
+def _scaled_position(lane, ratio):
+    # Resolved paths and bindings only store their endpoints as keyframes.
+    # Preserve the full curve for FFmpeg transforms and Python title layout.
+    scaled = copy.copy(lane)
+    scaled[:] = [replace(key, value=key.value * ratio) for key in lane]
+    if isinstance(lane, ExpressionLane):
+        scaled.formula = f"({lane.formula})*{ratio:.12g}"
+        scaled.evaluator = lambda t: lane.evaluator(t) * ratio
+    return scaled
 
 
 def snapshot(project,maximum=MAX_DIMENSION):
@@ -41,10 +55,10 @@ def snapshot(project,maximum=MAX_DIMENSION):
     for track in seq.tracks:
         for clip in track.clips:
             for name,ratio in [('x',sx),('y',sy)]:
-                clip.keyframes[name]=[copy.copy(key) for key in clip.keyframes[name]] if name in clip.keyframes else []
-                for key in clip.keyframes[name]:
-                    key.value*=ratio
-                if not clip.keyframes[name]:
+                lane = clip.keyframes.get(name)
+                if lane:
+                    clip.keyframes[name] = _scaled_position(lane, ratio)
+                else:
                     clip.keyframes.pop(name,None)
             for effect in clip.effects:
                 params=effect.setdefault('params',{})
