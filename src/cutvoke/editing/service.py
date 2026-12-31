@@ -2230,18 +2230,25 @@ class EditService:
         复用既有 render.extract_frame 抽帧；若给定 width 再用 ffmpeg scale 缩放。
         返回 {outPath, width, height}。空时间线 / 该时刻无覆盖画面抛 INVALID_ARGUMENT。
         """
-        from cutvoke.rendering.render import RenderService
+        from cutvoke.rendering.render import (RenderService, ExportSourceConflict,
+                                              _ExportSourceGuard, _publish_export_output)
 
         proj = self.get_project(project_id)
         ts = 0.0 if t is None else float(t)
         out_abs = os.path.abspath(self.output_path(project_id, out_path, suffix=".png"))
         out_dir = os.path.dirname(out_abs) or "."
+        guard = _ExportSourceGuard(proj)
+        try:
+            guard.check(out_abs)
+        except ExportSourceConflict as error:
+            raise EditError(ErrorCode.INVALID_ARGUMENT, str(error)) from error
         os.makedirs(out_dir, exist_ok=True)
 
         render = RenderService()
-        fd, tmp_png = tempfile.mkstemp(suffix=".png")
-        os.close(fd)
-        try:
+        with tempfile.TemporaryDirectory(prefix=".cutvoke-cover-", dir=out_dir,
+                                         ignore_cleanup_errors=True) as staging:
+            tmp_png = os.path.join(staging, "frame.png")
+            staged_output = os.path.join(staging, "cover" + os.path.splitext(out_abs)[1])
             frame = render.extract_frame(proj, ts, tmp_png, size=None, timeout=60)
             if frame is None:
                 raise EditError(
@@ -2257,19 +2264,22 @@ class EditService:
                 vf.append(f"scale={w}:-2")
             if vf:
                 cmd += ["-vf", ",".join(vf)]
-            cmd.append(out_abs)
+            cmd.append(staged_output)
             try:
                 r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
             except subprocess.TimeoutExpired as e:
                 raise EditError(ErrorCode.INVALID_ARGUMENT,
                                 f"export.cover timed out: {e}") from e
-            if r.returncode != 0 or not os.path.isfile(out_abs):
+            if r.returncode != 0 or not os.path.isfile(staged_output):
                 raise EditError(ErrorCode.INVALID_ARGUMENT,
                                 f"export.cover failed: {r.stderr[-400:]}")
-            info = render.probe_media(out_abs)
-        finally:
-            with contextlib.suppress(OSError):
-                os.remove(tmp_png)
+            info = render.probe_media(staged_output)
+            try:
+                _publish_export_output(staged_output, out_abs, overwrite=True,
+                                       capture_identity=False, cancel_event=None,
+                                       source_guard=guard)
+            except (ExportSourceConflict, OSError) as error:
+                raise EditError(ErrorCode.INVALID_ARGUMENT, str(error)) from error
         return {"outPath": out_abs, "width": info["width"], "height": info["height"]}
 
     def audio_analyze(self, audio_path: str) -> dict:
