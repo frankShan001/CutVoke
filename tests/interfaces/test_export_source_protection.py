@@ -379,5 +379,258 @@ class ExportSourceProtectionTests(unittest.TestCase):
             store.close()
 
 
+@unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "FFmpeg required")
+class ImageExportSourceProtectionTests(unittest.TestCase):
+    """Actual public still/cover writers, including their publication boundary."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="cv-image-source-")
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    @staticmethod
+    def observe(path):
+        path = Path(path)
+        if not path.exists():
+            return None
+        with Image.open(path) as image:
+            return (hashlib.sha256(path.read_bytes()).hexdigest(), image.size,
+                    image.convert("RGB").getpixel((0, 0)))
+
+    @staticmethod
+    def clip(path, ident, start, end):
+        return Clip(ident, AssetReference(ident, str(path)), R.of(start), R.of(end), R.of(0), linked=False)
+
+    @contextlib.contextmanager
+    def scenario(self, name, *, directory=True, temporary_name=False, inactive=False):
+        root = self.root/name
+        root.mkdir()
+        store = open_project_store(str(root/"catalog.sqlite")) if directory else ProjectStore(str(root/"legacy.sqlite"))
+        service = EditService(store)
+        renderer = RenderService(gpu_effects=False)
+        renderer.gpu_acceleration = False
+        api = HttpApi(service, renderer, media_dir=str(root/"media"))
+        project = service.create_project(name, width=160, height=90, fps=R.of(24))
+        exportdir = store.directory(name)/"exports" if directory else root
+        red = exportdir/("result.png.tmp.png" if temporary_name else "referenced.png")
+        blue = exportdir/"blue.png"
+        Image.new("RGB", (320, 180), (255, 0, 0)).save(red)
+        Image.new("RGB", (320, 180), (0, 0, 255)).save(blue)
+        redclip, blueclip = self.clip(red, "red", 0, 1), self.clip(blue, "blue", 1, 2)
+        project.sequence.tracks = [Track("v", "video", [blueclip] if inactive else [redclip, blueclip])]
+        if inactive:
+            project.sequences.append(Sequence("inactive", 160, 90, R.of(24),
+                                              tracks=[Track("inactive-v", "video", [redclip])]))
+        store.save(project)
+        before_project = store.load(name).to_dict()
+        before_source = self.observe(red)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), build_handler(api))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        base = f"http://127.0.0.1:{server.server_port}/api/v1/projects/{name}"
+        def send(kind, target, command_id="export"):
+            if kind == "cover":
+                route, payload = "/cover", {"outPath": str(target), "t": 1.25, "width": 160}
+            else:
+                route, payload = "/commands", {
+                    "type": "export.still", "payload": {"outPath": str(target), "timelineTime": 1.25},
+                    "expectedRevision": before_project["revision"], "commandId": name+"-"+command_id,
+                    "actor": {"kind": "human", "id": "synthetic"}}
+            req = urllib.request.Request(base+route, data=json.dumps(payload).encode(),
+                                         headers={"Content-Type": "application/json"})
+            try:
+                with opener.open(req, timeout=45) as response:
+                    return response.status, json.load(response)
+            except urllib.error.HTTPError as error:
+                return error.code, json.load(error)
+        try:
+            yield send, exportdir, red, before_source, store, before_project
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(5)
+            api.close()
+            store.close()
+
+    def assert_blue(self, path):
+        image = self.observe(path)
+        self.assertEqual(image[1:], ((160, 90), (0, 0, 255)))
+
+    def test_public_still_and_cover_refuse_replacing_referenced_source(self):
+        for kind in ("still", "cover"):
+            for directory in (True, False):
+                with self.subTest(kind=kind, directory=directory):
+                    name = f"{kind}-{directory}"
+                    with self.scenario(name, directory=directory) as (send, outdir, source, before, store, snapshot):
+                        # Preserve legacy overwrite behavior for a distinct output.
+                        ordinary = outdir/"ordinary.png"
+                        Image.new("RGB", (32, 32), (0, 255, 0)).save(ordinary)
+                        status, receipt = send(kind, ordinary, "ordinary")
+                        self.assertEqual(status, 200, receipt)
+                        self.assert_blue(ordinary)
+                        self.assertEqual(self.observe(source), before)
+                        status, receipt = send(kind, source, "protected")
+                        self.assertEqual(self.observe(source), before, f"source overwritten: {status}: {receipt}")
+                        self.assertEqual(status, 400, receipt)
+                        self.assertEqual(receipt["error"]["code"], "INVALID_ARGUMENT")
+                        self.assertIn("EXPORT_SOURCE_CONFLICT", receipt["error"]["message"])
+                        self.assertEqual(store.load(name).to_dict(), snapshot)
+
+    def test_still_does_not_delete_a_source_named_like_old_staging_file(self):
+        name = "temporary-name"
+        with self.scenario(name, temporary_name=True) as (send, outdir, source, before, store, snapshot):
+            target = outdir/"result.png"
+            status, receipt = send("still", target)
+            self.assertEqual(status, 200, receipt)
+            self.assertEqual(self.observe(source), before, f"source removed: {receipt}")
+            self.assert_blue(target)
+            self.assertEqual(store.load(name).to_dict(), snapshot)
+            self.assertFalse(list(outdir.glob(".cutvoke-still-*")))
+
+    def test_public_still_and_cover_protect_other_sequence_reference(self):
+        for kind in ("still", "cover"):
+            with self.subTest(kind=kind):
+                name = "inactive-"+kind
+                with self.scenario(name, inactive=True) as (send, outdir, source, before, store, snapshot):
+                    status, receipt = send(kind, source)
+                    self.assertEqual(self.observe(source), before)
+                    self.assertEqual(status, 400, receipt)
+                    self.assertIn("EXPORT_SOURCE_CONFLICT", receipt["error"]["message"])
+                    self.assertEqual(store.load(name).to_dict(), snapshot)
+
+    def test_public_image_export_rejects_hardlink_alias(self):
+        for kind in ("still", "cover"):
+            with self.subTest(kind=kind):
+                name = "alias-"+kind
+                with self.scenario(name, directory=False) as (send, outdir, source, before, store, snapshot):
+                    alias = outdir/"alias.png"
+                    try:
+                        os.link(source, alias)
+                    except (OSError, NotImplementedError) as error:
+                        self.skipTest(f"hardlinks unavailable: {error}")
+                    status, receipt = send(kind, alias)
+                    self.assertEqual(self.observe(source), before)
+                    self.assertTrue(os.path.samefile(source, alias))
+                    self.assertEqual(status, 400, receipt)
+                    self.assertIn("EXPORT_SOURCE_CONFLICT", receipt["error"]["message"])
+                    self.assertEqual(store.load(name).to_dict(), snapshot)
+
+    def test_public_image_export_rejects_symlink_alias(self):
+        for kind in ("still", "cover"):
+            with self.subTest(kind=kind):
+                name = "symlink-"+kind
+                with self.scenario(name, directory=False) as (send, outdir, source, before, store, snapshot):
+                    alias = outdir/"alias.png"
+                    try:
+                        alias.symlink_to(source)
+                    except (OSError, NotImplementedError) as error:
+                        self.skipTest(f"symlinks unavailable: {error}")
+                    status, receipt = send(kind, alias)
+                    self.assertEqual(self.observe(source), before)
+                    self.assertTrue(alias.is_symlink())
+                    self.assertTrue(os.path.samefile(source, alias))
+                    self.assertEqual(status, 400, receipt)
+                    self.assertIn("EXPORT_SOURCE_CONFLICT", receipt["error"]["message"])
+                    self.assertEqual(store.load(name).to_dict(), snapshot)
+
+    def test_encoder_failure_keeps_ordinary_existing_image_and_cleans_stage(self):
+        for kind in ("still", "cover"):
+            with self.subTest(kind=kind):
+                name = "failed-"+kind
+                with self.scenario(name) as (send, outdir, source, before, store, snapshot):
+                    target = outdir/"existing.png"
+                    Image.new("RGB", (48, 48), (0, 255, 0)).save(target)
+                    existing = self.observe(target)
+                    run = subprocess.run
+                    staged = []
+                    def fail_after_encode(cmd, *args, **kwargs):
+                        result = run(cmd, *args, **kwargs)
+                        path = Path(cmd[-1]) if isinstance(cmd, list) and isinstance(cmd[-1], str) else None
+                        if (path is not None and path.parent.parent == outdir
+                                and path.parent.name.startswith(".cutvoke-"+kind+"-")
+                                and path.name == ("still.png" if kind == "still" else "cover.png")):
+                            self.assertEqual(result.returncode, 0)
+                            self.assert_blue(path)
+                            staged.append(path.parent)
+                            return subprocess.CompletedProcess(cmd, 1, result.stdout, "synthetic encoder error after staging")
+                        return result
+                    with patch("subprocess.run", side_effect=fail_after_encode):
+                        status, receipt = send(kind, target)
+                    self.assertEqual(len(staged), 1, receipt)
+                    self.assertEqual(status, 400, receipt)
+                    self.assertEqual(self.observe(target), existing)
+                    self.assertEqual(self.observe(source), before)
+                    self.assertFalse(staged[0].exists())
+                    self.assertEqual(store.load(name).to_dict(), snapshot)
+
+    def test_ordinary_transparent_still_and_jpeg_cover(self):
+        source = self.root/"transparent.png"
+        image = Image.new("RGBA", (160, 90), (0, 0, 0, 0))
+        image.paste((0, 0, 255, 255), (40, 20, 120, 70))
+        image.save(source)
+        project = Project("2", "alpha-still", "0", Sequence("seq", 160, 90, R.of(24),
+                          tracks=[Track("v", "video", [self.clip(source, "alpha", 0, 1)])]))
+        target = self.root/"alpha.png"
+        renderer = RenderService(gpu_effects=False)
+        renderer.gpu_acceleration = False
+        result = renderer.extract_still(project, 0.0, str(target), alpha=True)
+        self.assertTrue(result["has_alpha"])
+        with Image.open(target) as output:
+            rgba = output.convert("RGBA")
+            self.assertEqual(rgba.size, (160, 90))
+            self.assertEqual(rgba.getpixel((0, 0))[3], 0)
+            self.assertGreater(rgba.getpixel((80, 45))[2], 240)
+            self.assertEqual(rgba.getpixel((80, 45))[3], 255)
+
+        name = "jpeg-cover"
+        with self.scenario(name) as (send, outdir, red, before, store, snapshot):
+            target = outdir/"cover.jpg"
+            status, receipt = send("cover", target)
+            self.assertEqual(status, 200, receipt)
+            with Image.open(target) as cover:
+                self.assertEqual(cover.format, "JPEG")
+                self.assertEqual(cover.size, (160, 90))
+                r, g, b = cover.convert("RGB").getpixel((0, 0))
+                self.assertLess(max(r, g), 16)
+                self.assertGreater(b, 240)
+            self.assertEqual(self.observe(red), before)
+            self.assertEqual(store.load(name).to_dict(), snapshot)
+
+    def test_late_alias_at_staged_image_verification(self):
+        for kind in ("still", "cover"):
+            with self.subTest(kind=kind):
+                name = "late-"+kind
+                with self.scenario(name, directory=False) as (send, outdir, source, before, store, snapshot):
+                    target = outdir/"late.png"
+                    probe = RenderService.probe_media
+                    witness = []
+                    alias_probe = outdir/"capability"
+                    try:
+                        os.link(source, alias_probe)
+                        alias_probe.unlink()
+                    except (OSError, NotImplementedError) as error:
+                        self.skipTest(f"hardlinks unavailable: {error}")
+                    def late(renderer, path, *args, **kwargs):
+                        result = probe(renderer, path, *args, **kwargs)
+                        candidate = Path(path)
+                        if (candidate.parent.parent == outdir
+                                and candidate.parent.name.startswith(".cutvoke-"+kind+"-")
+                                and candidate.name == ("still.png" if kind == "still" else "cover.png")):
+                            self.assertFalse(target.exists())
+                            self.assert_blue(candidate)
+                            os.link(source, target)
+                            witness.append(candidate.parent)
+                        return result
+                    with patch.object(RenderService, "probe_media", late):
+                        status, receipt = send(kind, target)
+                    self.assertEqual(len(witness), 1, f"image was not verified in a unique staging directory: {receipt}")
+                    self.assertTrue(os.path.samefile(source, target))
+                    self.assertEqual(self.observe(source), before)
+                    self.assertEqual(status, 400, receipt)
+                    self.assertIn("EXPORT_SOURCE_CONFLICT", receipt["error"]["message"])
+                    self.assertFalse(witness[0].exists())
+                    self.assertEqual(store.load(name).to_dict(), snapshot)
+
 if __name__ == "__main__":
     unittest.main()
