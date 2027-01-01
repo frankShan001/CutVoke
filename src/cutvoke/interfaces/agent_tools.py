@@ -16,6 +16,7 @@ from pathlib import Path
 
 from cutvoke.domain.protocol import ErrorCode
 from cutvoke.editing.service import EditError
+from cutvoke.editing.command_schema import SECONDS
 from cutvoke.editing.effect_modules import RECIPE_SCHEMA, PRIVACY
 from cutvoke.interfaces.creative_guides import GUIDE_FILES
 from cutvoke.interfaces.creative_workflow import TOOL as CREATIVE_TOOL, CreativeWorkflow
@@ -96,6 +97,9 @@ AGENT_TOOLS = [
            "times": {"type": "array", "minItems": 1, "maxItems": 6,
                      "items": {"type": "number", "minimum": 0}},
            "width": {"type": "integer", "minimum": 160, "maximum": 1920, "default": 960}}, ("times",)),
+    _tool("review_title_path_samples", "Recommend up to four actual frame indices for a visible title's authored horizontal spatial path: first/last and minimum/maximum x within an explicit half-open hold. Read-only; current revision required; max 12000 frame positions. No frames rendered, intent inferred or visual verdict. Inspect the suggested previewCall and absolute frame indices in a full export of the same revision and FPS; other export ranges/clocks require explicit mapping.",
+          {**REVISION, "clipId": STRING, "holdStart": SECONDS, "holdEnd": SECONDS},
+          ("projectId", "expectedRevision", "clipId", "holdStart", "holdEnd")),
     _tool("preview_audio", "Inspect composed timeline audio around a cut. Returns stereo WAV audio plus per-channel peak bins from the same samples, with revision and sample-clock bounds. Read-only, one window up to 5 seconds; nested compounds are rejected; mixer preparation can time out on complex projects. Peaks are not speech recognition or proof of a clean edit.",
           {**REVISION, "time": {"type": "number", "minimum": 0},
            "radius": {"type": "number", "minimum": 0.05, "maximum": 2.5, "default": 0.5}},
@@ -546,6 +550,13 @@ class AgentTools:
                            "sha256": hashlib.sha256(data).hexdigest(), "sizeBytes": len(data)})
             images.append({"type": "image", "mimeType": "image/png", "data": base64.b64encode(data).decode()})
         return {"projectId": a.get("projectId"), "revision": project.revision, "frames": frames, "_images": images}
+
+    def review_title_path_samples(self, a):
+        from cutvoke.interfaces.review_title_path import title_path_samples
+        if not isinstance(a.get("expectedRevision"), str) or not a["expectedRevision"]:
+            raise ValueError("expectedRevision is required")
+        return title_path_samples(self._project(a), a["clipId"], a["holdStart"], a["holdEnd"],
+                                  self.render._static_frame_time)
 
     def preview_audio(self, a):
         from cutvoke.rendering.audio_inspection import inspect_audio

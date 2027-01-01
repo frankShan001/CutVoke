@@ -13,6 +13,7 @@ on:
       - tests/rendering/test_window_cache_digest.py
       - tests/rendering/test_window_cache.py
       - tests/rendering/test_runtime_recovery_identity.py
+      - tests/interfaces/test_review_title_path_samples.py
       - tests/rendering/runtime_transition_probe.py
       - tests/rendering/test_compiled_window_identity.py
       - tests/rendering/test_alpha_selective_window_recovery.py
@@ -39,6 +40,7 @@ on:
       - tests/rendering/test_window_cache_digest.py
       - tests/rendering/test_window_cache.py
       - tests/rendering/test_runtime_recovery_identity.py
+      - tests/interfaces/test_review_title_path_samples.py
       - tests/rendering/runtime_transition_probe.py
       - tests/rendering/test_compiled_window_identity.py
       - tests/rendering/test_alpha_selective_window_recovery.py
@@ -141,7 +143,7 @@ jobs:
           $env:PATH = "$pwd/.artifacts/portable-ffmpeg/bin;$env:PATH"
           .artifacts/venv-portable/Scripts/python.exe -c "import shutil; assert shutil.which('ffmpeg') and shutil.which('ffprobe')"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .artifacts/venv-portable/Scripts/python.exe -m pytest -q tests/storage/test_generated_source_handoff.py tests/storage/test_resource_install_paths.py tests/rendering/test_canvas_eof_clock.py tests/rendering/test_media_executable.py tests/interfaces/test_mcp_media_failures.py tests/integration/test_delivery_runtime.py tests/rendering/test_export_publication_guard.py tests/rendering/test_window_cache_digest.py tests/rendering/test_window_cache.py::CacheStorage tests/rendering/test_runtime_recovery_identity.py tests/rendering/test_compiled_window_identity.py tests/rendering/test_alpha_selective_window_recovery.py tests/rendering/test_ink_matte_cancellation.py tests/rendering/test_dense_keyframe_expression.py tests/rendering/test_export_identity.py tests/interfaces/test_sync_export_output_identity.py tests/interfaces/test_export_source_protection.py
+          .artifacts/venv-portable/Scripts/python.exe -m pytest -q tests/storage/test_generated_source_handoff.py tests/storage/test_resource_install_paths.py tests/rendering/test_canvas_eof_clock.py tests/rendering/test_media_executable.py tests/interfaces/test_mcp_media_failures.py tests/integration/test_delivery_runtime.py tests/rendering/test_export_publication_guard.py tests/rendering/test_window_cache_digest.py tests/rendering/test_window_cache.py::CacheStorage tests/rendering/test_runtime_recovery_identity.py tests/interfaces/test_review_title_path_samples.py tests/rendering/test_compiled_window_identity.py tests/rendering/test_alpha_selective_window_recovery.py tests/rendering/test_ink_matte_cancellation.py tests/rendering/test_dense_keyframe_expression.py tests/rendering/test_export_identity.py tests/interfaces/test_sync_export_output_identity.py tests/interfaces/test_export_source_protection.py
       - name: Verify opt-in Quick Whip with real Chrome
         timeout-minutes: 5
         env:
