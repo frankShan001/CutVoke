@@ -283,15 +283,16 @@ One of CutVoke's core design goals is building an **open, reusable ecosystem of 
 
 ### Community Contributors
 
-Thank you to the community members who have helped improve CutVoke. These contributions have been merged into `main`; they are not necessarily included in the latest downloadable preview.
+Thank you to the community members who have helped improve CutVoke. These selected contributions from the project history are merged into `main`; newer changes may not yet be included in the latest downloadable preview.
 
 | Contributor | Contribution |
 | :--- | :--- |
+| Harsh Raj Singhania (HarshRajSinghania at the time of contribution) | Added a regression test and Agent guidance for distinguishing captions with identical text and timing ([merged #48 commit](https://github.com/frankShan001/CutVoke/commit/9f9ce3145305c8fa21ab921c3ebb878497279044)). This is already in the v0.3.7-preview.1 source tag. |
 | <img src="https://avatars.githubusercontent.com/u/6146503?v=4" alt="" width="36" height="36" /> [@wilsonccccc](https://github.com/wilsonccccc) | Improved the English and Chinese MCP setup guidance and discovery link ([#250](https://github.com/frankShan001/CutVoke/pull/250)). |
 | <img src="https://avatars.githubusercontent.com/u/170504762?v=4" alt="" width="36" height="36" /> [@lawnguyenit](https://github.com/lawnguyenit) | Corrected title color rendering on affected newer FFmpeg builds ([#294](https://github.com/frankShan001/CutVoke/pull/294)). |
 | <img src="https://avatars.githubusercontent.com/u/309770634?v=4" alt="" width="36" height="36" /> [@langrenlibai](https://github.com/langrenlibai) | Preserved motion paths and position bindings in downscaled previews ([#307](https://github.com/frankShan001/CutVoke/pull/307)). |
 
-We also appreciate community testing and reproducible bug reports, including the [Windows NVENC report (#293)](https://github.com/frankShan001/CutVoke/issues/293) by lawnguyenit and the [external hands-on evaluation](https://github.com/frankShan001/CutVoke/issues/240) by komako-workshop. Feedback and merged fixes are credited separately.
+We also appreciate community testing and reproducible bug reports, including the identical-caption scenario raised by Dev.to reader demovexa ([#46](https://github.com/frankShan001/CutVoke/issues/46)), the [Windows NVENC report (#293)](https://github.com/frankShan001/CutVoke/issues/293) by lawnguyenit and the [external hands-on evaluation](https://github.com/frankShan001/CutVoke/issues/240) by komako-workshop. Feedback and merged fixes are credited separately.
 
 Code, documentation, translations, reusable effects, testing, and actionable feedback are all welcome. See the [contribution guide](CONTRIBUTING.md) and [project history](https://github.com/frankShan001/CutVoke/graphs/contributors).
 
