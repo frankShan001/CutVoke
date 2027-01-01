@@ -7,7 +7,8 @@
 返回字典：
     {"duration": float, "sampleRate": int, "channels": int,
      "loudnessI": float|None, "bpm": float|None, "beats": list[float]}
-loudnessI / bpm 在无意义场景（静音 / 纯正弦无节拍）返回 None，不伪造数字。
+分析首条音频流；无可解码音频时抛出异常。bpm 在静音 / 纯正弦无节拍时返回 None。
+响度采用 ebur128 的实测值（数字静音可能为 -70 LUFS 门限值），无法测量时返回 None。
 """
 
 from __future__ import annotations
@@ -23,24 +24,32 @@ from typing import Optional
 
 from cutvoke.rendering.render import DEFAULT_FFMPEG, DEFAULT_FFPROBE
 
-# BPM 估计使用的解码参数
-_PCM_RATE = 44100
+# BPM 估计使用的分帧参数
 _FRAME = 1024
 _HOP = 512
 
 
-def _probe(path: str, ffprobe: str) -> tuple[float, int, int]:
-    """ffprobe 读取时长 / 采样率 / 声道数。"""
+def _probe(path: str, ffprobe: str, *, strict: bool = False) -> tuple[float, int, int]:
+    """ffprobe 读取时长 / 首条音频流采样率与声道数。
+
+    strict 用于音频分析；保持仅查询容器时长的既有调用方的回退语义。
+    """
     cmd = [ffprobe, "-v", "error",
            "-show_entries", "format=duration:stream=sample_rate,channels,codec_type",
            "-of", "json", path]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as error:
+        if strict:
+            raise RuntimeError("ffprobe audio analysis timed out") from error
         return 0.0, 0, 0
+    if strict and r.returncode != 0:
+        raise RuntimeError(f"ffprobe audio analysis failed: {r.stderr.strip()[-400:]}")
     try:
         info = json.loads(r.stdout or "{}")
-    except json.JSONDecodeError:
+    except json.JSONDecodeError as error:
+        if strict:
+            raise RuntimeError("ffprobe returned invalid audio metadata") from error
         return 0.0, 0, 0
     fmt = info.get("format", {})
     duration = 0.0
@@ -50,18 +59,24 @@ def _probe(path: str, ffprobe: str) -> tuple[float, int, int]:
         duration = 0.0
     a = next((s for s in info.get("streams", [])
               if s.get("codec_type") == "audio"), None)
+    if strict and a is None:
+        raise RuntimeError("source has no audio stream")
     sr = int(a.get("sample_rate", 0)) if a else 0
     ch = int(a.get("channels", 0)) if a else 0
+    if strict and (sr <= 0 or ch <= 0):
+        raise RuntimeError("first audio stream has invalid sample rate or channel count")
     return duration, sr, ch
 
 
 def _ebur128(path: str, ffmpeg: str) -> Optional[float]:
     """ffmpeg ebur128 集成响度（LUFS）。解析最后一条 I: 值。"""
-    cmd = [ffmpeg, "-i", path, "-af", "ebur128=framelog=verbose",
-           "-f", "null", "-"]
+    cmd = [ffmpeg, "-nostdin", "-i", path, "-map", "0:a:0", "-vn",
+           "-af", "ebur128=framelog=verbose", "-f", "null", "-"]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
     except subprocess.TimeoutExpired:
+        return None
+    if r.returncode != 0:
         return None
     out = r.stderr
     # ebur128 摘要行形如 "I: -12.3 LUFS" 多次出现，取最后一次（集成响度）
@@ -78,13 +93,20 @@ def _read_pcm(path: str, ffmpeg: str, sr: int) -> list[float]:
     """ffmpeg 抽单声道 f32le PCM 原始样本（纯 Python 解析）。"""
     fd, raw = tempfile.mkstemp(suffix=".raw")
     os.close(fd)
-    cmd = [ffmpeg, "-y", "-i", path, "-vn", "-ac", "1", "-ar", str(sr),
+    # The same first audio stream is used for probe and loudness. Reject a
+    # damaged packet even if FFmpeg could otherwise emit a partial PCM file.
+    cmd = [ffmpeg, "-nostdin", "-xerror", "-y", "-i", path, "-map", "0:a:0",
+           "-vn", "-ac", "1", "-ar", str(sr),
            "-f", "f32le", raw]
     samples: list[float] = []
     try:
-        subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        decoded = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        if decoded.returncode != 0:
+            raise RuntimeError(f"audio decode failed: {decoded.stderr.strip()[-400:]}")
         with open(raw, "rb") as f:
             data = f.read()
+        if not data:
+            raise RuntimeError("first audio stream decoded no PCM samples")
         arr = array.array("f")
         arr.frombytes(data)
         samples = list(arr)
@@ -163,11 +185,10 @@ def _detect_bpm(samples: list[float], sr: int) -> Optional[float]:
 
 
 def analyze_audio(path: str) -> dict:
-    """分析音频，返回 {duration, sampleRate, channels, loudnessI, bpm}。"""
-    duration, sr, ch = _probe(path, DEFAULT_FFPROBE)
-    sr = sr or _PCM_RATE
-    loud = _ebur128(path, DEFAULT_FFMPEG)
+    """分析首条音频流，返回容器时长、音频元数据、响度和节拍候选。"""
+    duration, sr, ch = _probe(path, DEFAULT_FFPROBE, strict=True)
     samples = _read_pcm(path, DEFAULT_FFMPEG, sr)
+    loud = _ebur128(path, DEFAULT_FFMPEG)
     if loud is None:
         loud = _rms_loudness(samples)
     bpm, beats = _detect_tempo(samples, sr)
