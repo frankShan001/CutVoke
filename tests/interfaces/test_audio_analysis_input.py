@@ -7,6 +7,7 @@ import json
 import math
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -21,7 +22,7 @@ from cutvoke.editing.service import EditService
 from cutvoke.interfaces.httpapi import build_handler
 from cutvoke.interfaces.mcp_server import MCPServer
 from cutvoke.rendering.render import RenderService
-from cutvoke.rendering.audio_analysis import _ebur128, _probe
+from cutvoke.rendering.audio_analysis import _FRAME, _HOP, _detect_tempo, _ebur128, _probe, _read_pcm
 from cutvoke.storage.store import ProjectStore
 
 
@@ -68,6 +69,20 @@ class AudioAnalysisInputTests(unittest.TestCase):
             for index in range(onset, onset + 600):
                 samples[index] = 25000
         return self.wav("clicks", samples)
+
+    def float_clicks(self, name, amplitude):
+        samples = array.array("f", [0.0]) * (self.sample_rate * 8)
+        for beat in range(15):
+            onset = round((.2 + beat * .5) * self.sample_rate)
+            samples[onset:onset + 600] = array.array("f", [amplitude]) * 600
+        if sys.byteorder != "little":
+            samples.byteswap()
+        raw = self.root / (name + ".raw")
+        raw.write_bytes(samples.tobytes())
+        path = self.root / (name + ".wav")
+        self.ffmpeg("-f", "f32le", "-ar", self.sample_rate, "-ac", "1",
+                    "-i", raw, "-c:a", "pcm_f32le", path)
+        return path
 
     def ffmpeg(self, *args):
         subprocess.run([self.renderer.ffmpeg, "-v", "error", "-y", *map(str, args)],
@@ -155,6 +170,43 @@ class AudioAnalysisInputTests(unittest.TestCase):
         self.assertGreaterEqual(len(result["beats"]), 12)
         self.assertAlmostEqual(result["beats"][0], .2, delta=.03)
 
+    def test_numerical_residue_does_not_invent_beats_but_quiet_clicks_survive(self):
+        # Real float32 WAVs with identical cadence. Relative normalization
+        # alone gives both the same BPM although one is numerical residue.
+        for amplitude, name, should_detect in (
+                (2e-8, "residue", False), (1e-5, "quiet-clicks", True)):
+            result = self.analyzed(self.float_clicks(name, amplitude))
+            with self.subTest(name=name):
+                if should_detect:
+                    self.assertAlmostEqual(result["bpm"], 120, delta=2)
+                    self.assertEqual(len(result["beats"]), 15)
+                    for index, beat in enumerate(result["beats"]):
+                        self.assertAlmostEqual(beat, .2 + index * .5, delta=.03)
+                else:
+                    self.assertIsNone(result["bpm"])
+                    self.assertEqual(result["beats"], [])
+
+    def test_frame_mean_square_floor_is_inclusive(self):
+        # A single sample per pulse gives exactly amplitude*amplitude / FRAME.
+        # Use identical timing at the exact -120 dBFS frame RMS boundary and
+        # one representable amplitude step above it.
+        edge = math.sqrt(1e-12 * _FRAME)
+        for amplitude, should_detect in (
+                (edge, False), (math.nextafter(edge, math.inf), True)):
+            samples = [0.0] * (self.sample_rate * 8)
+            for beat in range(15):
+                samples[round((.2 + beat * .5) * self.sample_rate)] = amplitude
+            bpm, beats = _detect_tempo(samples, self.sample_rate)
+            with self.subTest(should_detect=should_detect):
+                if should_detect:
+                    self.assertGreater(amplitude * amplitude / _FRAME, 1e-12)
+                    self.assertAlmostEqual(bpm, 120, delta=2)
+                    self.assertEqual(len(beats), 15)
+                else:
+                    self.assertEqual(amplitude * amplitude / _FRAME, 1e-12)
+                    self.assertIsNone(bpm)
+                    self.assertEqual(beats, [])
+
     def test_failed_loudness_measurement_and_probe_only_compatibility(self):
         # A nonzero ebur128 exit may have emitted an apparently valid partial
         # summary. The caller must fall back to a full decoded PCM measure.
@@ -184,6 +236,14 @@ class AudioAnalysisInputTests(unittest.TestCase):
             self.assertLessEqual(quiet["loudnessI"], -60)
         stereo = self.analyzed(antiphase)
         self.assertEqual(stereo["channels"], 2)
+        if stereo["bpm"] is not None or stereo["beats"]:
+            pcm = _read_pcm(str(antiphase), self.renderer.ffmpeg, self.sample_rate)
+            peak = max(abs(x) for x in pcm)
+            frame_rms = math.sqrt(max(
+                sum(x * x for x in pcm[start:start + _FRAME]) / _FRAME
+                for start in range(0, len(pcm) - _FRAME + 1, _HOP)))
+            self.fail(f"Antiphase mono residue produced beats: peak={peak}, "
+                      f"max_frame_rms={frame_rms}, result={stereo}")
         self.assertIsNone(stereo["bpm"])
         self.assertEqual(stereo["beats"], [])
         # Signal energy remains meaningful even though a mono downmix cancels.

@@ -8,6 +8,7 @@
     {"duration": float, "sampleRate": int, "channels": int,
      "loudnessI": float|None, "bpm": float|None, "beats": list[float]}
 分析首条音频流；无可解码音频时抛出异常。bpm 在静音 / 纯正弦无节拍时返回 None。
+单声道峰值帧 RMS 小于等于 -120 dBFS 时不估计节拍，避免放大下混数值残差；不影响响度。
 响度采用 ebur128 的实测值（数字静音可能为 -70 LUFS 门限值），无法测量时返回 None。
 """
 
@@ -27,6 +28,9 @@ from cutvoke.rendering.render import DEFAULT_FFMPEG, DEFAULT_FFPROBE
 # BPM 估计使用的分帧参数
 _FRAME = 1024
 _HOP = 512
+# -120 dBFS frame RMS; below ordinary 16-bit amplitude resolution.
+# Relative normalization must not promote float32 downmix residue to beats.
+_BEAT_MIN_FRAME_MEAN_SQUARE = 1e-12
 
 
 def _probe(path: str, ffprobe: str, *, strict: bool = False) -> tuple[float, int, int]:
@@ -143,7 +147,9 @@ def _detect_tempo(samples: list[float], sr: int) -> tuple[Optional[float], list[
         i += _HOP
     if len(energies) < 8:
         return None, []
-    mx = max(energies) or 1e-9
+    mx = max(energies)
+    if mx <= _BEAT_MIN_FRAME_MEAN_SQUARE:
+        return None, []
     norm = [e / mx for e in energies]
     # 能量通量（正差分）作为起拍强度
     flux = [max(0.0, norm[k + 1] - norm[k]) for k in range(len(norm) - 1)]
