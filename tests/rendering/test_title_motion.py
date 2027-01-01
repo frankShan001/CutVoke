@@ -46,15 +46,30 @@ def test_frame_event_boundaries_have_no_gaps_and_window_uses_absolute_clock():
                   animLoopStyle='wave', animLoopMs=700)
     whole = events(cap, {})
     later = events(cap, {}, window=(1., 2.))
-    assert later == [line for line in whole if line.split(',')[1] >= '0:00:01.00']
+    assert later == [line for line in whole if line.split(',')[1] >= '0:00:00.99']
     primary = [line.split(',') for line in whole if line.startswith('Dialogue: 3,')]
-    # All letters share each exact frame interval, then the next frame starts.
+    # Both adjacent events share a centisecond before each exact frame boundary.
     intervals = sorted(set((parts[1], parts[2]) for parts in primary))
     assert all(left[1] == right[0] for left, right in zip(intervals, intervals[1:]))
     assert intervals[0][0] == '0:00:00.33'
-    assert intervals[-1][1] == '0:00:02.00'
+    assert intervals[-1][1] == '0:00:01.99'
     escaped = '\n'.join(whole)
     assert r'\{' in escaped and r'\}' in escaped
+
+
+@pytest.mark.parametrize('rate', (100, 120))
+def test_high_fps_retains_legacy_centisecond_event_boundaries(rate):
+    # ASS cannot represent every frame above its centisecond resolution.
+    # Do not apply the strictly-earlier boundary rule to this legacy case.
+    from cutvoke.domain.keyframes import Keyframe
+    cap = Caption('t', 'H', Rational.of(0), Rational.of(5, rate))
+    lane = [Keyframe('a', Rational.of(0), 60),
+            Keyframe('b', Rational.of(5, rate), 260)]
+    lines = events(cap, {}, fps=Rational.of(rate), keyframes={'x': lane})
+    expected = [(f'0:00:00.{i*100//rate:02d}',
+                 f'0:00:00.{(i+1)*100//rate:02d}') for i in range(5)
+                if i*100//rate != (i+1)*100//rate]
+    assert [tuple(line.split(',')[1:3]) for line in lines] == expected
 
 
 def read_frames(path):

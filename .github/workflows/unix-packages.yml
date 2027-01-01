@@ -15,6 +15,7 @@ on:
       - tests/interfaces/test_review_title_path_samples.py
       - tests/interfaces/test_exact_preview_frame_clock.py
       - tests/rendering/test_static_title_frame_clock.py
+      - tests/rendering/test_motion_title_frame_clock.py
       - tests/interfaces/test_audio_analysis_input.py
       - tests/rendering/runtime_transition_probe.py
       - .github/workflows/unix-packages.yml
@@ -37,6 +38,7 @@ on:
       - tests/interfaces/test_review_title_path_samples.py
       - tests/interfaces/test_exact_preview_frame_clock.py
       - tests/rendering/test_static_title_frame_clock.py
+      - tests/rendering/test_motion_title_frame_clock.py
       - tests/interfaces/test_audio_analysis_input.py
       - tests/rendering/runtime_transition_probe.py
       - tools/verify/verify_portable_unix.cjs
@@ -182,6 +184,7 @@ jobs:
           export PATH="$GITHUB_WORKSPACE/.artifacts/portable-ffmpeg/bin:$PATH"
           .artifacts/venv-portable/bin/python tests/interfaces/test_exact_preview_frame_clock.py -v
           .artifacts/venv-portable/bin/python tests/rendering/test_static_title_frame_clock.py -v
+          .artifacts/venv-portable/bin/python tests/rendering/test_motion_title_frame_clock.py -v
       - name: Verify audio analysis input on native Python
         timeout-minutes: 3
         run: |

@@ -59,7 +59,12 @@ def test_each_frame_shares_text_timing_geometry_and_literal_escaping():
                 "window": window}, "C0", 360, 640, font_path=None,
                 escape=_ass_escape, color=_ass_color_hex_to_bgr)
     whole, later = compile(), compile((1, 2))
-    assert later == [s for s in whole if s.split(",")[1] >= "0:00:01.00"]
+    # The event for frame 24 begins just before its exact second so that
+    # all three layers survive libass's millisecond conversion.
+    assert later == [s for s in whole if s.split(",")[1] >= "0:00:00.99"]
+    assert len(later) == 24 * 3
+    assert {tuple(s.split(",")[1:3]) for s in later[:3]} == {
+        ("0:00:00.99", "0:00:01.04")}
     groups = {}
     for event in whole:
         layer, begin, end, *rest = event.split(",")

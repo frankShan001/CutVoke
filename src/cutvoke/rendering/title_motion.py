@@ -206,10 +206,14 @@ def _at(cap: Caption, spec: dict, local: Fraction, width: int, height: int,
     return rendered, glitch
 
 
-def _timestamp(time: Fraction) -> str:
-    # Floor BOTH sides of a shared frame boundary. Rounding a cue's in point up
-    # makes libass miss that frame at 24/30/60 fps; padding creates ghost letters.
-    cs = max(0, time.numerator * 100 // time.denominator)
+def _timestamp(time: Fraction, *, strict_before: bool = False) -> str:
+    # ASS events start/end on centiseconds, but FFmpeg can truncate an exact
+    # centisecond frame PTS to the preceding millisecond. Below 100 fps the
+    # latest centisecond strictly before the boundary is still after the
+    # previous frame. Use it for BOTH neighboring events to avoid either a
+    # missed frame or old geometry persisting at the authored boundary.
+    # At >=100 fps there is no guaranteed representable gap; retain flooring.
+    cs = max(0, (time.numerator * 100 - int(strict_before)) // time.denominator)
     seconds, centiseconds = divmod(cs, 100)
     minutes, seconds = divmod(seconds, 60)
     hours, minutes = divmod(minutes, 60)
@@ -247,7 +251,9 @@ def title_motion_events(cap: Caption, spec: dict, style: str, width: int, height
     def flush() -> None:
         if held is None:
             return
-        start, finish = _timestamp(held_start), _timestamp(held_end)
+        strict_before = 0 < fps < 100
+        start = _timestamp(held_start, strict_before=strict_before)
+        finish = _timestamp(held_end, strict_before=strict_before)
         if start == finish:
             return
         for layer, text in held:
