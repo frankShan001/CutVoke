@@ -3694,6 +3694,7 @@ class RenderService:
                           (float(c.start.to_fraction()) < render_window[1] and
                            float(c.end.to_fraction()) > render_window[0])]
         title_motion = {}
+        static_title_fps = {}
         from cutvoke.rendering.title_motion import needs_title_motion
         for _t in seq.tracks:
             if _t.kind != "text" or not _t.visible:
@@ -3742,11 +3743,15 @@ class RenderService:
                     if needs_title_motion(_p, _c.keyframes):
                         title_motion[_cap.id] = {"params": _p, "keyframes": _c.keyframes,
                                                  "fps": seq.fps, "window": render_window}
+                    elif not _cap.animIn and not _cap.animOut and _cap.animLoopStyle == "none":
+                        # Static text clips are half-open frame intervals, unlike
+                        # ordinary subtitle cues and simple timed ASS animations.
+                        static_title_fps[_cap.id] = seq.fps
         if merge_captions:
             caption_cwd = prepare_caption_render(
                 merge_captions, seq.width, seq.height,
                 css_caption_ids={caption.id for caption in seq.captions},
-                title_motion=title_motion)
+                title_motion=title_motion, static_title_fps=static_title_fps)
             # ASS animation/fades retain their original absolute timeline clock.
             # Rebase only around libass; geometry/source clocks remain local.
             ticks=round(origin*float(fps))

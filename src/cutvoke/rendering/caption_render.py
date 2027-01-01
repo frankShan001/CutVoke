@@ -352,6 +352,23 @@ def rational_to_ass_time(r: Rational) -> str:
     return f"{h}:{m:02d}:{s:02d}.{cc:02d}"
 
 
+def _static_title_frame_time(r: Rational, fps: Rational) -> str:
+    """Place a half-open static title boundary on the first frame at/after r.
+
+    ASS has only centisecond precision. Below 100 fps there is room for
+    a centisecond timestamp strictly before this frame and after the
+    preceding frame. Strictly before also avoids missing a frame when
+    FFmpeg's floating millisecond conversion truncates an exact centisecond.
+    Off-grid timestamps must be ceiled to the frame lattice first.
+    """
+    rate = fps.to_fraction()
+    ticks = r.to_fraction() * rate
+    frame = -(-ticks.numerator // ticks.denominator)
+    scaled = Fraction(frame * 100, 1) / rate
+    cs = max(0, (scaled.numerator - 1) // scaled.denominator)
+    return rational_to_ass_time(Rational.of(cs, 100))
+
+
 def _ass_escape(text: str) -> str:
     """转义 ASS 文本内控制字符；换行 -> \\N（ASS 硬换行）。
 
@@ -471,7 +488,8 @@ def build_ass(captions: List[Caption], width: int, height: int,
               font_family: str = CAPTION_FONT_FAMILY, *,
               css_caption_ids: Optional[set[str]] = None,
               css_font_files: Optional[dict[tuple[str, bool], tuple[str, str]]] = None,
-              title_motion: Optional[dict] = None) -> str:
+              title_motion: Optional[dict] = None,
+              static_title_fps: Optional[dict[str, Rational]] = None) -> str:
     """由字幕列表生成 ASS 文件内容（UTF-8，无 BOM，LF 换行）。
 
     - PlayResX/Y = 序列画布，字号随画布高度比例缩放（1080p 基准 32）
@@ -547,8 +565,16 @@ def build_ass(captions: List[Caption], width: int, height: int,
     for cap in sorted(captions, key=lambda c: (c.start, c.id)):
         if cap.duration <= Rational.of(0, 1):
             continue
-        start = rational_to_ass_time(cap.start)
-        end = rational_to_ass_time(cap.end)
+        fps = (static_title_fps or {}).get(cap.id)
+        if (fps is not None and 0 < fps.to_fraction() < 100
+                and (css_caption_ids is None or cap.id not in css_caption_ids)):
+            start = _static_title_frame_time(cap.start, fps)
+            end = _static_title_frame_time(cap.end, fps)
+            if start == end:
+                continue
+        else:
+            start = rational_to_ass_time(cap.start)
+            end = rational_to_ass_time(cap.end)
         style = _ensure_style(cap)
         if title_motion and cap.id in title_motion:
             from cutvoke.rendering.title_motion import title_motion_events
@@ -790,7 +816,8 @@ def build_ass(captions: List[Caption], width: int, height: int,
 
 def prepare_caption_render(captions: List[Caption], width: int, height: int, *,
                            css_caption_ids: Optional[set[str]] = None,
-                           title_motion: Optional[dict] = None) -> str:
+                           title_motion: Optional[dict] = None,
+                           static_title_fps: Optional[dict[str, Rational]] = None) -> str:
     """写 ASS 文件并把字体副本放入临时目录，返回该目录绝对路径（用作 ffmpeg cwd）。
 
     调用方用完须清理该目录。滤镜里用相对文件名 `ass=cutvoke_captions.ass` 且
@@ -809,7 +836,8 @@ def prepare_caption_render(captions: List[Caption], width: int, height: int, *,
         }
         with open(ass_path, "w", encoding="utf-8", newline="\n") as f:
             f.write(build_ass(captions, width, height, css_caption_ids=css_caption_ids,
-                              css_font_files=css_fonts, title_motion=title_motion))
+                              css_font_files=css_fonts, title_motion=title_motion,
+                              static_title_fps=static_title_fps))
         # Static aliases select the same real 400/700 weights as browser text.
         for family, font in fonts.items():
             target = "cutvoke_serif.ttf" if family == "Noto Serif SC" else "cutvoke_sans.ttf"
