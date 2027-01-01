@@ -17,7 +17,7 @@
 
 [**English**](README.md) | [**简体中文**](README.zh-CN.md)
 
-[下载桌面版](https://github.com/frankShan001/CutVoke/releases) · [v0.3.7 Preview 1 更新](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) · [剪辑武器库](#剪辑武器库) · [观看剪辑案例](examples/showcases/) · [接入 AI Agent](docs/user/agent-skill.zh-CN.md) · [贡献社区特效](CONTRIBUTING.zh-CN.md) · [保存自己的特效预设](docs/user/effect-contributing.zh-CN.md#边剪辑边创作无需开发环境) · [文档](https://frankshan001.github.io/CutVoke/) · [常见问题](#常见问题)
+[下载桌面版](https://github.com/frankShan001/CutVoke/releases) · [v0.3.7 Preview 1 更新](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) · [剪辑武器库](#剪辑武器库) · [观看剪辑案例](examples/showcases/) · [接入 AI Agent](docs/user/agent-skill.zh-CN.md) · [贡献社区特效](CONTRIBUTING.zh-CN.md) · [社区贡献者](#社区贡献者) · [保存自己的特效预设](docs/user/effect-contributing.zh-CN.md#边剪辑边创作无需开发环境) · [文档](https://frankshan001.github.io/CutVoke/) · [常见问题](#常见问题)
 
 </div>
 
@@ -280,6 +280,20 @@ cutvoke serve
 ## 社区特效共建与开源贡献指南
 
 CutVoke 的核心愿景之一，是打造一个**开放、透明、人人可复用的视频特效与创意素材生态**。在 CutVoke 中，转场、滤镜、动态标题和贴纸不再是加密封闭的二进制插件，而是存放在 [`effects/`](effects/) 与 [`resources/`](resources/) 下**可读、可参数化调节、可版本化管理的声明式配方（Recipes）**。
+
+### 社区贡献者
+
+感谢帮助 CutVoke 持续改进的社区伙伴。以下贡献已合并到 `main`，不代表已包含在最新公开下载的预览版中。
+
+| 贡献者 | 实际贡献 |
+| :--- | :--- |
+| <img src="https://avatars.githubusercontent.com/u/6146503?v=4" alt="" width="36" height="36" /> [@wilsonccccc](https://github.com/wilsonccccc) | 完善中英文 MCP 接入说明和发现入口（[#250](https://github.com/frankShan001/CutVoke/pull/250)）。 |
+| <img src="https://avatars.githubusercontent.com/u/170504762?v=4" alt="" width="36" height="36" /> [@lawnguyenit](https://github.com/lawnguyenit) | 修复受影响的新版 FFmpeg 中标题颜色渲染偏差（[#294](https://github.com/frankShan001/CutVoke/pull/294)）。 |
+| <img src="https://avatars.githubusercontent.com/u/309770634?v=4" alt="" width="36" height="36" /> [@langrenlibai](https://github.com/langrenlibai) | 保留缩放预览中的运动路径和位置绑定（[#307](https://github.com/frankShan001/CutVoke/pull/307)）。 |
+
+同样感谢社区的实际测试与可复现的问题反馈，包括 lawnguyenit 的 [Windows NVENC 问题报告（#293）](https://github.com/frankShan001/CutVoke/issues/293)，以及 komako-workshop 的[外部实测评估](https://github.com/frankShan001/CutVoke/issues/240)。反馈与已合并修复分别记录。
+
+欢迎贡献代码、文档、翻译、可复用特效、测试和可落地的问题反馈。详见[贡献指南](CONTRIBUTING.zh-CN.md)及[项目贡献历史](https://github.com/frankShan001/CutVoke/graphs/contributors)。
 
 ### 边剪辑边保存特效预设
 
