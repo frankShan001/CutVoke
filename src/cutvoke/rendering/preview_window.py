@@ -115,7 +115,8 @@ def bounded(project, window, renderer):
             exact_offset = max(0, origin_frame / fps - clip.timeline_start.to_fraction())
             offset_frames = exact_offset * fps
             clocks[clip.id] = (offset, clip.duration,
-                offset_frames.numerator if offset_frames.denominator == 1 else None)
+                offset_frames.numerator if offset_frames.denominator == 1 else None,
+                clip.timeline_start, clip.timeline_end)
             # A static picture has no source clock to advance. Advancing it
             # makes image2 repeatedly decode identical PNGs before trim starts.
             clip.source_start = (Rational.of(0) if clip.id in pictures else

@@ -42,7 +42,7 @@ from typing import Any, Optional
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
-from cutvoke.domain.rational import Rational
+from cutvoke.domain.rational import Rational, snap_to_frame
 from cutvoke.domain.model import Project, Sequence, Clip, AssetReference, Track, Caption
 from cutvoke.domain.keyframes import evaluate as kf_evaluate
 from cutvoke.domain.keyframes import expression as kf_expression
@@ -2812,6 +2812,24 @@ class RenderService:
         # 仍可能吐出最后一帧/黑帧，调用方就无法区分「没有画面」和「画面本身是黑的」。
         source_seq = project.sequence
         t_rat = Rational.from_float(timeline_time)
+        exact_frame, _ = snap_to_frame(t_rat, source_seq.fps, policy="nearest")
+        # Recover only the exact frame boundary represented by this float.
+        # Arbitrary subframe requests keep their existing raw-playhead coverage.
+        at_frame_boundary = float(exact_frame.to_fraction()) == timeline_time
+        if at_frame_boundary:
+            t_rat = exact_frame
+
+        def clip_covers(clip: Any) -> bool:
+            start, end = clip.timeline_start, clip.timeline_end
+            if at_frame_boundary:
+                # Bounded still/regular-video snapshots replace clip intervals
+                # with float-derived trim clocks.  Their original authored
+                # rationals are retained separately for frame-boundary coverage.
+                clock = getattr(self._render_ctx, 'clip_clocks', {}).get(clip.id, ())
+                if len(clock) >= 5:
+                    start, end = clock[3:5]
+            return start <= t_rat < end
+
         multicam = getattr(source_seq, "multicam", None)
         from cutvoke.domain.multicam import camera_at
         active_track_id = camera_at(multicam, timeline_time)
@@ -2826,7 +2844,7 @@ class RenderService:
                 return False
             return any(
                 not getattr(clip, "hidden", False)
-                and clip.timeline_start <= t_rat < clip.timeline_end
+                and clip_covers(clip)
                 for clip in track.clips
             )
 
@@ -2843,7 +2861,7 @@ class RenderService:
                 continue
             for clip in track.clips:
                 if (clip.hidden or clip.nested is not None or clip.role == 'adjustment' or
-                        not clip.timeline_start <= t_rat < clip.timeline_end):
+                        not clip_covers(clip)):
                     continue
                 source_path = clip.asset_ref.source_path
                 if not source_path:

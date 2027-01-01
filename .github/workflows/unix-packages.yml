@@ -13,6 +13,7 @@ on:
       - tests/interfaces/test_export_source_protection.py
       - tests/rendering/test_runtime_recovery_identity.py
       - tests/interfaces/test_review_title_path_samples.py
+      - tests/interfaces/test_exact_preview_frame_clock.py
       - tests/rendering/runtime_transition_probe.py
       - .github/workflows/unix-packages.yml
       - .github/workflows/macos-protected-signing.yml
@@ -32,6 +33,7 @@ on:
       - tests/interfaces/test_export_source_protection.py
       - tests/rendering/test_runtime_recovery_identity.py
       - tests/interfaces/test_review_title_path_samples.py
+      - tests/interfaces/test_exact_preview_frame_clock.py
       - tests/rendering/runtime_transition_probe.py
       - tools/verify/verify_portable_unix.cjs
       - tools/verify/verify_unix_*
@@ -169,6 +171,12 @@ jobs:
           export PATH="$GITHUB_WORKSPACE/.artifacts/portable-ffmpeg/bin:$PATH"
           .artifacts/venv-portable/bin/python tests/rendering/test_runtime_recovery_identity.py -v
           .artifacts/venv-portable/bin/python tests/interfaces/test_review_title_path_samples.py -v
+      - name: Verify exact preview frame clock on native Python
+        timeout-minutes: 6
+        run: |
+          export PYTHONPATH=src
+          export PATH="$GITHUB_WORKSPACE/.artifacts/portable-ffmpeg/bin:$PATH"
+          .artifacts/venv-portable/bin/python tests/interfaces/test_exact_preview_frame_clock.py -v
       - name: Verify native macOS export owner identity and restart ledger
         if: runner.os == 'macOS'
         timeout-minutes: 3

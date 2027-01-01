@@ -82,7 +82,7 @@ from cutvoke.storage.media_uploads import (receive_upload, relative_path as medi
 
 # Bump when preview rendering changes so neither disk cache nor browser ETag can
 # treat media produced by an older renderer as current for the same project data.
-PREVIEW_RENDER_CACHE_VERSION = 50
+PREVIEW_RENDER_CACHE_VERSION = 51
 # Keep first playback and local edits bounded even on dense effect timelines.
 PREVIEW_WINDOW_SECONDS = 2
 ASSET_MEDIA_TYPES = {
@@ -856,10 +856,11 @@ class HttpApi:
             raise EditError(ErrorCode.INVALID_ARGUMENT, "预览时间必须是非负有限数")
         if size is not None and not all(0 < value <= 3840 for value in size):
             raise EditError(ErrorCode.INVALID_ARGUMENT, "预览尺寸需要在 1 到 3840 之间")
-        fps = float(project.sequence.fps.to_fraction())
-        frame = math.floor(at * fps + 1e-7)
-        at = frame / fps
-        start = Rational.of(int((frame / fps // PREVIEW_WINDOW_SECONDS) * PREVIEW_WINDOW_SECONDS))
+        fps = project.sequence.fps.to_fraction()
+        frame = math.floor(at * float(fps) + 1e-7)
+        frame_time = frame / fps
+        at = float(frame_time)
+        start = Rational.of((frame_time // PREVIEW_WINDOW_SECONDS) * PREVIEW_WINDOW_SECONDS)
         stop = start + Rational.of(PREVIEW_WINDOW_SECONDS)
         # Poster pixels do not depend on the preceding audio detector state.
         sliced = self._slice_preview_window_project(project, start, stop,
