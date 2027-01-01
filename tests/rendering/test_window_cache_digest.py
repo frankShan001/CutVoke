@@ -119,7 +119,12 @@ class WindowCacheDigest(unittest.TestCase):
             self.assertFalse(window_cache._same_opened_file(unavailable, unavailable))
             # Even if the platform cannot supply a file index on either side,
             # bypass recovery rather than treating matching metadata as proof.
-            with patch.object(window_cache.os, 'stat', return_value=unavailable), \
+            real_stat = window_cache.os.stat
+            def stat_for_asset(target, *args, **kwargs):
+                if window_cache.os.fspath(target) == str(path):
+                    return unavailable
+                return real_stat(target, *args, **kwargs)
+            with patch.object(window_cache.os, 'stat', side_effect=stat_for_asset), \
                     patch.object(window_cache.os, 'fstat', return_value=unavailable), \
                     patch.object(window_cache, 'render_tool_identity') as tool_identity, \
                     patch.object(window_cache, 'WindowCache') as cache:

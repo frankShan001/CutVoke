@@ -486,9 +486,13 @@ class RealRecovery(unittest.TestCase):
             def changed_dependency(path, cancel=None):
                 result = digest_file(path, cancel)
                 return ('changed-domain', result[1]) if Path(path).name == 'keyframes.py' else result
-            with patch('cutvoke.rendering.window_cache.digest_file', side_effect=changed_dependency):
-                dependency = recovery_session(root, snapshot, 'ffmpeg', ['options'])
-            self.assertNotEqual(first.key(0, 8), dependency.key(0, 8))
+            # A loaded process must not adopt a newly observed disk identity.
+            # Isolate the simulated mismatch from other tests; a real process
+            # keeps recovery disabled until it restarts.
+            with patch('cutvoke.rendering.window_cache._BOOT_INVALIDATED', False), \
+                    patch('cutvoke.rendering.window_cache.digest_file', side_effect=changed_dependency):
+                self.assertIsNone(recovery_session(root, snapshot, 'ffmpeg', ['options']))
+                self.assertFalse(first.unchanged())
             changed = copy.deepcopy(project); changed.sequence.width += 2
             second = recovery_session(root, simple_snapshot(changed), 'ffmpeg', ['options'])
             self.assertNotEqual(first.key(0, 8), second.key(0, 8))

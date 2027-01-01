@@ -10,8 +10,14 @@ a failure/cancellation/process restart. Output names do not affect reuse. The
 immutable original project, source file content, requested
 range, render options, FFmpeg version/build and all CutVoke Python source identities identify
 work. Source stat identity is also checked before publication and reuse to reject
-files changing during the attempt. Changing the snapshot invalidates all its windows in this phase. Hashing
-source files costs one sequential read per attempt; media is never uploaded.
+files changing during the attempt. Changing the snapshot invalidates all its windows in this phase.
+The source generation is captured before engine imports and checked again at
+recovery admission; observed changes to the Python source set, bytes or file
+identities disable recovery for that process until restart. Already admitted
+exports may finish without recovery, but cannot adopt a newer source namespace.
+This protects ordinary source updates, not arbitrary loaded-code or external-
+library identity. Hashing source files costs one sequential read per attempt;
+media is never uploaded.
 
 Only ordinary file-backed clips are eligible. Captions, effects (including
 transitions), text/other specialized roles, compound sequences, linked properties,

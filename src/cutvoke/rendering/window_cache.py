@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 
-ABI = 'dense-ffv1-v1'
+ABI = 'dense-ffv1-v2'
 
 
 def digest_file(path, cancel=None):
@@ -62,6 +62,55 @@ def _same_opened_file(path_stat, fd_stat):
                 and getattr(path_stat, 'st_birthtime_ns', path_stat.st_ctime_ns)
                 == getattr(fd_stat, 'st_birthtime_ns', fd_stat.st_ctime_ns))
     return path_stamp == fd_stamp
+
+
+
+def _implementation_unchanged(package, files, sources):
+    """Check the source set and every captured path, not only media/tools."""
+    try:
+        return (tuple(sorted(package.rglob('*.py'))) == files
+                and all(stamp(os.stat(path)) == identity for path, identity in sources))
+    except OSError:
+        return False
+
+
+def _capture_implementation(cancel=None):
+    if getattr(sys, 'frozen', False):
+        return None
+    try:
+        package = Path(__file__).resolve().parents[1]
+        if not (package / 'rendering' / 'render.py').is_file():
+            return None
+        files = tuple(sorted(package.rglob('*.py')))
+        hashes, sources = [], []
+        for path in files:
+            result = digest_file(path, cancel)
+            if result is None:
+                return None
+            hashes.append((path.relative_to(package).as_posix(), result[0]))
+            sources.append((path, result[1]))
+        sources = tuple(sources)
+        if not _implementation_unchanged(package, files, sources):
+            return None
+        return package, files, tuple(hashes), sources
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+# Loaded by the package before its domain/renderer imports. Never promote a
+# newer disk snapshot into the namespace of an already-running process.
+_BOOT_IMPLEMENTATION = _capture_implementation()
+_BOOT_INVALIDATED = False
+
+
+def _boot_unchanged():
+    global _BOOT_INVALIDATED
+    if _BOOT_INVALIDATED or _BOOT_IMPLEMENTATION is None:
+        return False
+    package, files, _hashes, sources = _BOOT_IMPLEMENTATION
+    if not _implementation_unchanged(package, files, sources):
+        _BOOT_INVALIDATED = True
+    return not _BOOT_INVALIDATED
 
 
 def simple_snapshot(project):
@@ -186,18 +235,20 @@ class WindowCache:
 
 
 class RecoverySession:
-    def __init__(self, cache, identity, sources, *, compiled_namespace=None, source_hashes=(), tool_sources=(), tool_commands=()):
+    def __init__(self, cache, identity, sources, *, compiled_namespace=None, source_hashes=(), tool_sources=(), tool_commands=(), implementation_fence=False):
         self.cache, self.sources = cache, sources
         # Enabled only when tool/implementation identity was captured successfully.
         self._compiled_namespace = compiled_namespace
         self._source_hashes = dict(source_hashes)
         self._tool_sources = tuple(tool_sources)
         self._tool_commands = tuple(tool_commands)
+        self._implementation_fence = implementation_fence
         self.identity = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
 
     def unchanged(self):
         try:
-            return (all(os.path.abspath(shutil.which(command) or '') == path
+            return ((not self._implementation_fence or _boot_unchanged())
+                    and all(os.path.abspath(shutil.which(command) or '') == path
                         for command, path in self._tool_commands)
                     and all(stamp(os.stat(path)) == identity
                             for path, identity in (*self.sources, *self._tool_sources)))
@@ -251,7 +302,7 @@ def render_tool_identity(commands, cancel=None):
 def recovery_session(directory, snapshot, ffmpeg, options, cancel=None, *, ffprobe=None):
     # Frozen loaders execute bundled bytecode, even if readable source files
     # happen to be present. A source hash cannot identify that runtime.
-    if snapshot is None or getattr(sys, 'frozen', False):
+    if snapshot is None or getattr(sys, 'frozen', False) or not _boot_unchanged():
         return None
     try:
         document, paths = snapshot
@@ -269,27 +320,24 @@ def recovery_session(directory, snapshot, ffmpeg, options, cancel=None, *, ffpro
             return None
         tools, tool_sources = captured
         tool_commands = tuple(zip(commands, (item[0] for item in tools)))
-        # Include domain timing/keyframes and every preprocessing dependency,
-        # not just the renderer entry point. Missing sources fail closed.
-        package = Path(__file__).resolve().parents[1]
-        if not (package / 'rendering' / 'render.py').is_file():
+        # Retain a byte-level comparison at session admission (including on
+        # Windows where path ctime can be creation time). The boot inventory,
+        # not the newly read bytes, supplies the namespace.
+        current = _capture_implementation(cancel)
+        if current is None:
             return None
-        files = sorted(package.rglob('*.py'))
-        implementation = []
-        for path in files:
-            result = digest_file(path, cancel)
-            if result is None:
-                return None
-            implementation.append((path.relative_to(package).as_posix(), result[0]))
-        if files != sorted(package.rglob('*.py')):
+        if current != _BOOT_IMPLEMENTATION or not _boot_unchanged():
+            global _BOOT_INVALIDATED
+            _BOOT_INVALIDATED = True
             return None
+        implementation = _BOOT_IMPLEMENTATION[2]
         identity = ['snapshot-tools-v2', ABI, implementation, document, hashes, tools, options]
         compiled_namespace = None
         if ffprobe is not None:
             compiled_namespace = hashlib.sha256(json.dumps(
                 ['compiled-window-tools-v1', ABI, implementation, tools, options], sort_keys=True).encode()).hexdigest()
         return RecoverySession(WindowCache(directory), identity, sources,
-            compiled_namespace=compiled_namespace, source_hashes=hashes, tool_sources=tool_sources, tool_commands=tool_commands)
+            compiled_namespace=compiled_namespace, source_hashes=hashes, tool_sources=tool_sources, tool_commands=tool_commands, implementation_fence=True)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):
         return None
 

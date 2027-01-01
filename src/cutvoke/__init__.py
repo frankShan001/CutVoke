@@ -15,6 +15,10 @@
 
 __version__ = "0.3.7"
 
+# Bind recovery to the source generation present before domain/render imports.
+# The helper bypasses its inventory entirely in frozen applications.
+from cutvoke.rendering import window_cache as _window_cache
+
 from cutvoke.domain.model import Project, Sequence, Track, Clip, AssetReference, EffectInstance, Caption, Marker
 from cutvoke.domain.rational import Rational
 from cutvoke.domain.protocol import (
