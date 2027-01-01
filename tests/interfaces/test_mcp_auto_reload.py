@@ -22,8 +22,13 @@ class Client:
         self.root = root
         self.package = root / "src" / "cutvoke"
         original = Path(__file__).resolve().parents[2] / "src" / "cutvoke"
+        python_assets = tuple((original / "assets").rglob("*.py"))
+        before = {source: source.stat() for source in python_assets}
         def copy(source, target):
-            if "assets" in Path(source).relative_to(original).parts:
+            # Python assets are included in the running engine source fingerprint.
+            # Hardlinking them changes the original inode ctime, even if bytes match.
+            if ("assets" in Path(source).relative_to(original).parts
+                    and Path(source).suffix != ".py"):
                 try:
                     os.link(source, target)
                     return target
@@ -32,6 +37,11 @@ class Client:
             return shutil.copy2(source, target)
         shutil.copytree(original, self.package, copy_function=copy,
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        for source in python_assets:
+            copied = self.package / source.relative_to(original)
+            assert not os.path.samefile(source, copied)
+            after = source.stat()
+            assert (after.st_mtime_ns, after.st_ctime_ns) == (before[source].st_mtime_ns, before[source].st_ctime_ns)
         # Gate work deterministically; a slow CI machine must not finish the
         # job before a fresh interpreter has started and invalidate the test.
         self.gate = root / "hold-jobs"
