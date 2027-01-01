@@ -2,6 +2,45 @@
 
 ## 未发布
 
+以下是自公开的 [v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) 以来，截至 [2027-01-01 主分支快照 `330438d`](https://github.com/frankShan001/CutVoke/compare/v0.3.7-preview.1...330438d9d50ea5bc15a80f4d2693d14ce5128416) 已合并的主要改进。此处记录源码进展，不是新版本发布声明；下载版内容、最终版本号、构建来源与校验值以实际冻结发行候选的验收结果为准。
+
+### 编辑与人机协作
+
+- Agent 持有编辑租约时，可分别审阅受影响的画面、声音区间并回放；不改变项目、不批量撤销，无法完整判断时明确提示部分覆盖或未知（[#220](https://github.com/frankShan001/CutVoke/pull/220)）。
+- 字幕草稿遇到协作修订冲突时不再自动覆盖另一方的同一字幕；保留当前会话内待恢复的草稿，并修复中文等输入法组词期间误触保存快捷键（[#283](https://github.com/frankShan001/CutVoke/pull/283)、[#305](https://github.com/frankShan001/CutVoke/pull/305)）。
+- 暂停时可在 Viewer 试用黑白效果，确认后才作为普通可撤销效果应用；移动音频片段后，可在新的时间轴位置重新标记节拍，原有标记保持不动（[#249](https://github.com/frankShan001/CutVoke/pull/249)、[#258](https://github.com/frankShan001/CutVoke/pull/258)）。
+- 修复重新打开当前工程目录或通过路径查看正在编辑的工程时，桌面端读到过期工程状态的问题（[#252](https://github.com/frankShan001/CutVoke/pull/252)、[#257](https://github.com/frankShan001/CutVoke/pull/257)）。
+
+### 预览、动效与字幕
+
+- 保留等比例画布缩放时的标题字号比例及低分辨率预览中的运动路径、位置绑定；修复特定非整数帧率、窗口接缝、硬切、程序化效果以及静态和动态标题的帧边界错误（[#243](https://github.com/frankShan001/CutVoke/pull/243)、[#255](https://github.com/frankShan001/CutVoke/pull/255)、[#279](https://github.com/frankShan001/CutVoke/pull/279)、[#307](https://github.com/frankShan001/CutVoke/pull/307)、[#314](https://github.com/frankShan001/CutVoke/pull/314)、[#315](https://github.com/frankShan001/CutVoke/pull/315)、[#318](https://github.com/frankShan001/CutVoke/pull/318)）。ASS 的逐帧标题时间修正在低于 100fps 时适用，不宣称更高帧率具有逐帧精度。
+- 增加针对普通空间运动路径标题及指定保持区间的只读 MCP/HTTP 风险帧建议 `review_title_path_samples`，返回与当前修订绑定的实际预览请求；依据指定帧区间内已设定的水平锚点极值挑选，不替代实际画面和艺术质量验收（[#313](https://github.com/frankShan001/CutVoke/pull/313)）。
+- 修复带自定义行距字幕的跨行词高亮、逐字显现，以及独立 SRT/WebVTT 导出因空行丢失后续文字的问题。新版 FFmpeg 中受影响的 ASS 标题颜色偏差也得到修正（[#203](https://github.com/frankShan001/CutVoke/pull/203)、[#204](https://github.com/frankShan001/CutVoke/pull/204)、[#294](https://github.com/frankShan001/CutVoke/pull/294)）。
+- 改善冷片段定位、原生音画启动及播放窗口切换时的画面和时钟一致性；补齐固定多机位音轨、音频闪避释放历史及局部效果预览的回归（[#253](https://github.com/frankShan001/CutVoke/pull/253)、[#269](https://github.com/frankShan001/CutVoke/pull/269)、[#270](https://github.com/frankShan001/CutVoke/pull/270)、[#271](https://github.com/frankShan001/CutVoke/pull/271)、[#278](https://github.com/frankShan001/CutVoke/pull/278)、[#286](https://github.com/frankShan001/CutVoke/pull/286)、[#287](https://github.com/frankShan001/CutVoke/pull/287)、[#304](https://github.com/frankShan001/CutVoke/pull/304)）。不等于所有间歇性试听问题均已解决。
+
+### 导出安全、性能与音频分析
+
+- 防止导出 MP4、独立音频、静帧或封面覆盖当前工程明确引用的素材与效果文件；加强不覆盖发布保护、缓存回执与成品一致性校验，并隔离不同输出的临时文件。普通允许覆盖的输出工作流保留（[#217](https://github.com/frankShan001/CutVoke/pull/217)、[#274](https://github.com/frankShan001/CutVoke/pull/274)、[#275](https://github.com/frankShan001/CutVoke/pull/275)、[#301](https://github.com/frankShan001/CutVoke/pull/301)、[#306](https://github.com/frankShan001/CutVoke/pull/306)、[#310](https://github.com/frankShan001/CutVoke/pull/310)、[#311](https://github.com/frankShan001/CutVoke/pull/311)）。这不代表跨工程所有素材或任意文件都已受保护。
+- 引擎重启能识别符合条件的中断导出，重试采用不覆盖的版本化路径；取消时可回收受控实验中的无响应 FFmpeg 进程，保留已有成品（[#211](https://github.com/frankShan001/CutVoke/pull/211)、[#212](https://github.com/frankShan001/CutVoke/pull/212)、[#215](https://github.com/frankShan001/CutVoke/pull/215)、[#216](https://github.com/frankShan001/CutVoke/pull/216)、[#289](https://github.com/frankShan001/CutVoke/pull/289)）。
+- 针对符合条件的转场、重复解码和明确静音音轨优化导出资源开销，并修复密集关键帧表达式超过 FFmpeg 解析能力的问题。性能收益取决于工程内容，不作固定倍率承诺（[#242](https://github.com/frankShan001/CutVoke/pull/242)、[#244](https://github.com/frankShan001/CutVoke/pull/244)、[#256](https://github.com/frankShan001/CutVoke/pull/256)、[#303](https://github.com/frankShan001/CutVoke/pull/303)、[#309](https://github.com/frankShan001/CutVoke/pull/309)）。
+- Windows 便携包构建启用可选 NVENC 编码，实际设备、驱动不支持时保留 CPU 路径；导出完成显示实际最终编码器，质量设置增加 CPU/GPU 取舍说明。支持 NVENC 并不意味着整个剪辑渲染链路均在 GPU 完成（[#295](https://github.com/frankShan001/CutVoke/pull/295)、[#296](https://github.com/frankShan001/CutVoke/pull/296)、[#300](https://github.com/frankShan001/CutVoke/pull/300)）。
+- 音频分析明确使用第一条音轨，拒绝无音轨、损坏、空或解码不完整的音频，避免把静音抵消的数值残差误判为节拍；BPM 与节拍仍是分析候选，不等同于完整的乐器起音统计或小节识别（[#316](https://github.com/frankShan001/CutVoke/pull/316)）。
+
+### 开发与交付边界
+
+- 源码运行环境扩展了符合条件的透明静帧 PNG 导出窗口复用，并加强运行时代码版本、缓存文件身份与并发操作保护；冻结安装包仍禁用该恢复复用，不能宣称已实现安装包断点续渲（[#299](https://github.com/frankShan001/CutVoke/pull/299)、[#312](https://github.com/frankShan001/CutVoke/pull/312)、[#32](https://github.com/frankShan001/CutVoke/issues/32)）。
+- 更新社区转场演示以采用所选清单的默认时长、完善 MCP 快速入门、源码依赖和桌面构建，及跨公开预览版的可编辑工程交接说明（[#207](https://github.com/frankShan001/CutVoke/pull/207)、[#236](https://github.com/frankShan001/CutVoke/pull/236)、[#241](https://github.com/frankShan001/CutVoke/pull/241)、[#267](https://github.com/frankShan001/CutVoke/pull/267)、[#268](https://github.com/frankShan001/CutVoke/pull/268)、[#284](https://github.com/frankShan001/CutVoke/pull/284)）。
+- 原始外部标题偏移案例 [#240](https://github.com/frankShan001/CutVoke/issues/240) 尚待复现或原工程验收；Mac 正式签名、公证的下载包仍缺 Finder 首启及导入、预览、导出验收。托管 CI 和实包检查不替代这两项证据。
+
+### 社区贡献与致谢
+
+- [@wilsonccccc](https://github.com/wilsonccccc)：完善中英文 MCP 接入信息与发现链接（[#250](https://github.com/frankShan001/CutVoke/pull/250)）。
+- [@lawnguyenit](https://github.com/lawnguyenit)：修复受影响的新版 FFmpeg 标题色彩（[#294](https://github.com/frankShan001/CutVoke/pull/294)）；另感谢其 Windows 便携版 NVENC 问题报告（[#293](https://github.com/frankShan001/CutVoke/issues/293)，后续维护者改进见 #295、#296、#300）。
+- [@langrenlibai](https://github.com/langrenlibai)：保留缩放预览中的运动路径和位置绑定（[#307](https://github.com/frankShan001/CutVoke/pull/307)）。
+- 感谢外部实测者 komako-workshop 的低内存竖屏导出反馈（[#239](https://github.com/frankShan001/CutVoke/issues/239)，相关合成样例和取消机制改进见 #244、#289）及标题审阅反馈（[#240](https://github.com/frankShan001/CutVoke/issues/240)）。原始低内存工程未重新取得和复测，不将相关改进描述为原工程验收。
+
+中英文 README 已增加[社区贡献者专栏](README.zh-CN.md#社区贡献者)；最终发布说明会按实际冻结候选所含贡献重新核对。
+
 ## 0.3.5 — 2026-11-08 (预发布)
 
 - 增加按句/词定位与试听、删除影响预览和一次撤销的文本剪辑；隔离过期的预览与工程响应，修复试听终点、键盘定位和音频时钟竞争。
