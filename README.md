@@ -17,7 +17,7 @@
 
 [**English**](README.md) | [**简体中文**](README.zh-CN.md)
 
-[Download Desktop App](https://github.com/frankShan001/CutVoke/releases) · [What's New in v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) · [Editing Toolkit](#the-editing-toolkit) · [Watch Showcases](examples/showcases/) · [Connect AI Agents](docs/user/LOCAL_DELIVERY_MCP.md) · [Contribute Effects](CONTRIBUTING.md) · [Save your own effect preset](effects/README.md#create-while-editing-no-development-setup) · [Docs](https://frankshan001.github.io/CutVoke/) · [FAQ](#faq)
+[Download Desktop App](https://github.com/frankShan001/CutVoke/releases) · [What's New in v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) · [Editing Toolkit](#the-editing-toolkit) · [Watch Showcases](examples/showcases/) · [Connect AI Agents](docs/user/LOCAL_DELIVERY_MCP.md) · [Contribute Effects](CONTRIBUTING.md) · [Contributors](#community-contributors) · [Save your own effect preset](effects/README.md#create-while-editing-no-development-setup) · [Docs](https://frankshan001.github.io/CutVoke/) · [FAQ](#faq)
 
 </div>
 
@@ -280,6 +280,20 @@ Start with these tools to check the project and review frames without changing t
 ## Community Effects & Open-Source Contributions
 
 One of CutVoke's core design goals is building an **open, reusable ecosystem of video effects, transitions, motion titles, and creative assets**. Instead of locking effects inside compiled binary plugins, CutVoke defines effects as inspectable, parameterized recipes inside [`effects/`](effects/) and [`resources/`](resources/).
+
+### Community Contributors
+
+Thank you to the community members who have helped improve CutVoke. These contributions have been merged into `main`; they are not necessarily included in the latest downloadable preview.
+
+| Contributor | Contribution |
+| :--- | :--- |
+| <img src="https://avatars.githubusercontent.com/u/6146503?v=4" alt="" width="36" height="36" /> [@wilsonccccc](https://github.com/wilsonccccc) | Improved the English and Chinese MCP setup guidance and discovery link ([#250](https://github.com/frankShan001/CutVoke/pull/250)). |
+| <img src="https://avatars.githubusercontent.com/u/170504762?v=4" alt="" width="36" height="36" /> [@lawnguyenit](https://github.com/lawnguyenit) | Corrected title color rendering on affected newer FFmpeg builds ([#294](https://github.com/frankShan001/CutVoke/pull/294)). |
+| <img src="https://avatars.githubusercontent.com/u/309770634?v=4" alt="" width="36" height="36" /> [@langrenlibai](https://github.com/langrenlibai) | Preserved motion paths and position bindings in downscaled previews ([#307](https://github.com/frankShan001/CutVoke/pull/307)). |
+
+We also appreciate community testing and reproducible bug reports, including the [Windows NVENC report (#293)](https://github.com/frankShan001/CutVoke/issues/293) by lawnguyenit and the [external hands-on evaluation](https://github.com/frankShan001/CutVoke/issues/240) by komako-workshop. Feedback and merged fixes are credited separately.
+
+Code, documentation, translations, reusable effects, testing, and actionable feedback are all welcome. See the [contribution guide](CONTRIBUTING.md) and [project history](https://github.com/frankShan001/CutVoke/graphs/contributors).
 
 ### Save an effect preset while editing
 
