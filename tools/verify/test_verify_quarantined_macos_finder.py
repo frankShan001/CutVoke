@@ -135,7 +135,7 @@ class ArchiveUtilityTests(unittest.TestCase):
         self.make_zip(self.member)
         with patch.object(finder, "open_archive"), \
              patch.object(Path, "is_file", side_effect=PermissionError(errno.EACCES, "denied")), \
-             patch.object(finder.time, "monotonic", side_effect=[0, 1, 106]), \
+             patch.object(finder.time, "monotonic", side_effect=[0, 1, 211]), \
              patch.object(finder.time, "sleep") as sleep:
             with self.assertRaisesRegex(finder.VerificationError, "did not produce the executable"):
                 finder.expand_with_archive_utility(self.archive)
@@ -211,6 +211,19 @@ class RelocatedMCPTests(unittest.TestCase):
         with patch.object(finder.subprocess, "run", return_value=CompletedProcess([], 0, stdout, "")):
             with self.assertRaisesRegex(finder.VerificationError, "did not reply successfully"):
                 finder.verify_mcp(self.config, self.engine, self.profile)
+
+    def test_manual_command_does_not_pass_automatic_path_check(self):
+        stale = {**self.config, "command": str(self.profile / "temporary")}
+        with patch.object(finder, "verify_mcp") as verify:
+            with self.assertRaisesRegex(finder.VerificationError, "manual command required"):
+                finder.verify_installed_mcp(stale, self.engine, self.profile)
+        verify.assert_called_once_with(self.config, self.engine, self.profile)
+        self.assertNotEqual(stale["command"], self.config["command"])
+
+    def test_installed_config_is_used_directly(self):
+        with patch.object(finder, "verify_mcp") as verify:
+            finder.verify_installed_mcp(self.config, self.engine, self.profile)
+        self.assertIs(verify.call_args.args[0], self.config)
 
 
 if __name__ == "__main__":

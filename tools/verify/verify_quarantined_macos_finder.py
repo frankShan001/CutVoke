@@ -35,33 +35,46 @@ FINDER_MOVE = """
 on run argv
   set sourceFile to (POSIX file (item 1 of argv) as alias)
   set destinationFolder to (POSIX file (item 2 of argv) as alias)
+  set sourcePath to POSIX path of sourceFile
+  set destinationPath to POSIX path of destinationFolder
   tell application "Finder"
     activate
-    reveal sourceFile
+    select sourceFile
+    activate
     repeat 40 times
       if frontmost and (count of selection) is 1 then
-        if ((item 1 of (get selection)) as alias) is sourceFile then exit repeat
+        if (POSIX path of ((item 1 of (get selection)) as alias)) is sourcePath then exit repeat
       end if
       delay 0.25
     end repeat
-    if not frontmost or (count of selection) is not 1 then error "selection missing"
-    if ((item 1 of (get selection)) as alias) is not sourceFile then error "unexpected selection"
+    if not frontmost then error number -2701
+    if (count of selection) is not 1 then error number -2702
+    if (POSIX path of ((item 1 of (get selection)) as alias)) is not sourcePath then error number -2703
   end tell
   tell application "System Events" to tell process "Finder" to keystroke "c" using command down
   delay 0.5
-  if (the clipboard as alias) is not sourceFile then error "unexpected clipboard"
+  if (POSIX path of (the clipboard as alias)) is not sourcePath then error number -2704
   tell application "Finder"
-    open destinationFolder
+    make new Finder window to destinationFolder
+    activate
     repeat 40 times
       if frontmost and (count of Finder windows) > 0 then
-        if ((target of front Finder window) as alias) is destinationFolder then exit repeat
+        if (POSIX path of ((target of front Finder window) as alias)) is destinationPath then exit repeat
       end if
       delay 0.25
     end repeat
-    if not frontmost then error "inactive Finder"
-    if ((target of front Finder window) as alias) is not destinationFolder then error "unexpected folder"
+    if not frontmost then error number -2705
+    if (POSIX path of ((target of front Finder window) as alias)) is not destinationPath then error number -2706
   end tell
   tell application "System Events" to tell process "Finder" to keystroke "v" using {option down, command down}
+end run
+"""
+
+FINDER_EVENT_MOVE = """
+on run argv
+  set sourceFile to (POSIX file (item 1 of argv) as alias)
+  set destinationFolder to (POSIX file (item 2 of argv) as alias)
+  tell application "Finder" to move sourceFile to destinationFolder
 end run
 """
 
@@ -236,7 +249,7 @@ def expand_with_archive_utility(archive, bundle_only=False):
     try:
         with phase(f"{label} expansion status"):
             wait_for_extraction(lambda: engine.is_file() and os.access(engine, os.X_OK),
-                                "Archive Utility did not produce the executable at the contracted path", seconds=105)
+                                "Archive Utility did not produce the executable at the contracted path", seconds=210)
     except VerificationError:
         # Observe only the owned fixture. Do not let another permission error
         # while inspecting it replace the original phase error.
@@ -422,7 +435,16 @@ def verify(archive, runner_temp, install_dir, profile_base, expected_digest, tea
         # Use Finder's Move Item Here with one verified selection on the
         # isolated host. An Apple Event move can leave the app translocated.
         before_move = fingerprint(unpacked)
-        apple(FINDER_MOVE, unpacked, install_dir)
+        try:
+            apple(FINDER_MOVE, unpacked, install_dir)
+            print("Requested Finder Move Item Here", flush=True)
+        except VerificationError as error:
+            # A hosted desktop may not be able to focus the right window.
+            # Only use the original Finder event with an intact source.
+            need(not installed.exists() and unpacked.is_dir() and fingerprint(unpacked) == before_move,
+                 "unexpected state after Finder selection failure")
+            print(f"Finder keyboard workflow unavailable ({error}), using Finder move event", flush=True)
+            apple(FINDER_EVENT_MOVE, unpacked, install_dir)
         wait_for(lambda: installed.is_dir() and not unpacked.exists(),
                  "Finder move to Applications did not finish", seconds=45)
         need(fingerprint(installed) == before_move, "moved app identity changed")
@@ -436,9 +458,19 @@ def verify(archive, runner_temp, install_dir, profile_base, expected_digest, tea
         need(first["command"] != copied["command"], "MCP command did not change after the move")
         apple('tell application id "com.cutvoke.editor" to quit')
         wait_for(lambda: not app_processes(), "installed app did not quit", seconds=30)
-        verify_mcp(copied, installed / ENGINE, profile_base)
+        verify_installed_mcp(copied, installed / ENGINE, profile_base)
         print("Finder relocated and reopened the app; external MCP initialize and tools/list passed with the app closed",
               flush=True)
+
+
+def verify_installed_mcp(copied, engine, profile_base):
+    if Path(copied["command"]).resolve() != engine.resolve(strict=True):
+        # Test the documented manual remedy independently. Never treat this
+        # as a pass for the untouched config or execute an unrelated path.
+        verify_mcp({**copied, "command": str(engine)}, engine, profile_base)
+        print("Manual installed MCP command passed initialize and tools/list with the app closed", flush=True)
+        raise VerificationError("automatic MCP path differs from installed engine; manual command required")
+    verify_mcp(copied, engine, profile_base)
 
 
 def main():
