@@ -82,6 +82,23 @@ function limitCaptionRuns(runs: CaptionTextRun[], characterLimit: number): Capti
   return visible;
 }
 
+// For custom hard-line spacing, keep the original authored row count even
+// while typewriter reveals only part of the caption. Runs retain their
+// per-word highlight after splitting at hard newlines.
+const CAPTION_ROW_LINE_HEIGHT = 1.2;
+function captionRunsByAuthoredRow(runs: CaptionTextRun[], rowCount: number): CaptionTextRun[][] {
+  const rows: CaptionTextRun[][] = Array.from({ length: rowCount }, () => []);
+  let row = 0;
+  for (const run of runs) {
+    const fragments = run.text.split("\n");
+    for (const [index, text] of fragments.entries()) {
+      if (index > 0) row++;
+      if (text && row < rows.length) rows[row].push({ text, active: run.active });
+    }
+  }
+  return rows;
+}
+
 const norm = (c: Caption): Geom => ({
   x: c.x ?? 0.5,
   y: c.y ?? 0.5,
@@ -267,12 +284,35 @@ function CaptionCanvasOverlayForSequence() {
         const shadow = Math.max(0, c.shadow ?? 1) * outputScale * canvasScale;
         const align = c.align === "left" || c.align === "right" ? c.align : "center";
         const anchorX = align === "left" ? "0" : align === "right" ? "-100" : "-50";
+        const normalizedText = c.text.replace(/\r\n/g, "\n");
+        const authoredRowCount = normalizedText.split("\n").length;
+        const lineSpacing = c.lineSpacing ?? 1;
+        const customRows = authoredRowCount > 1 && lineSpacing !== 1
+          && Number.isFinite(lineSpacing) && lineSpacing > 0;
+        const cueText = customRows ? normalizedText : c.text;
         const textRuns = c.wordHighlightColor && c.words?.length
-          ? captionWordRuns(c.text, c.words, state.playhead)
-          : [{ text: c.text, active: false }];
+          ? captionWordRuns(cueText, c.words, state.playhead)
+          : [{ text: cueText, active: false }];
         const visibleTextRuns = limitCaptionRuns(
           textRuns, typewriterCharacterLimit(c, state.playhead),
         );
+        const spacedRows = customRows
+          ? captionRunsByAuthoredRow(visibleTextRuns, authoredRowCount)
+          : null;
+        // Match the explicit hard-row pitch in caption_render.py. Keep each
+        // line box at the existing height; changing line-height itself would
+        // move the last row's baseline away from the bottom-anchored position.
+        const rowMargin = customRows
+          ? Math.round(Math.max(8, (c.fontSize ?? 32) * outputScale)
+            * g.scale * lineSpacing * 1.25) / g.scale * canvasScale
+            - CAPTION_ROW_LINE_HEIGHT * baseFont
+          : 0;
+        const renderRuns = (runs: CaptionTextRun[]) => runs.map((run, index) => (
+          <span key={`${index}-${run.text.slice(0, 8)}`}
+            style={run.active ? { color: c.wordHighlightColor } : undefined}>
+            {run.text}
+          </span>
+        ));
         return (
           <div
             key={c.id}
@@ -308,6 +348,7 @@ function CaptionCanvasOverlayForSequence() {
             <span
               className="caption-overlay__text"
               style={{
+                ...(spacedRows ? { display: "flex", flexDirection: "column", minWidth: 0 } : {}),
                 color: c.color || "#ffffff",
                 fontWeight: c.bold ? 700 : 400,
                 WebkitTextStroke: stroke ? `${stroke}px ${c.strokeColor || "#000000"}` : undefined,
@@ -317,12 +358,17 @@ function CaptionCanvasOverlayForSequence() {
                 textShadow: shadow ? `${shadow}px ${shadow}px 0 ${c.background || "#000000"}` : "none",
               }}
             >
-              {visibleTextRuns.map((run, index) => (
-                <span key={`${index}-${run.text.slice(0, 8)}`}
-                  style={run.active ? { color: c.wordHighlightColor } : undefined}>
-                  {run.text}
+              {spacedRows ? spacedRows.map((row, index) => (
+                <span key={index} className="caption-overlay__row"
+                  style={{
+                    display: "block",
+                    lineHeight: CAPTION_ROW_LINE_HEIGHT,
+                    minHeight: `${CAPTION_ROW_LINE_HEIGHT}em`,
+                    marginTop: index > 0 ? `${rowMargin}px` : undefined,
+                  }}>
+                  {renderRuns(row)}
                 </span>
-              ))}
+              )) : renderRuns(visibleTextRuns)}
             </span>
             {c.id === state.selectedCaptionId && !state.editLock ? (
               <>
