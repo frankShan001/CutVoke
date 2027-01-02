@@ -33,7 +33,7 @@
 **Connect your agent in 30 seconds**
 
 1. [Download CutVoke for your platform](docs/user/installation.md) and launch it once.
-2. Open `profile/mcp-config.json` in the CutVoke data folder (Windows portable: `CutVoke Data` next to the exe · macOS: `~/Library/Application Support/CutVoke/` · Linux: `${XDG_DATA_HOME:-~/.local/share}/CutVoke/`). It already contains the bundled engine command, so no Python install is needed.
+2. Open `profile/mcp-config.json` in the CutVoke data folder (Windows portable: `CutVoke Data` next to the exe · macOS: `~/Library/Application Support/CutVoke/` · Linux: `${XDG_DATA_HOME:-~/.local/share}/CutVoke/`). It already contains the bundled engine command, so no Python install is needed. On macOS, [move with Finder, reopen, and check the installed command path](docs/user/installation.md#launch-the-current-macos-package) before copying.
 3. Add the `cutvoke` entry to your agent: [Claude Code](docs/integrations/claude-code.md) · [Codex](docs/integrations/codex.md) · [Cursor](docs/integrations/cursor.md). Then ask: *"Find long pauses, show me suggested cuts, then add captions and make a 9:16 version. Show me a few frames before export."*
 
 ⭐ **If CutVoke is useful to you, a star helps other creators find it.**

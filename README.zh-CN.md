@@ -33,7 +33,7 @@
 **30 秒接入你的 Agent**
 
 1. [按平台下载 CutVoke](docs/user/installation.md) 并启动一次。
-2. 打开数据目录下的 `profile/mcp-config.json`（Windows 便携版：exe 旁的 `CutVoke Data`；macOS：`~/Library/Application Support/CutVoke/`；Linux：`${XDG_DATA_HOME:-~/.local/share}/CutVoke/`）。里面已经写好了内置引擎的命令，不需要另装 Python。
+2. 打开数据目录下的 `profile/mcp-config.json`（Windows 便携版：exe 旁的 `CutVoke Data`；macOS：`~/Library/Application Support/CutVoke/`；Linux：`${XDG_DATA_HOME:-~/.local/share}/CutVoke/`）。里面已经写好了内置引擎的命令，不需要另装 Python。macOS 请先[用 Finder 移动应用、重新打开并检查引擎命令路径](docs/user/installation.md#launch-the-current-macos-package)，再复制配置。
 3. 把其中的 `cutvoke` 配置加到你的 Agent：[Claude Code](docs/integrations/claude-code.md) · [Codex](docs/integrations/codex.md) · [Cursor](docs/integrations/cursor.md)。然后直接说："先标出长停顿，给我看建议剪切区间；确认后加字幕、出一个 9:16 竖版，导出前先看几帧。"
 
 ⭐ **觉得有用的话，点个 Star 能让更多创作者找到它。**

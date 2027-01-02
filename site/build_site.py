@@ -261,8 +261,18 @@ FAQ: list[tuple[str, str]] = [
 ]
 
 
+def mac_mcp_note() -> str:
+    link = blob("docs/user/installation.md#launch-the-current-macos-package")
+    return (
+        '<p class="note"><strong>On macOS:</strong> move CutVoke.app with Finder and reopen it '
+        'before copying the config. Check that <code>command</code> points inside the installed app; '
+        f'if it does not, follow the <a href="{link}">Mac installation instructions</a>. '
+        'Keep the generated <code>args</code> and <code>env</code>.</p>'
+    )
+
+
 def fill(template: str, codes: dict[str, str] | None = None) -> str:
-    text = template
+    text = template.replace("__MAC_MCP__", mac_mcp_note())
     for key, value in (codes or {}).items():
         block = "<pre><code>" + html.escape(value).strip("\n") + "</code></pre>"
         token = f"@@CODE:{key}@@"
@@ -332,7 +342,9 @@ __PACKAGES__
 <h2>Connect your agent in three steps</h2>
 <ol class="steps">
 <li><a href="#download">Download CutVoke for your platform</a> and launch it once.</li>
-<li>Open <code>profile/mcp-config.json</code> in the CutVoke data folder. Windows portable: <code>CutVoke Data</code> next to the exe. macOS: <code>~/Library/Application Support/CutVoke/</code>. Linux: <code>${XDG_DATA_HOME:-~/.local/share}/CutVoke/</code>. The file already contains the bundled engine command, so no Python install is needed.</li>
+<li>Open <code>profile/mcp-config.json</code> in the CutVoke data folder. Windows portable: <code>CutVoke Data</code> next to the exe. macOS: <code>~/Library/Application Support/CutVoke/</code>. Linux: <code>${XDG_DATA_HOME:-~/.local/share}/CutVoke/</code>. The file already contains the bundled engine command, so no Python install is needed.
+__MAC_MCP__
+</li>
 <li>Add the <code>cutvoke</code> entry to your agent: <a href="@@/claude-code-video-editing/">Claude Code</a>, <a href="@@/codex-cursor-video-editing/">Codex or Cursor</a>. Then ask: "Cut the silences, add captions, make a 9:16 version, and show me a few frames before you export."</li>
 </ol>
 <p>That caption request needs the <a href="@@/auto-subtitles-local/">optional local ASR extra</a>. The desktop package does not include it. While you set the client up, the same three guides cover Claude Desktop and any other MCP client: paste the <code>mcpServers</code> block from <code>profile/mcp-config.json</code>.</p>
@@ -384,7 +396,9 @@ def claude_body() -> str:
 <li>Open <code>profile/mcp-config.json</code> in the CutVoke data folder. You need the <code>cutvoke</code> entry: <code>command</code>, <code>args</code> and <code>env</code>.</li>
 </ol>
 __FOLDERS__
-<p>No system Python is needed for the packaged engine. On Windows the bundled command is <code>cutvoke-engine.exe</code>. <code>CUTVOKE_GPU_ACCELERATION</code> is <code>"1"</code> unless GPU acceleration is turned off in the app, which writes <code>"0"</code>. If you move the app, launch it once to refresh the paths. A source checkout writes a different command. <a href="__INTRO__">Where the config comes from</a> covers that case.</p>
+<p>No system Python is needed for the packaged engine. On Windows the bundled command is <code>cutvoke-engine.exe</code>. <code>CUTVOKE_GPU_ACCELERATION</code> is <code>"1"</code> unless GPU acceleration is turned off in the app, which writes <code>"0"</code>. A source checkout writes a different command. <a href="__INTRO__">Where the config comes from</a> covers that case.</p>
+
+__MAC_MCP__
 
 <h2>2. Add it to Claude Code</h2>
 <p><code>claude mcp add-json</code> accepts the entry as JSON. Replace the placeholders with the values from your file:</p>
@@ -393,6 +407,7 @@ __FOLDERS__
 @@CODE:flags@@
 <p><code>--scope user</code> makes CutVoke available in every project. Omit it to add CutVoke only to the current project. On Windows, the engine path ends in <code>cutvoke-engine.exe</code>. In PowerShell, keep the paths in quotes.</p>
 <p>Check it with <code>claude mcp list</code>, then start a new Claude Code session, or run <code>/mcp</code>, so it loads the CutVoke tools.</p>
+<p>As a read-only connection check, ask the agent to list projects and find an existing disposable project visible in the editor. Seeing the tools alone does not confirm you connected to the same library.</p>
 
 <h2>3. Optional: add the cutvoke-editor skill</h2>
 <p>Copy the whole <a href="__SKILL__">skills/cutvoke-editor/</a> folder to <code>~/.claude/skills/cutvoke-editor/</code> so Claude Code can load CutVoke's editing workflow on demand. Without it, Claude can still read the same guides through the <code>editor_help</code> tool. The skill includes guides for music videos, documentaries and vlogs, narrative shorts, explainers and product showcases.</p>
@@ -415,7 +430,7 @@ __FOLDERS__
 <ul>
 <li><strong>Tools don't appear.</strong> Restart the session after adding the server, and confirm the <code>command</code> path exists.</li>
 <li><strong>The agent can't see projects from the editor.</strong> <code>--data</code> must point at the same <code>projects.sqlite</code> the desktop app uses. Copy it from <code>mcp-config.json</code> rather than typing it.</li>
-<li><strong>You moved the app.</strong> Launch it once to regenerate <code>mcp-config.json</code>, then update the Claude Code entry.</li>
+<li><strong>You moved the app.</strong> Reopen it and update the Claude Code entry from the regenerated config. On macOS, verify the installed command path as described in step 1.</li>
 </ul>
 <p>Source: <a href="__DOC__">Use CutVoke from Claude Code</a> and the README notes on <code>preview_compare</code>. Same server, other clients: <a href="@@/codex-cursor-video-editing/">Codex and Cursor</a>.</p>
 """
@@ -435,7 +450,9 @@ def codex_body() -> str:
 
 <h2>Shared setup</h2>
 __FOLDERS__
-<p>No system Python is needed for the packaged engine. On Windows the bundled command is <code>cutvoke-engine.exe</code>. <code>CUTVOKE_GPU_ACCELERATION</code> is <code>"1"</code> unless GPU acceleration is turned off in the app, which writes <code>"0"</code>. Move the app, and a fresh launch rewrites the paths. <a href="__INTRO__">Where the config comes from</a> also covers a source checkout, which points at that checkout's Python instead of the bundled engine.</p>
+<p>No system Python is needed for the packaged engine. On Windows the bundled command is <code>cutvoke-engine.exe</code>. <code>CUTVOKE_GPU_ACCELERATION</code> is <code>"1"</code> unless GPU acceleration is turned off in the app, which writes <code>"0"</code>. <a href="__INTRO__">Where the config comes from</a> also covers a source checkout, which points at that checkout's Python instead of the bundled engine.</p>
+
+__MAC_MCP__
 
 <h2>Codex</h2>
 <p>Codex reads MCP servers from <code>~/.codex/config.toml</code> (or <code>$CODEX_HOME/config.toml</code>). Add:</p>
@@ -444,6 +461,7 @@ __FOLDERS__
 <p>You can also add it from the command line:</p>
 @@CODE:cli@@
 <p>Start a new Codex session and check that the CutVoke tools are listed (<code>/mcp</code> in the TUI).</p>
+<p>As a read-only connection check, ask the agent to list projects and find an existing disposable project visible in the editor. Seeing the tools alone does not confirm you connected to the same library.</p>
 <h3>Codex skill</h3>
 <p>Copy <a href="__SKILL__">skills/cutvoke-editor/</a> to <code>~/.agents/skills/cutvoke-editor/</code> for personal use, or to <code>.agents/skills/cutvoke-editor/</code> at the project root for project-only use. Invoke it with <code>$cutvoke-editor</code>. Step-by-step copy commands are in the <a href="__SKILLDOC__">Agent Skill Guide</a>.</p>
 <h3>Codex prompts</h3>
@@ -456,7 +474,7 @@ __FOLDERS__
 <ul>
 <li><strong>The server fails to start.</strong> Check that the <code>command</code> path exists and that the TOML quotes are correct on Windows.</li>
 <li><strong>The agent can't see the editor's projects.</strong> <code>--data</code> must be the same <code>projects.sqlite</code> the desktop app uses. Copy it from <code>mcp-config.json</code>.</li>
-<li><strong>You moved the app.</strong> Launch it once, then update <code>config.toml</code>.</li>
+<li><strong>You moved the app.</strong> Reopen it and update <code>config.toml</code> from the regenerated config. On macOS, verify the installed command path as described in Shared setup.</li>
 </ul>
 
 <h2>Cursor</h2>
@@ -468,6 +486,7 @@ __FOLDERS__
 @@CODE:cursor@@
 <p>If <code>mcp.json</code> already has other servers, add only the <code>"cutvoke"</code> entry inside the existing <code>mcpServers</code> object. On Windows, JSON paths need doubled backslashes (<code>D:\\\\CutVoke\\\\...</code>), which is already how the generated file writes them.</p>
 <p>Open Cursor Settings, then MCP (Tools and MCP), and check that <code>cutvoke</code> is enabled and its tools are listed.</p>
+<p>As a read-only connection check, ask the agent to list projects and find an existing disposable project visible in the editor. Seeing the tools alone does not confirm you connected to the same library.</p>
 <h3>Cursor skill</h3>
 <p>Point the agent at <a href="__SKILLMD__">skills/cutvoke-editor/SKILL.md</a>, for example by adding that folder to the workspace and referencing it in chat. Or let it call <code>editor_help</code>, which serves the same guides over MCP.</p>
 <h3>Cursor prompts</h3>
@@ -478,7 +497,7 @@ __FOLDERS__
 </ul>
 <h3>Cursor troubleshooting</h3>
 <ul>
-<li><strong>The server shows an error.</strong> Confirm the <code>command</code> path exists. Relaunch the desktop app if you moved it.</li>
+<li><strong>The server shows an error.</strong> Confirm the <code>command</code> path exists. If you moved the app, reopen it and update the config; on macOS, verify the installed command path as described in Shared setup.</li>
 <li><strong>The agent can't see the editor's projects.</strong> <code>--data</code> must be the same <code>projects.sqlite</code> the desktop app uses.</li>
 </ul>
 
@@ -848,6 +867,12 @@ def validate(built: list[dict[str, str]]) -> None:
         slug = page["slug"]
         path = OUT / "index.html" if slug == "" else OUT / slug / "index.html"
         text = path.read_text(encoding="utf-8")
+        if slug in ("", "claude-code-video-editing", "codex-cursor-video-editing"):
+            note = mac_mcp_note()
+            if text.count(note) != 1:
+                errors.append(f"{slug or '/'} missing or duplicated Mac MCP setup guidance")
+        if "__MAC_MCP__" in text:
+            errors.append(f"{slug or '/'} unreplaced Mac MCP setup token")
         for banned in BANNED:
             if banned in text:
                 errors.append(f"{path.name} references {banned}")
