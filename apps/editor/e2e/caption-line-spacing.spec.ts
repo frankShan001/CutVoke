@@ -48,12 +48,15 @@ test("explicit multiline caption spacing preserves the editable bottom row and m
   ].join("\n"), root, text], { cwd: resolve("../.."), encoding: "utf8", timeout: 90_000 })) as Array<{
     key: string; spacing: number; preview: number[]; export: number[];
   }>;
+  const openFixture = async (key: string) => {
+    await page.goto("/");
+    await page.getByRole("textbox", { name: "工程目录路径", exact: true }).fill(join(root, key, "project.cutvoke"), { timeout: 15_000 });
+    await page.getByRole("button", { name: "打开工程目录", exact: true }).click({ timeout: 15_000 });
+    await expect(page.getByRole("heading", { name: "时间线", exact: true })).toBeVisible({ timeout: 30_000 });
+  };
   const dom: number[][] = [];
   for (const result of results) {
-    await page.goto("/");
-    await page.getByRole("textbox", { name: "工程目录路径", exact: true }).fill(join(root, result.key, "project.cutvoke"));
-    await page.getByRole("button", { name: "打开工程目录", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "时间线", exact: true })).toBeVisible({ timeout: 30_000 });
+    await openFixture(result.key);
     const response = await request.get(`/api/v1/projects/${result.key}`);
     expect(response.ok()).toBeTruthy();
     const stored = await response.json();
@@ -129,7 +132,7 @@ test("explicit multiline caption spacing preserves the editable bottom row and m
       { text: "山海", start: r(9, 10), end: r(8, 5) },
     ],
   }, "spacing-typewriter");
-  await page.getByRole("button", { name: "打开工程 spacing065", exact: true }).click();
+  await openFixture("spacing065");
   const ruler = page.getByRole("slider", { name: "时间线播放头" });
   await ruler.press("Home");
   const row = page.locator(".caption-overlay__row");
@@ -158,7 +161,7 @@ test("explicit multiline caption spacing preserves the editable bottom row and m
   for (let i = 0; i < 3; i++) expect(Math.abs(early[i] - late[i])).toBeLessThanOrEqual(5);
   await page.getByRole("button", { name: "返回工程列表", exact: true }).click();
   await update({ text: "单行字幕", words: [], animIn: 0, animInStyle: "none" }, "spacing-single-line");
-  await page.getByRole("button", { name: "打开工程 spacing065", exact: true }).click();
+  await openFixture("spacing065");
   await expect(page.locator(".caption-overlay__text")).toHaveText("单行字幕");
   await expect(row).toHaveCount(0);
 });
