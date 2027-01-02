@@ -283,15 +283,16 @@ CutVoke 的核心愿景之一，是打造一个**开放、透明、人人可复�
 
 ### 社区贡献者
 
-感谢帮助 CutVoke 持续改进的社区伙伴。以下贡献已合并到 `main`，不代表已包含在最新公开下载的预览版中。
+感谢帮助 CutVoke 持续改进的社区伙伴。以下为项目历史中已合并到 `main` 的部分贡献，其中较新的改动可能尚未包含在最新公开下载的预览版中。
 
 | 贡献者 | 实际贡献 |
 | :--- | :--- |
+| Harsh Raj Singhania（贡献时使用 HarshRajSinghania） | 为同文同时间字幕补充回归测试和 Agent 选择指引（[#48 合并提交](https://github.com/frankShan001/CutVoke/commit/9f9ce3145305c8fa21ab921c3ebb878497279044)），已包含在 v0.3.7-preview.1 源码标签中。 |
 | <img src="https://avatars.githubusercontent.com/u/6146503?v=4" alt="" width="36" height="36" /> [@wilsonccccc](https://github.com/wilsonccccc) | 完善中英文 MCP 接入说明和发现入口（[#250](https://github.com/frankShan001/CutVoke/pull/250)）。 |
 | <img src="https://avatars.githubusercontent.com/u/170504762?v=4" alt="" width="36" height="36" /> [@lawnguyenit](https://github.com/lawnguyenit) | 修复受影响的新版 FFmpeg 中标题颜色渲染偏差（[#294](https://github.com/frankShan001/CutVoke/pull/294)）。 |
 | <img src="https://avatars.githubusercontent.com/u/309770634?v=4" alt="" width="36" height="36" /> [@langrenlibai](https://github.com/langrenlibai) | 保留缩放预览中的运动路径和位置绑定（[#307](https://github.com/frankShan001/CutVoke/pull/307)）。 |
 
-同样感谢社区的实际测试与可复现的问题反馈，包括 lawnguyenit 的 [Windows NVENC 问题报告（#293）](https://github.com/frankShan001/CutVoke/issues/293)，以及 komako-workshop 的[外部实测评估](https://github.com/frankShan001/CutVoke/issues/240)。反馈与已合并修复分别记录。
+同样感谢社区的实际测试与可复现的问题反馈，包括 Dev.to 读者 demovexa 提出的[同文同时间字幕场景（#46）](https://github.com/frankShan001/CutVoke/issues/46)、lawnguyenit 的 [Windows NVENC 问题报告（#293）](https://github.com/frankShan001/CutVoke/issues/293)，以及 komako-workshop 的[外部实测评估](https://github.com/frankShan001/CutVoke/issues/240)。反馈与已合并修复分别记录。
 
 欢迎贡献代码、文档、翻译、可复用特效、测试和可落地的问题反馈。详见[贡献指南](CONTRIBUTING.zh-CN.md)及[项目贡献历史](https://github.com/frankShan001/CutVoke/graphs/contributors)。
 
