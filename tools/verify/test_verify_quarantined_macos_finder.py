@@ -80,6 +80,34 @@ class ArchiveUtilityTests(unittest.TestCase):
             with self.assertRaisesRegex(finder.VerificationError, r"^production ZIP open: PermissionError \(errno 13\)$"):
                 finder.expand_with_archive_utility(self.archive)
 
+    def test_control_retries_denied_read_but_still_requires_exact_payload(self):
+        with patch.object(finder, "mark_zip_quarantine"), patch.object(finder, "open_archive"), \
+             patch.object(Path, "is_file", return_value=True), \
+             patch.object(Path, "read_bytes", side_effect=[PermissionError(errno.EACCES, "busy"), b"wrong"]), \
+             patch.object(finder.time, "sleep") as sleep:
+            with self.assertRaisesRegex(finder.VerificationError, "payload changed"):
+                finder.expand_control(self.archive.parent, "stamp")
+        sleep.assert_called_once()
+
+    def test_first_open_needs_ready_config_even_after_standard_confirmation(self):
+        config = self.archive.parent / "mcp-config.json"
+        with patch.object(finder, "app_processes", return_value=[]), \
+             patch.object(finder, "mac_run", return_value="confirmed") as prompt, \
+             patch.object(finder.time, "monotonic", side_effect=[0, 0, 6, 6, 30, 30, 126]), \
+             patch.object(finder.time, "sleep"):
+            with self.assertRaisesRegex(finder.VerificationError, "did not reach the editor"):
+                finder.wait_for_first_launch(config)
+        prompt.assert_called_once_with("/usr/bin/osascript", "-e", finder.OPEN_CONFIRMATION, timeout=8)
+
+    def test_first_open_does_not_touch_ui_when_running(self):
+        config = self.archive.parent / "mcp-config.json"
+        with patch.object(finder, "app_processes", return_value=["CutVoke"]), \
+             patch.object(finder, "mac_run") as prompt, \
+             patch.object(finder.time, "monotonic", side_effect=[0, 0, 6, 6, 9]), \
+             patch.object(finder.time, "sleep", side_effect=lambda _: config.write_text("{}")):
+            finder.wait_for_first_launch(config)
+        prompt.assert_not_called()
+
     def test_transient_extraction_denial_waits_for_executable(self):
         self.make_zip(self.member)
         denied = PermissionError(errno.EACCES, "still expanding")

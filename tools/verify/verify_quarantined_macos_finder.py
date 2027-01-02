@@ -39,6 +39,30 @@ on run argv
 end run
 """
 
+# Only the ordinary Internet-download confirmation for the validated app.
+# Do not request Accessibility privileges, change policy or handle warnings.
+OPEN_CONFIRMATION = """
+tell application "System Events"
+  if not UI elements enabled then return "unavailable"
+  if not (exists process "CoreServicesUIAgent") then return "absent"
+  tell process "CoreServicesUIAgent"
+    if (count of windows) is not 1 then return "no unique dialog"
+    tell window 1
+      if not (exists button "Open") or not (exists button "Cancel") then return "other dialog"
+      repeat with t in (value of every static text)
+        if t starts with "“CutVoke” is an app downloaded from the Internet." or t starts with "“CutVoke.app” is an app downloaded from the Internet." then
+          if t contains "Are you sure you want to open it?" then
+            click button "Open"
+            return "confirmed"
+          end if
+        end if
+      end repeat
+    end tell
+  end tell
+end tell
+return "other dialog"
+"""
+
 
 class VerificationError(RuntimeError):
     pass
@@ -98,8 +122,14 @@ def expand_control(folder, stamp):
         open_archive(archive)
     with phase("control output read"):
         output = folder / "cutvoke-control" / "message.txt"
-        wait_for(lambda: output.is_file(), "Archive Utility did not expand the small control ZIP", seconds=35)
-        need(output.read_bytes() == value, "small control ZIP payload changed")
+
+        def control_ready():
+            if not output.is_file():
+                return False
+            need(output.read_bytes() == value, "small control ZIP payload changed")
+            return True
+
+        wait_for_extraction(control_ready, "Archive Utility did not expand the small control ZIP", seconds=35)
     print("Archive Utility expanded the small control ZIP", flush=True)
 
 
@@ -126,6 +156,19 @@ def wait_for(test, failure, seconds=70):
     raise VerificationError(failure)
 
 
+def wait_for_extraction(test, failure, seconds):
+    # Archive Utility can create a visible but not yet searchable parent.
+    def accessible():
+        try:
+            return test()
+        except PermissionError as error:
+            if error.errno != errno.EACCES:
+                raise
+            return False
+
+    wait_for(accessible, failure, seconds)
+
+
 def archive_app(archive, bundle_only=False):
     relative = Path(APP) if bundle_only else Path(archive.stem) / APP
     member = (relative / ENGINE).as_posix()
@@ -146,20 +189,10 @@ def expand_with_archive_utility(archive, bundle_only=False):
         open_archive(archive)
     engine = app / ENGINE
 
-    def executable_ready():
-        # Archive Utility returns from open before the large bundle is usable.
-        # A parent can be visible but not yet searchable during extraction.
-        try:
-            return engine.is_file() and os.access(engine, os.X_OK)
-        except PermissionError as error:
-            if error.errno != errno.EACCES:
-                raise
-            return False
-
     try:
         with phase(f"{label} expansion status"):
-            wait_for(executable_ready,
-                     "Archive Utility did not produce the executable at the contracted path", seconds=105)
+            wait_for_extraction(lambda: engine.is_file() and os.access(engine, os.X_OK),
+                                "Archive Utility did not produce the executable at the contracted path", seconds=105)
     except VerificationError:
         # Observe only the owned fixture. Do not let another permission error
         # while inspecting it replace the original phase error.
@@ -180,6 +213,33 @@ def expand_with_archive_utility(archive, bundle_only=False):
 def app_processes():
     lines = mac_run("/bin/ps", "-ww", "-axo", "pid=,comm=").splitlines()
     return [line for line in lines if line.rstrip().endswith(EXECUTABLE_SUFFIX)]
+
+
+def wait_for_first_launch(config):
+    # The desktop itself allows 90 seconds for engine startup. A prompt or
+    # process alone is never evidence of readiness. Log no paths or UI text.
+    start = time.monotonic()
+    next_poll = start + 5
+    prompt = "not checked"
+
+    def ready():
+        nonlocal next_poll, prompt
+        if config.is_file() and config.stat().st_size > 0:
+            return True
+        now = time.monotonic()
+        if now >= next_poll:
+            next_poll = now + 15
+            running = bool(app_processes())
+            if not running and prompt not in ("confirmed", "unavailable"):
+                try:
+                    prompt = mac_run("/usr/bin/osascript", "-e", OPEN_CONFIRMATION, timeout=8)
+                except (VerificationError, subprocess.TimeoutExpired):
+                    prompt = "unavailable"
+            print(f"First open after {int(now - start)}s: running={running}, profile={config.parent.is_dir()}, "
+                  f"engine_log={(config.parent / 'logs/engine.log').is_file()}, confirmation={prompt}", flush=True)
+        return False
+
+    wait_for(ready, "Finder first open did not reach the editor; inspect native prompt or startup", seconds=125)
 
 
 def config_at(path):
@@ -300,8 +360,7 @@ def verify(archive, runner_temp, install_dir, profile_base, expected_digest, tea
         print("Archive Utility expanded the ZIP, quarantine propagated, signature, staple and system policy validated",
               flush=True)
         apple(FINDER_OPEN, unpacked)
-        wait_for(lambda: config.is_file() and config.stat().st_size > 0,
-                 "Finder first open did not reach the editor; inspect native prompt or startup")
+        wait_for_first_launch(config)
         first = config_at(config)
         need(Path(first["command"]).as_posix().endswith("/" + APP + "/" + ENGINE.as_posix()),
              "first launch did not find the bundled engine")
@@ -313,7 +372,7 @@ def verify(archive, runner_temp, install_dir, profile_base, expected_digest, tea
         previous_mtime = config.stat().st_mtime_ns
         apple(FINDER_OPEN, installed)
         wait_for(lambda: config.is_file() and config.stat().st_mtime_ns != previous_mtime and config.stat().st_size > 0,
-                 "installed Finder launch did not refresh the MCP config")
+                 "installed Finder launch did not refresh the MCP config", seconds=110)
         copied = config_at(config)
         need(first["command"] != copied["command"], "MCP command did not change after the move")
         apple('tell application id "com.cutvoke.editor" to quit')
