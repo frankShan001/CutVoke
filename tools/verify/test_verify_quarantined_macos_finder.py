@@ -80,6 +80,37 @@ class ArchiveUtilityTests(unittest.TestCase):
             with self.assertRaisesRegex(finder.VerificationError, r"^production ZIP open: PermissionError \(errno 13\)$"):
                 finder.expand_with_archive_utility(self.archive)
 
+    def test_transient_extraction_denial_waits_for_executable(self):
+        self.make_zip(self.member)
+        denied = PermissionError(errno.EACCES, "still expanding")
+        with patch.object(finder, "open_archive") as launch, \
+             patch.object(Path, "is_file", side_effect=[denied, True, True]), \
+             patch.object(finder.os, "access", side_effect=[False, True]) as access, \
+             patch.object(finder.time, "sleep") as sleep:
+            self.assertEqual(finder.expand_with_archive_utility(self.archive), self.app)
+        launch.assert_called_once_with(self.archive)
+        self.assertEqual(sleep.call_count, 2)
+        access.assert_called_with(self.app / finder.ENGINE, finder.os.X_OK)
+
+    def test_persistent_extraction_denial_times_out(self):
+        self.make_zip(self.member)
+        with patch.object(finder, "open_archive"), \
+             patch.object(Path, "is_file", side_effect=PermissionError(errno.EACCES, "denied")), \
+             patch.object(finder.time, "monotonic", side_effect=[0, 1, 106]), \
+             patch.object(finder.time, "sleep") as sleep:
+            with self.assertRaisesRegex(finder.VerificationError, "did not produce the executable"):
+                finder.expand_with_archive_utility(self.archive)
+        sleep.assert_called_once()
+
+    def test_unrelated_extraction_denial_fails_immediately(self):
+        self.make_zip(self.member)
+        with patch.object(finder, "open_archive"), \
+             patch.object(Path, "is_file", side_effect=PermissionError(errno.EPERM, "denied")), \
+             patch.object(finder.time, "sleep") as sleep:
+            with self.assertRaisesRegex(finder.VerificationError, "production expansion status: PermissionError"):
+                finder.expand_with_archive_utility(self.archive)
+        sleep.assert_not_called()
+
     def test_cleanup_does_not_mask_body_exception(self):
         with patch.object(finder.shutil, "rmtree", side_effect=PermissionError(errno.EACCES, "cleanup denied")):
             with self.assertRaisesRegex(finder.VerificationError, "primary failure"):

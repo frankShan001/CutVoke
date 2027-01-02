@@ -1,5 +1,6 @@
 """Hosted native Finder/Archive Utility and relocated MCP acceptance."""
 from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import os
@@ -143,9 +144,21 @@ def expand_with_archive_utility(archive, bundle_only=False):
     label = "app-only" if bundle_only else "production"
     with phase(f"{label} ZIP open"):
         open_archive(archive)
+    engine = app / ENGINE
+
+    def executable_ready():
+        # Archive Utility returns from open before the large bundle is usable.
+        # A parent can be visible but not yet searchable during extraction.
+        try:
+            return engine.is_file() and os.access(engine, os.X_OK)
+        except PermissionError as error:
+            if error.errno != errno.EACCES:
+                raise
+            return False
+
     try:
         with phase(f"{label} expansion status"):
-            wait_for(lambda: (app / ENGINE).is_file() and os.access(app / ENGINE, os.X_OK),
+            wait_for(executable_ready,
                      "Archive Utility did not produce the executable at the contracted path", seconds=105)
     except VerificationError:
         # Observe only the owned fixture. Do not let another permission error
