@@ -4,11 +4,13 @@
 
 ## 已构建桌面发行包（Windows / macOS / Linux）
 
-按平台选择桌面包：Windows/Linux 为 [v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1)，macOS 为 [v0.3.6 Preview](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6)。两者均为冻结候选，不等于当前 main；下载与同版本校验文件见[安装说明](installation.md)。完整解压后，Windows 打开 `CutVoke.exe`，Mac 将 `CutVoke.app` 移到应用程序目录再打开，Linux x64 在目录运行 `./cutvoke`。这些包内置编辑器、冻结后端和 FFmpeg，基础剪辑无需另装 Python、Node 或 FFmpeg。
+[v0.3.7 正式版](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7)的四个桌面包均来自 [`556985cc`](https://github.com/frankShan001/CutVoke/commit/556985cc427114691677b953ec1adad0d30a4cdc)。按[安装说明](installation.md)核对同版本校验值，完整解压后，Windows 打开 `CutVoke.exe`，Mac 将 `CutVoke.app` 移到应用程序目录再打开，Linux x64 在目录中运行 `./cutvoke`。基础剪辑无需另装 Python、Node 或 FFmpeg。
 
-Mac 需 macOS 13+；v0.3.6 仅有 ad-hoc 完整性签名，没有 Developer ID 与公证，可能被 Gatekeeper 阻止。受阻时停止并保留具体警告，参阅[安装说明的签名与首次启动边界](installation.md#launch-the-current-macos-package)，不关闭安全控制。Linux 基线为 Ubuntu 22.04 x64 / glibc 2.35+，需要桌面系统库和可用沙箱，不使用 `--no-sandbox`。
+Windows 与 Linux 包未签名。Mac 需 macOS 13 或更高版本，两个架构的应用均经 Developer ID 签名和 Apple 公证。如遇系统拦截，请保留具体警告，参阅[首次启动说明](installation.md#launch-the-current-macos-package)。Linux 基线为 Ubuntu 22.04 x64 / glibc 2.35+，需要桌面系统库和可用沙箱。保持沙箱开启，不使用 `--no-sandbox`。
 
-Windows 默认数据根目录是 exe 旁的 `CutVoke Data`；Mac 为 `~/Library/Application Support/CutVoke/`；Linux 为 `${XDG_DATA_HOME:-~/.local/share}/CutVoke/`。首次启动后，使用该根目录下 `profile/mcp-config.json` 中的绝对内置引擎命令配置 MCP。它与桌面使用同一工程库，无需系统 Python；移动程序后再次启动即可刷新命令路径。更新应用时保留数据与备份。自动 runner 验收不代表人工设备音频/GPU 或 Mac 隔离下载的验收。
+Windows 默认数据根目录是 exe 旁的 `CutVoke Data`；Mac 为 `~/Library/Application Support/CutVoke/`；Linux 为 `${XDG_DATA_HOME:-~/.local/share}/CutVoke/`。首次启动后，使用该根目录下 `profile/mcp-config.json` 中的绝对内置引擎命令配置 MCP。它与桌面使用同一工程库，无需系统 Python。更新应用时保留数据与备份。托管测试未覆盖所有实体设备、音频和 GPU 环境。
+
+请用 Finder 移动 CutVoke.app，重新打开后再复制 MCP 配置。测试中使用 AppleScript 移动应用后，生成的路径与安装目录不符。若遇此情况，请在外部客户端仅将 `command` 改为实际安装位置的绝对路径，例如 `/Applications/CutVoke.app/Contents/Resources/engine/cutvoke-engine`，保留原有的 `args` 和 `env`。
 
 ## Windows 源码双击启动
 

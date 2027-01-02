@@ -1,8 +1,8 @@
 # Candidate packaging / 预发布准备
 
-Native package workflows build and accept inspectable artifacts. See the [installation guide](../user/installation.md) for current desktop downloads and matching checksums/build metadata: [v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) on Windows/Linux and [v0.3.6 Preview](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) on macOS. Both public downloads use frozen candidates, not current main. The older four-platform v0.3.6 acceptance and publication evidence remains accessible in its release notes.
+The [v0.3.7 release](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7) contains four desktop builds from [`556985cc`](https://github.com/frankShan001/CutVoke/commit/556985cc427114691677b953ec1adad0d30a4cdc). The Windows and Linux archives are unsigned. The Apple Silicon and Intel apps are Developer ID signed and notarized. See the [installation guide](../user/installation.md), [SHA256SUMS](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/SHA256SUMS) and [BUILD-INFO.json](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/BUILD-INFO.json). Preview 1 uses the same internal version. Match the exact source commit and archive hashes.
 
-The [verified release workflow](../../.github/workflows/release.yml), added for v0.3.2, is a separate main-only path: it publishes a fresh prerelease only after the tagged main commit passes CI and all four native acceptances. It verifies embedded provenance, uploaded hashes and public download bytes; existing releases/assets are never replaced. The frozen v0.3.6 branch did not run this main-only publisher. Tagging is an explicitly authorized maintainer action.
+The [legacy verified release workflow](../../.github/workflows/release.yml) handles prereleases for the listed tags v0.3.4–v0.3.6 only. Pushing v0.3.7 does not trigger it. The [macOS acceptance workflow](../../.github/workflows/macos-notarized-archive-acceptance.yml) tests signed archives separately from the initial builds.
 
 Historically, the four original desktop archives were published in [v0.3.1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.1), with a freshly computed [SHA256SUMS](https://github.com/frankShan001/CutVoke/releases/download/v0.3.1/SHA256SUMS). The fixed, manual-only [staging workflow](../../.github/workflows/release-v0.3.1.yml) verifies every archive before uploading to the task-owned draft. Only its staging job has `actions: read` and `contents: write`; repository default permissions remain read-only. It does not execute artifact contents or rebuild products. Final publication uses the maintainer's existing local login.
 
@@ -30,13 +30,13 @@ On Windows, use `Get-FileHash -Algorithm SHA256 <file>` and compare every delive
 
 ## Installed-package smoke check
 
-The filenames below match main's current 0.3.5 source metadata, not the frozen v0.3.6 desktop release. Substitute the actual filenames produced by your candidate build; these examples do not claim a published wheel asset.
+The examples below use the 0.3.7 source metadata. Substitute the actual filenames from your local candidate build. The public desktop release does not require a wheel.
 
 Create a separate clean virtual environment, install the candidate wheel with its dependencies and run outside the source checkout:
 
 ```bash
 python -m venv /tmp/cutvoke-wheel-check
-/tmp/cutvoke-wheel-check/bin/python -m pip install /absolute/path/to/candidate/cutvoke-0.3.5-py3-none-any.whl
+/tmp/cutvoke-wheel-check/bin/python -m pip install /absolute/path/to/candidate/cutvoke-0.3.7-py3-none-any.whl
 cd /tmp
 /tmp/cutvoke-wheel-check/bin/cutvoke doctor --json
 /tmp/cutvoke-wheel-check/bin/python /absolute/path/to/checkout/skills/cutvoke-editor/scripts/demo.py --output /tmp/cutvoke-candidate-demo
@@ -47,7 +47,7 @@ Use equivalent venv paths on Windows. Confirm that `cutvoke.__file__` resolves i
 Also build a wheel from the source archive in a fresh directory, without the original checkout's `.artifacts/`:
 
 ```bash
-python -m pip wheel --no-deps /absolute/path/to/candidate/cutvoke-0.3.5.tar.gz --wheel-dir /tmp/cutvoke-source-rebuild
+python -m pip wheel --no-deps /absolute/path/to/candidate/cutvoke-0.3.7.tar.gz --wheel-dir /tmp/cutvoke-source-rebuild
 ```
 
 The **Package candidate** manual Actions workflow performs these source/wheel checks and retains artifacts for review. It requests only read access to repository contents. It does not publish a Release. The normal CI still runs the supported Python matrix and browser workflow before an approved candidate is selected.
@@ -62,7 +62,7 @@ FFmpeg source, extracts the shipped ZIP and actually starts `CutVoke.exe` on
 Windows. It validates GUI/health, offline resource integrity, stdio MCP,
 import/preview/export/full decode, persistence, cleanup and read-only data
 protection. It does not run an installer or modify global PATH/registry.
-The current unsigned Windows archive is a v0.3.7 Preview 1 asset; use its matching release metadata above. The linked originating verification JSON retains its historical 0.3.1 baseline. Human device,
+Use the release metadata above for the unsigned v0.3.7 Windows portable ZIP. The linked verification JSON retains its historical 0.3.1 baseline. Human device,
 native picker, GPU/audio and SmartScreen checks remain separate.
 
 ## Legacy Windows installer boundary
@@ -81,4 +81,4 @@ Return the exact filenames and hashes, originating SHA/CI, tested platforms, out
 
 先生成候选源码包/wheel、校验清单与版本说明草案，在干净环境安装并从源码包重建。候选包不是正式发行；`dirty:true` 的产物只供本地审查，公开前需从获准的干净提交重新构建。
 
-Windows 便携 ZIP 的当前下载为上方 v0.3.7 Preview 1；准确哈希、源提交和验收运行以同版本的 SHA256SUMS、BUILD-INFO.json 为准。基础使用无需安装或配置 Python/Node/系统 FFmpeg。该候选带完整许可与对应 FFmpeg 源码，未签名；0.3.1 原包与历史候选记录继续保留，不能用于校验新版。传统安装包和用户设备的人工体验仍需各自验收；正式 Release 需在核对具体成品后另行确认。
+v0.3.7 正式版的四个桌面包均来自 `556985cc`。Windows 便携 ZIP 与 Linux 压缩包未签名，两个架构的 macOS 应用均经 Developer ID 签名和 Apple 公证。请用同一发行版的 `SHA256SUMS` 与 `BUILD-INFO.json` 核对文件、源提交和验收范围。预览版与正式版可能使用相同的内部版本号。

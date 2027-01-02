@@ -28,8 +28,15 @@ PREFIX = "/CutVoke"
 OG_IMAGE = f"{SITE}/images/social-card.png"
 REPO = "https://github.com/frankShan001/CutVoke"
 RELEASES = f"{REPO}/releases"
-DESKTOP_PREVIEW = "v0.3.7-preview.1"
-MAC_PREVIEW = "v0.3.6"
+DESKTOP_VERSION = "0.3.7"
+DESKTOP_RELEASE = f"{RELEASES}/tag/v{DESKTOP_VERSION}"
+DESKTOP_DOWNLOADS = f"{RELEASES}/download/v{DESKTOP_VERSION}"
+DESKTOP_PACKAGES = (
+    ("Windows x64, portable", "windows-x64-portable.zip"),
+    ("macOS, Apple Silicon", "macos-arm64.zip"),
+    ("macOS, Intel", "macos-x64.zip"),
+    ("Linux x64", "linux-x64.tar.gz"),
+)
 SOCIAL = ROOT / "docs/images/social-card.png"
 EDITOR = ROOT / "docs/images/readme/en/editor-overview.png"
 
@@ -77,7 +84,7 @@ DESCRIPTIONS = {
         "then export SRT or burn them into the MP4. Not bundled in desktop packages."
     ),
     "open-source-capcut-alternative": (
-        "CutVoke is a younger open-source preview an agent can drive over MCP. "
+        "CutVoke is an open-source video editor an agent can drive over MCP. "
         "See what the editor does, and what it does not, including captions and interchange."
     ),
 }
@@ -220,9 +227,8 @@ FAQ: list[tuple[str, str]] = [
     (
         "How is CutVoke different from CapCut or DaVinci Resolve?",
         "<p>CapCut and DaVinci Resolve are mature editors built for hands-on editing, with "
-        "large template and effect libraries. CutVoke is a younger, open-source preview "
-        "built around one idea: an AI agent and a person working on the same editable "
-        "timeline. Use it when you want an agent to do the rough cut, captions or versions "
+        "large template and effect libraries. In CutVoke, you and an AI agent can edit "
+        "the same timeline. Use it when you want an agent to do the rough cut, captions or versions "
         "and still control every clip yourself. Simple flat timelines can be exchanged as "
         "FCPXML 1.10, OpenTimelineIO or CMX 3600 EDL. Effects, keyframes and captions are "
         "not carried over. The "
@@ -248,8 +254,9 @@ FAQ: list[tuple[str, str]] = [
     (
         "Which platforms are supported?",
         "<p>Windows x64 (portable), macOS on Apple Silicon and Intel, and Linux x64. "
-        "Current builds are previews. macOS packages are ad-hoc signed, not notarized. "
-        f'See the <a href="{REPO}/releases">latest release</a> for limitations.</p>',
+        "The macOS apps are signed with Developer ID and notarized by Apple. "
+        "The Windows and Linux packages are unsigned. "
+        f'See the <a href="{DESKTOP_RELEASE}">v{DESKTOP_VERSION} release notes</a>.</p>',
     ),
 ]
 
@@ -294,31 +301,32 @@ def data_folder_table() -> str:
 
 
 def home_body() -> str:
-    desktop = f"{RELEASES}/download/{DESKTOP_PREVIEW}"
-    mac = f"{RELEASES}/download/{MAC_PREVIEW}"
+    rows = []
+    for platform, suffix in DESKTOP_PACKAGES:
+        filename = f"CutVoke-{DESKTOP_VERSION}-{suffix}"
+        rows.append(
+            f'<tr><td>{platform}</td><td><a href="{DESKTOP_DOWNLOADS}/{filename}">{filename}</a></td></tr>'
+        )
     template = """
 <p class="lead">CutVoke is a local-first desktop video editor with a built-in stdio MCP server. Claude Code, Codex, Cursor, Claude Desktop, or any MCP client can edit the project. You finish the same non-destructive, multi-track timeline by hand.</p>
 <p>The source is MIT-licensed. Desktop packages also include third-party components under their own licenses, including GPLv3 FFmpeg, so the aggregate is not all MIT. Local editing needs no CutVoke account. An agent you connect may be a separate cloud service, with its own account, cost and data policy.</p>
 <img class="shot" src="@@/images/editor-overview.png" width="1600" height="1160" alt="CutVoke editor showing the Trail Notes demo: preview, video, audio, text and caption tracks.">
 <p class="caption">Editor overview from the repository docs. The Trail Notes picture is a project created by the repository demo script, not a claim about your footage.</p>
 
-<h2 id="download">Download the desktop preview for your platform</h2>
+<h2 id="download">Download CutVoke v__VERSION__</h2>
 <p>No Python or Node.js setup is required for the desktop packages. FFmpeg and ffprobe are included. Optional speech and person models are not.</p>
 <div class="table-wrap">
 <table>
 <thead><tr><th scope="col">Platform</th><th scope="col">Package</th></tr></thead>
 <tbody>
-<tr><td>Windows x64, portable</td><td><a href="__WIN__">CutVoke-0.3.7-windows-x64-portable.zip</a></td></tr>
-<tr><td>macOS, Apple Silicon</td><td><a href="__MAC_ARM__">CutVoke-0.3.6-macos-arm64.zip</a></td></tr>
-<tr><td>macOS, Intel</td><td><a href="__MAC_X64__">CutVoke-0.3.6-macos-x64.zip</a></td></tr>
-<tr><td>Linux x64</td><td><a href="__LINUX__">CutVoke-0.3.7-linux-x64.tar.gz</a></td></tr>
+__PACKAGES__
 </tbody>
 </table>
 </div>
-<p><a href="__DESKTOP_TAG__">Windows and Linux: v0.3.7 Preview 1</a> · <a href="__DESKTOP_SHA__">SHA-256</a> · <a href="__DESKTOP_BUILD__">Build record</a></p>
-<p><a href="__MAC_TAG__">macOS: v0.3.6 Preview</a> · <a href="__MAC_SHA__">SHA-256</a> · <a href="__MAC_BUILD__">Build record</a> · <a href="__ALL__">All releases</a></p>
+<p><a href="__RELEASE__">v__VERSION__ release notes</a> · <a href="__DOWNLOADS__/SHA256SUMS">SHA-256 checksums</a> · <a href="__DOWNLOADS__/BUILD-INFO.json">Build record</a> · <a href="__ALL__">All releases</a></p>
+<p>Both macOS apps include a Developer ID signature and a stapled Apple notarization ticket. The Windows and Linux packages are unsigned. Check your archive against the SHA-256 checksums before opening it.</p>
 <div class="limit">
-<p>These are frozen previews, not current main. The downloadable v0.3.6 macOS packages are ad-hoc signed, not Developer ID signed or notarized. v0.3.7 Preview 1 does not include a macOS download. Back up projects before upgrading and check the matching release notes and <a href="__INSTALL__">installation guide</a>.</p>
+<p>Back up your projects before upgrading. To exchange editable <code>.cvkpkg</code> projects across platforms, use v__VERSION__ on both computers. This release writes format 5, which v0.3.6 cannot open. See the <a href="__INSTALL__">installation guide</a>.</p>
 </div>
 
 <h2>Connect your agent in three steps</h2>
@@ -347,16 +355,8 @@ def home_body() -> str:
     faq = faq_html().replace("@@", PREFIX)
     text = template.replace("@@FAQ@@", faq)
     text = (
-        text.replace("__WIN__", f"{desktop}/CutVoke-0.3.7-windows-x64-portable.zip")
-        .replace("__MAC_ARM__", f"{mac}/CutVoke-0.3.6-macos-arm64.zip")
-        .replace("__MAC_X64__", f"{mac}/CutVoke-0.3.6-macos-x64.zip")
-        .replace("__LINUX__", f"{desktop}/CutVoke-0.3.7-linux-x64.tar.gz")
-        .replace("__DESKTOP_SHA__", f"{desktop}/SHA256SUMS")
-        .replace("__DESKTOP_BUILD__", f"{desktop}/BUILD-INFO.json")
-        .replace("__DESKTOP_TAG__", f"{RELEASES}/tag/{DESKTOP_PREVIEW}")
-        .replace("__MAC_SHA__", f"{mac}/SHA256SUMS")
-        .replace("__MAC_BUILD__", f"{mac}/BUILD-INFO.json")
-        .replace("__MAC_TAG__", f"{RELEASES}/tag/{MAC_PREVIEW}")
+        text.replace("__PACKAGES__", "\n".join(rows))
+        .replace("__DOWNLOADS__", DESKTOP_DOWNLOADS)
         .replace("__ALL__", RELEASES)
         .replace("__INSTALL__", blob("docs/user/installation.md"))
         .replace("__BASIC__", blob("docs/user/BASIC_EDITING.md"))
@@ -376,11 +376,11 @@ def home_body() -> str:
 def claude_body() -> str:
     template = """
 <p class="lead">Claude Code can make a rough cut, captions and a vertical version on a CutVoke timeline. The desktop editor stays open on that same project, so you can change any clip by hand.</p>
-<div class="note"><p>The desktop packages are previews. Automatic captions use optional faster-whisper and are <a href="@@/auto-subtitles-local/">not bundled in the desktop packages</a>. Copy paths from your own <code>profile/mcp-config.json</code>. The samples below are the placeholders from the Claude Code guide.</p></div>
+<div class="note"><p>Automatic captions use optional faster-whisper and are <a href="@@/auto-subtitles-local/">not bundled in the desktop packages</a>. Copy paths from your own <code>profile/mcp-config.json</code>. The samples below are the placeholders from the Claude Code guide.</p></div>
 
 <h2>1. Get the MCP command</h2>
 <ol class="steps">
-<li><a href="__RELEASES__">Download CutVoke</a> and launch it once.</li>
+<li><a href="@@/#download">Download CutVoke</a> and launch it once.</li>
 <li>Open <code>profile/mcp-config.json</code> in the CutVoke data folder. You need the <code>cutvoke</code> entry: <code>command</code>, <code>args</code> and <code>env</code>.</li>
 </ol>
 __FOLDERS__
@@ -421,8 +421,7 @@ __FOLDERS__
 """
     text = template.replace("__FOLDERS__", data_folder_table())
     text = (
-        text.replace("__RELEASES__", f"{REPO}/releases")
-        .replace("__INTRO__", blob("docs/integrations/README.md"))
+        text.replace("__INTRO__", blob("docs/integrations/README.md"))
         .replace("__SKILL__", tree("skills/cutvoke-editor/"))
         .replace("__DOC__", blob("docs/integrations/claude-code.md"))
     )
@@ -432,7 +431,7 @@ __FOLDERS__
 def codex_body() -> str:
     template = """
 <p class="lead">Codex and Cursor both talk to CutVoke's local stdio MCP server. Either client can build a rough cut, captions, a reframed version or an export. The edit stays in the CutVoke project, so you can keep working on it in the editor.</p>
-<div class="note"><p>Launch the desktop app once, then copy <code>command</code>, <code>args</code> and <code>env</code> from your own <code>profile/mcp-config.json</code>. The desktop packages are previews. Caption prompts need <a href="@@/auto-subtitles-local/">optional faster-whisper</a>, which is not in the desktop packages.</p></div>
+<div class="note"><p>Launch the desktop app once, then copy <code>command</code>, <code>args</code> and <code>env</code> from your own <code>profile/mcp-config.json</code>. Caption prompts need <a href="@@/auto-subtitles-local/">optional faster-whisper</a>, which is not in the desktop packages.</p></div>
 
 <h2>Shared setup</h2>
 __FOLDERS__
@@ -546,7 +545,7 @@ def asr_body() -> str:
 
 def capcut_body() -> str:
     template = """
-<p class="lead">CapCut and DaVinci Resolve are mature editors built for hands-on editing, with large template and effect libraries. CutVoke is a younger, open-source preview built around one idea: an AI agent and a person working on the same editable timeline.</p>
+<p class="lead">CapCut and DaVinci Resolve are mature editors built for hands-on editing, with large template and effect libraries. In CutVoke, you and an AI agent can edit the same timeline.</p>
 <p>Use CutVoke when you want an agent to do the rough cut, captions or versions, and you still want to control every clip. It is not a drop-in copy of CapCut. The table is only what the CutVoke repository itself documents.</p>
 <div class="table-wrap">
 <table class="compare">
@@ -555,8 +554,8 @@ def capcut_body() -> str:
 </thead>
 <tbody>
 <tr>
-<td class="does">Ships as a local desktop editor for Windows x64, macOS (Apple Silicon and Intel) and Linux x64. See the <a href="@@/#download">preview download for your platform</a>.</td>
-<td class="doesnt">Does not claim production stability. macOS packages are ad-hoc signed, not notarized. Windows and Linux packages are unsigned. Export-window reuse is disabled in the v0.3.6 packages, and some playback issues are still under investigation.</td>
+<td class="does">Ships as a local desktop editor for Windows x64, macOS (Apple Silicon and Intel) and Linux x64. The macOS apps are signed with Developer ID and notarized by Apple. <a href="@@/#download">Download for your platform</a>.</td>
+<td class="doesnt">Windows and Linux packages are unsigned. Desktop packages do not support reusing rendered windows across exports.</td>
 </tr>
 <tr>
 <td class="does">Publishes the source under MIT. Local editing, preview and FFmpeg export need no CutVoke account or subscription. Desktop packages bundle FFmpeg and ffprobe.</td>
@@ -667,11 +666,12 @@ def json_ld() -> str:
         "applicationCategory": "MultimediaApplication",
         "operatingSystem": "Windows, macOS, Linux",
         "url": f"{SITE}/",
-        "downloadUrl": RELEASES,
+        "softwareVersion": DESKTOP_VERSION,
+        "downloadUrl": DESKTOP_RELEASE,
         "image": OG_IMAGE,
         "description": (
             "Local-first desktop video editor with a built-in stdio MCP server. "
-            "The desktop packages are previews. Source is MIT; desktop packages also bundle GPLv3 FFmpeg."
+            "The source is MIT-licensed. Desktop packages also bundle GPLv3 FFmpeg."
         ),
         "license": "https://opensource.org/licenses/MIT",
         "isAccessibleForFree": True,
@@ -741,7 +741,7 @@ __BODY__
 <footer>
 <div class="wrap">
 <p>CutVoke source is MIT. Desktop packages also include third-party components under their own licenses, including GPLv3 FFmpeg, so the aggregate is not all MIT.</p>
-<p>Desktop downloads linked from this site are <a href="__RELEASE__">published previews for each platform</a>, not current <code>main</code>. Unlabelled behavior follows the repository documentation on <code>main</code>.</p>
+<p><a href="__HOME__#download">Download CutVoke v__VERSION__</a> · <a href="__RELEASE__">Release notes</a>. Documentation on <code>main</code> may describe newer features.</p>
 <p>This site is static. It has no analytics and loads no third-party fonts or scripts. <a href="__REPO__">Source repository</a> · <a href="__INSTALL__">Installation</a></p>
 </div>
 </footer>
@@ -765,7 +765,8 @@ def render(page: dict[str, str]) -> str:
         .replace("__HOME__", f"{PREFIX}/")
         .replace("__NAV__", nav_html(slug))
         .replace("__BODY__", page["body"])
-        .replace("__RELEASE__", RELEASES)
+        .replace("__VERSION__", DESKTOP_VERSION)
+        .replace("__RELEASE__", DESKTOP_RELEASE)
         .replace("__REPO__", REPO)
         .replace("__INSTALL__", blob("docs/user/installation.md"))
     )

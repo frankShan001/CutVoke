@@ -2,22 +2,32 @@
 
 [English README](../../README.md) · [中文 README](../../README.zh-CN.md) · [Contributing](../../CONTRIBUTING.md)
 
-**Windows and Linux / Windows 与 Linux: [v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1)** · [SHA256SUMS](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/SHA256SUMS) · [BUILD-INFO.json](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/BUILD-INFO.json). The packages are unsigned.
+**[CutVoke v0.3.7 · 正式版](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7)** · [Source / 源码 `556985cc`](https://github.com/frankShan001/CutVoke/commit/556985cc427114691677b953ec1adad0d30a4cdc) · [SHA256SUMS](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/SHA256SUMS) · [BUILD-INFO.json](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/BUILD-INFO.json)
 
-**macOS: [v0.3.6 Preview](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6)** · [SHA256SUMS](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/SHA256SUMS) · [BUILD-INFO.json](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/BUILD-INFO.json). The downloadable Mac builds are ad-hoc signed, without Developer ID or notarization. 本次 v0.3.7 Preview 1 不提供 Mac 下载。
+The Windows and Linux packages are unsigned. Both macOS apps are Developer ID signed and notarized by Apple. Windows 和 Linux 包未签名。两个架构的 macOS 应用均已通过 Developer ID 签名和 Apple 公证。
+
+> **随包说明更正**　`START-HERE.txt` 沿用了候选版的称呼和 Mac 签名前的说明。请核对本页的 SHA-256 和包内 `build-info.json`。两个 Mac 正式版均已签名、公证并附带票据。请保持 Gatekeeper 开启。
+>
+> **Package note**　The candidate labels and pre-signing Mac instructions in `START-HERE.txt` are outdated. Check the release SHA-256 and the enclosed `build-info.json`. Both Mac apps are signed, notarized and stapled. Keep Gatekeeper enabled.
 
 | Platform | Current archive |
 | --- | --- |
-| Windows x64 | [Portable ZIP](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/CutVoke-0.3.7-windows-x64-portable.zip) |
-| macOS arm64 | [Apple Silicon ZIP](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-macos-arm64.zip) |
-| macOS x64 | [Intel ZIP](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-macos-x64.zip) |
-| Linux x64 | [tar.gz](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/CutVoke-0.3.7-linux-x64.tar.gz) |
+| Windows x64 | [Portable ZIP](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/CutVoke-0.3.7-windows-x64-portable.zip) |
+| macOS arm64 | [Apple Silicon ZIP](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/CutVoke-0.3.7-macos-arm64.zip) |
+| macOS x64 | [Intel ZIP](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/CutVoke-0.3.7-macos-x64.zip) |
+| Linux x64 | [tar.gz](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/CutVoke-0.3.7-linux-x64.tar.gz) |
 
-**Editable project handoff / 可编辑工程交接：** Windows/Linux v0.3.7 Preview 1 writes all `.cvkpkg` exports as package format 5, including projects without generated sources. The currently downloadable macOS v0.3.6 supports at most format 4 and cannot open them. Check the recipient's version before transferring an editable package. Supported older packages can be converted into a separate copy in v0.3.7 Preview 1, keeping the original; this does not create a round trip to v0.3.6. MP4 with an optional SRT is a review deliverable, not an editable project.
+**Editable project handoff / 可编辑工程交接**
 
-Windows/Linux v0.3.7 Preview 1 导出的 `.cvkpkg` 均为格式 5，即使没有生成源码。当前可下载的 macOS v0.3.6 最高支持格式 4，无法打开这些包。交接可编辑工程前先核对接收方版本。新版可将受支持的旧包转换成独立副本，保留原包，但不支持转换后再回到 v0.3.6。只审片时可以交付 MP4（需要时附 SRT），不等同于可编辑工程。
+All four v0.3.7 builds export `.cvkpkg` files in format 5, even without generated sources. CutVoke v0.3.6 supports up to format 4. For editable handoff, use v0.3.7 on both ends. When prompted to upgrade an older package, choose **Convert copy and open** and keep the original for use with the older app. For review, send an MP4 with an optional SRT.
 
-Download the matching archive and SHA256SUMS. Preserve existing project/data folders when replacing the application. The older 0.3.1 tables and runner records below are historical evidence, not hashes for the current packages. 下载后核对同版本 SHA256；替换应用时保留工程数据。下方 0.3.1 表格及日志仅为历史证据，不适用于校验新版。
+v0.3.7 的四个桌面包均导出格式 5 的 `.cvkpkg`，即使工程不含生成源码。v0.3.6 最高支持格式 4。交接可编辑工程时，建议双方使用 v0.3.7。若打开旧包时提示升级，选择**转换副本并打开**，保留原包供旧版使用。只审片时可发送 MP4 和可选的 SRT。
+
+**Before updating / 更新前**
+
+Preview 1 and the release may share filenames and the internal version `0.3.7`. Use the v0.3.7 checksums above. Close CutVoke and back up projects, media and app data before replacing the app. Tables marked 0.3.1 below refer only to that historical release.
+
+预览版与正式版可能使用相同的文件名和内部版本号 `0.3.7`，请用上方 v0.3.7 正式版的校验值核对下载文件。更新前关闭 CutVoke，备份工程、素材和应用数据。下方标有 0.3.1 的表格仅供查阅历史记录。
 
 ## Windows portable (x64)
 
@@ -81,15 +91,15 @@ Release 的二进制不会自动包含这些变更。
 卡片的静音 MP4 示例；没有内置示例的样式会在停留后显示工程静态预览，
 快速划过或移开会取消请求。加载列表不渲染工程；启用减少动态效果时不自动播放。
 
-### Download and start 0.3.7 Preview 1
+### Download and start 0.3.7
 
-**[Download 0.3.7 Preview 1 portable](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/CutVoke-0.3.7-windows-x64-portable.zip)** · [0.3.7 Preview 1 SHA256SUMS](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/SHA256SUMS) · [0.3.7 Preview 1 build and acceptance metadata](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/BUILD-INFO.json)
+**[Download 0.3.7 portable](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/CutVoke-0.3.7-windows-x64-portable.zip)** · [0.3.7 SHA256SUMS](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/SHA256SUMS) · [0.3.7 build and acceptance metadata](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/BUILD-INFO.json)
 
 Download `CutVoke-0.3.7-windows-x64-portable.zip` and its same-release `SHA256SUMS`. Verify it with `Get-FileHash -Algorithm SHA256 .\CutVoke-0.3.7-windows-x64-portable.zip`, comparing the result to that file's entry. Extract the ZIP completely to a writable folder and double-click **CutVoke.exe**. No installer, administrator permission, Python, Node.js or system FFmpeg configuration is needed. Use the matching release metadata for component versions and acceptance evidence.
 
 ### Historical Windows 0.3.1 verification
 
-The following table and [successful Windows run](https://github.com/frankShan001/CutVoke/actions/runs/38845496400), including its [screenshots and test evidence](https://github.com/frankShan001/CutVoke/actions/runs/38845496400/artifacts/12023445833), describe **0.3.1 only**. They are retained for provenance and do not verify the current Windows preview. The original Actions wrapper and runner evidence have their own retention limits.
+The following table and [successful Windows run](https://github.com/frankShan001/CutVoke/actions/runs/38845496400), including its [screenshots and test evidence](https://github.com/frankShan001/CutVoke/actions/runs/38845496400/artifacts/12023445833), describe **0.3.1 only**. They are retained for provenance and do not verify the current Windows release. The original Actions wrapper and runner evidence have their own retention limits.
 
 | Portable ZIP | Value |
 | --- | --- |
@@ -120,15 +130,15 @@ The package contains the built Web editor, Electron, a frozen Python backend, FF
 
 Basic local import, editing, preview and MP4 export work without an AI account. Optional external AI services/clients need their own configuration/account/network/key; optional speech/person models and dependencies are not bundled or claimed as part of basic offline operation.
 
-**中文启动说明：** 从 Release 下载当前 0.3.7 Preview 1 便携 ZIP，核对同版本的 SHA256SUMS，完整解压到可写目录，再双击 `CutVoke.exe`。无需安装或配置开发环境。工程、素材和缓存位置如上表；更新先关闭程序，保留 `CutVoke Data`，不要用测试库覆盖工程。包未签名，可能有 SmartScreen 提示。基础剪辑可本机离线完成，可选 AI/语音/人物功能另行配置。具体版本的自动验收以其发布元数据为准，人工设备体验边界见下表。
+**中文启动说明：** 从 Release 下载当前 0.3.7 便携 ZIP，核对同版本的 SHA256SUMS，完整解压到可写目录，再双击 `CutVoke.exe`。无需安装或配置开发环境。工程、素材和缓存位置如上表；更新先关闭程序，保留 `CutVoke Data`，不要用测试库覆盖工程。包未签名，可能有 SmartScreen 提示。基础剪辑可本机离线完成，可选 AI/语音/人物功能另行配置。具体版本的自动验收以其发布元数据为准，人工设备体验边界见下表。
 
 ## macOS (arm64 / x64)
 
-Current downloads: **[0.3.6 Apple Silicon](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-macos-arm64.zip)** or **[0.3.6 Intel](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-macos-x64.zip)**. Compare the selected archive against [0.3.6 SHA256SUMS](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/SHA256SUMS), using `shasum -a 256 CutVoke-0.3.6-macos-arm64.zip` (or the x64 filename). Exact build and acceptance runs are in [0.3.6 BUILD-INFO.json](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/BUILD-INFO.json).
+Download **[0.3.7 Apple Silicon](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/CutVoke-0.3.7-macos-arm64.zip)** or **[0.3.7 Intel](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/CutVoke-0.3.7-macos-x64.zip)**. Run `shasum -a 256 CutVoke-0.3.7-macos-arm64.zip` (substitute `x64` for Intel) and compare the result with [SHA256SUMS](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/SHA256SUMS). See [BUILD-INFO.json](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/BUILD-INFO.json) for build and acceptance details.
 
 ### Historical macOS 0.3.1 verification
 
-The following table describes **0.3.1 only**: [successful native run 38845496409](https://github.com/frankShan001/CutVoke/actions/runs/38845496409), build `fdec479c4acbc3c685a5c8adbe8ec91621a7c194`. Those original archives remain available from the [v0.3.1 prerelease](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.1); Actions evidence retains its original expiry. Their hashes do not verify 0.3.6.
+The following table describes **0.3.1 only**: [successful native run 38845496409](https://github.com/frankShan001/CutVoke/actions/runs/38845496409), build `fdec479c4acbc3c685a5c8adbe8ec91621a7c194`. Those original archives remain available from the [v0.3.1 prerelease](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.1); Actions evidence retains its original expiry. Their hashes do not verify 0.3.7.
 
 | Inner archive / download | Size | SHA256 of the inner archive | Evidence |
 | --- | --- | --- | --- |
@@ -139,23 +149,27 @@ The original **Upload verified download** steps in the [native package workflow]
 
 ### Launch the current macOS package
 
-1. Apple Silicon (M-series): choose **CutVoke-macos-arm64**. Intel: choose **CutVoke-macos-x64**. These are separate native builds; no Rosetta requirement is introduced for Apple Silicon.
-2. Verify and extract the directly downloaded `CutVoke-0.3.6-macos-<arch>.zip` using its same-release checksum. Keep `START-HERE.txt`, hashes and `licenses/` for reference/redistribution.
+1. Choose the `arm64` archive for Apple Silicon or `x64` for Intel. Both builds run natively.
+2. Verify and extract the directly downloaded `CutVoke-0.3.7-macos-<arch>.zip` using its same-release checksum. Keep `START-HERE.txt`, hashes and `licenses/` for reference/redistribution.
 3. Move `CutVoke.app` into `/Applications` or `~/Applications`, then open it. No Python, Node.js or FFmpeg install is needed for basic local editing.
 
-The declared minimum is **macOS 13 (Ventura)**, required by [Electron 44](https://www.electronjs.org/docs/latest/breaking-changes#removed-macos-12-support). Native images are audited for architecture, deployment target, unresolved build-machine paths and signature integrity. The actual automated execution baseline is macOS 15 on GitHub's separate Apple Silicon and Intel runners; macOS 13/14 and user hardware are not manually accepted by that run.
+The minimum supported version is **macOS 13 (Ventura)**. See the release build record for the macOS versions used in automated checks.
 
-**Signing boundary:** these apps have an **ad-hoc integrity signature only**, no Apple Developer ID publisher identity and no notarization. Internet-download quarantine may cause Gatekeeper to block launch. The package is self-contained, but this candidate cannot guarantee a normal warning-free first launch on another Mac. The historical 0.3.1 `spctl --assess` checks rejected automatic trust (exit 3); they are not new v0.3.6 first-launch evidence. If macOS blocks launch, stop and retain the exact warning. Users need no developer account purchase. Keep global security protections enabled; no signing credentials, quarantine removal or Gatekeeper disabling are part of this process. The evidence records `codesign --verify --deep --strict`, identity information and `spctl --assess`; direct execution of a non-quarantined CI build does not establish acceptance of Finder's quarantined download path. See [Apple's explanation of app security checks](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac).
+**Signing and first launch**
 
-Data uses **`~/Library/Application Support/CutVoke/`**, outside the `.app`. The application bundle can be read-only. `data/projects.sqlite`, uploaded media, preview caches and `data/font-cache` share that root; `profile/` contains language settings, Chromium state, `logs/engine.log` and generated `mcp-config.json`. Keep this data when replacing the app. If you move the app, launch it once to refresh the MCP command path. macOS may request normal file-access permissions for protected folders; denied permissions are not bypassed. Optional AI clients/accounts and ASR/person models are separate.
+Both v0.3.7 apps are signed with Developer ID Application and notarized by Apple. Hosted tests passed for import, preview, export, MCP, Finder first launch with simulated download quarantine and reopening after a move. The automatic MCP path check failed after relocation under App Translocation. Setting the installed engine path manually worked on Apple Silicon with the editor closed. The Intel retest timed out during extraction before this workaround could be tested. Individual devices and local policies can affect first launch. If macOS blocks the app, stop and keep the warning text. Leave Gatekeeper enabled. See [Apple's guide to app security checks](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac).
 
-**中文：**Apple Silicon 选 arm64，Intel 选 x64；需 macOS 13+，实际自动执行基线为 macOS 15。完整解压后把 `.app` 移到应用程序目录。基础功能无需 Python/Node/FFmpeg；数据在 `~/Library/Application Support/CutVoke/`。仅 ad-hoc 签名、没有 Developer ID 或公证，网络下载可能被 Gatekeeper 阻止；受阻时停止并保留具体警告，参阅上方 Apple 官方安全说明；不关闭全局安全保护。runner 直接启动不等于已通过用户 Mac 的隔离下载/Finder 验收。
+Data uses **`~/Library/Application Support/CutVoke/`**, outside the `.app`. The application bundle can be read-only. `data/projects.sqlite`, uploaded media, preview caches and `data/font-cache` share that root; `profile/` contains language settings, Chromium state, `logs/engine.log` and generated `mcp-config.json`. Keep this data when replacing the app. Move CutVoke.app with Finder and reopen it before copying the MCP configuration. Check that `command` points inside the installed app. In our test an AppleScript move generated a different path. If necessary, set only the external client’s `command` to the actual absolute path, such as `/Applications/CutVoke.app/Contents/Resources/engine/cutvoke-engine`. Keep the generated `args` and `env`. macOS may request normal file-access permissions for protected folders; denied permissions are not bypassed. Optional AI clients/accounts and ASR/person models are separate.
+
+Apple 芯片选 arm64，Intel 选 x64，需 macOS 13 或更高版本。完整解压后把 `CutVoke.app` 移到应用程序目录再打开。数据保存在 `~/Library/Application Support/CutVoke/`。两个架构的正式版应用均已签名、公证。托管 Mac 上的导入、预览、导出、MCP、模拟下载隔离后的 Finder 首启和移动后重开均通过。移动后，macOS 的应用转移机制可能让 MCP 使用临时路径。自动路径检查未通过，Apple 芯片版手动指定安装目录后连接成功。Intel 版复测时系统解压超时，未验证此手动配置。首次启动仍受设备和本地策略影响。如遇系统拦截，请停止并保留警告原文，保持 Gatekeeper 开启。
+
+请用 Finder 移动 CutVoke.app，重新打开后再复制 MCP 配置。测试中使用 AppleScript 移动应用后，生成的路径与安装目录不符。若遇此情况，请在外部客户端仅将 `command` 改为实际安装位置的绝对路径，例如 `/Applications/CutVoke.app/Contents/Resources/engine/cutvoke-engine`，保留原有的 `args` 和 `env`。
 
 ## Linux (x64)
 
-**[Download 0.3.7 Preview 1 Linux x64](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/CutVoke-0.3.7-linux-x64.tar.gz)** · [0.3.7 Preview 1 SHA256SUMS](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/SHA256SUMS) · [0.3.7 Preview 1 build and acceptance metadata](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/BUILD-INFO.json).
+**[Download 0.3.7 Linux x64](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/CutVoke-0.3.7-linux-x64.tar.gz)** · [0.3.7 SHA256SUMS](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/SHA256SUMS) · [0.3.7 build and acceptance metadata](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/BUILD-INFO.json).
 
-Download the current archive and its same-release checksum list; run `sha256sum -c SHA256SUMS` for the downloaded files, or compare `sha256sum CutVoke-0.3.7-linux-x64.tar.gz` against its exact entry. Preserve executable permissions and symlinks when extracting:
+Download the current archive and its same-release checksum list; run `sha256sum --ignore-missing -c SHA256SUMS` for the downloaded files, or compare `sha256sum CutVoke-0.3.7-linux-x64.tar.gz` against its exact entry. Preserve executable permissions and symlinks when extracting:
 
 ```bash
 tar -xzf CutVoke-0.3.7-linux-x64.tar.gz
@@ -216,11 +230,11 @@ The default RenderService and `doctor` validate FFmpeg/ffprobe candidates in PAT
 | Ubuntu 24.04 CI, Python 3.10 / 3.12 / 3.13, Node 24, apt FFmpeg | The [CI workflow](../../.github/workflows/ci.yml) runs backend regressions, browser editing and installed-wheel checks; use the status for the exact commit being installed |
 | Windows Server 2022 x64, packaged 0.3.1 portable, Python 3.13.16, Electron 44.5.1, bundled FFmpeg 7.1.5 | [Run 38845496400](https://github.com/frankShan001/CutVoke/actions/runs/38845496400): shipped ZIP extraction in Chinese/space paths, visible GUI and frozen health, eleven languages, real media upload + stdio MCP, playback, GUI export/full H.264/AAC decode, restart, duplicate/port conflict, shutdown and real ACL failure dialog with unchanged DB. Native normal startup has no QA/debug flags; PE manifests use asInvoker. |
 | Windows 10/11 devices, manual picker/drag behavior, device audio/GPU and SmartScreen | Not manually accepted on the user's computer by this workflow; automated server evidence is not a substitute for those device-specific checks |
-| macOS 15 arm64 / Intel and Ubuntu 22.04 x64 native distributions | See the [native package verification record](../development/native-packages-verification.json) for the exact build and successful runs. Automated extracted-archive GUI, frozen backend, MCP, offline resources, import/preview/export/full decode and lifecycle checks; human audio/GPU and quarantined Mac download launch remain separate. |
+| Historical 0.3.1 macOS 15 arm64 / Intel and Ubuntu 22.04 x64 native distributions | See the [native package verification record](../development/native-packages-verification.json) for the exact build and successful runs. Automated extracted-archive GUI, frozen backend, MCP, offline resources, import/preview/export/full decode and lifecycle checks; human audio/GPU and quarantined Mac download launch remain separate. |
 
 FFmpeg 6.1 remains part of the existing Ubuntu regression path. FFmpeg 7.1's `setpts` clears frame-rate metadata: the renderer restores CFR after retiming and uses the explicit sequence rate when assembling animation frames. A cached behavior probe enables the extra xfade normalization only when needed, preserving the last alpha frame and short source handles on builds such as 6.1. Upgrading FFmpeg to hide an invalid graph is not required. A distribution's version number alone does not guarantee the required codecs or filters.
 
-The desktop archives come from frozen release candidates, not current main: [v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) for Windows/Linux and [v0.3.6 Preview](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) for macOS. Check the matching release notes for scope and limitations. The historical 0.3.1 tables retain their original versions, hashes and scope. Wheel/source candidates still need Python and FFmpeg and do not replace the self-contained desktop archives. See [candidate packaging](../development/prerelease.md).
+The [v0.3.7 desktop release](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7) uses commit [`556985cc`](https://github.com/frankShan001/CutVoke/commit/556985cc427114691677b953ec1adad0d30a4cdc). See its [build record](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/BUILD-INFO.json) for the actual acceptance scope. Source and wheel candidates require Python and FFmpeg. See [candidate packaging](../development/prerelease.md).
 
 ## Troubleshooting
 
@@ -244,4 +258,4 @@ The editor opens after the current composed frame is ready and prepares continuo
 
 源码安装需 Python 3.10+、Node.js 20.19+（20.x）或 22.12+（桌面打包需要 22.12+）和具备所需编解码器/滤镜的 FFmpeg、ffprobe。先激活虚拟环境，再安装 Python 包、运行 Web 的 `npm ci` 和构建，最后执行 `cutvoke doctor --json`。
 
-云端已分别完成 Windows Server 2022、macOS 15（arm64/Intel）和 Ubuntu 22.04 x64 发行包真实解压后的自动验收；用户设备的人工体验仍需各自验收。Mac 签名和 Linux 沙箱边界见上方专节。源码版默认个人数据目录只读时，给 Web 和 MCP 指定同一个可写 `--data`；Windows 便携版使用 exe 旁的数据目录，Mac/Linux 使用上方系统数据位置。更新程序时保留数据。上表列明准确范围。
+正式版的构建及自动验收范围见 [v0.3.7 构建记录](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/BUILD-INFO.json)。本机的音频设备、GPU 和权限配置需要单独检查。源码版默认个人数据目录只读时，给 Web 和 MCP 指定同一个可写 `--data`。Windows 便携版使用 exe 旁的数据目录，Mac 和 Linux 使用上方系统数据位置。

@@ -102,11 +102,10 @@ sibling directories, unused imports and undeclared dependencies are not collecte
 Import receipts expose `projectPackagePolicy="include_when_referenced"` in place
 of the former always-false `includedInProjectPackage` flag.
 
-Windows/Linux v0.3.7 Preview 1 and the current development branch export all
-new project packages as **package format 5**, with or without generated sources.
-The publicly downloadable macOS v0.3.6 cannot open these packages. Check the
-recipient's version before an editable handoff. If prompted to upgrade a
-supported older package, convert and open a copy; the original stays unchanged.
+CutVoke v0.3.7 exports **package format 5** on all platforms, with or without
+generated sources. CutVoke v0.3.6 supports up to format 4. Check the
+recipient's version before an editable handoff. If prompted to upgrade an
+older package, choose **Convert copy and open** to keep the original.
 CutVoke v0.3.6 can still open a format-4 original that worked in that version. `inspect_package` reports the declared source
 inventory; source ZIP and input hashes are strictly verified on unpack. Duplicate
 archive names, unsafe paths, unsupported schemas/types and hash mismatches are
@@ -149,8 +148,8 @@ reproducibility. Missing undeclared fonts/plugins cannot be inferred or recovere
 
 透明素材仅支持 straight Alpha 的 ProRes 4444 MOV，必须另查实际合成像素。
 工程包会携带所有序列（包括嵌套序列）已引用素材的源码 ZIP，并按 bundle ID 去重。
-Windows/Linux v0.3.7 Preview 1 与当前开发分支新导出的工程包均使用**格式 5**，无论是否包含生成源码。
-当前可下载的 macOS v0.3.6 无法打开格式 5 包。交接可编辑工程前请核对接收方版本。
+CutVoke v0.3.7 在各平台均导出**格式 5**的工程包，无论是否包含生成源码。
+v0.3.6 最高支持格式 4。交接可编辑工程前请核对接收方版本。
 若受支持的旧包提示升级，请转换并打开副本，原包不变。CutVoke v0.3.6 仍能打开原先就能打开的格式 4 原包。解包只保留 ZIP，不展开或执行源码。
 用 `generated_source` 的 list/inspect 查看，restore 显式恢复到全新目录；
 已有恢复中的人工修改不会被覆盖。源码哈希、重复条目、路径和格式

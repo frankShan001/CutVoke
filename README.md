@@ -8,7 +8,7 @@
 
 *An open-source, local-first AI video editor with a built-in MCP server: Claude Code, Codex, Cursor or any MCP client can cut, caption and add effects, and you finish the edit by hand on the same non-destructive, multi-track timeline. Desktop app for Windows, macOS and Linux.*
 
-[![Release](https://img.shields.io/github/v/release/frankShan001/CutVoke?include_prereleases&label=Release&color=blue)](https://github.com/frankShan001/CutVoke/releases)
+[![Release](https://img.shields.io/github/v/release/frankShan001/CutVoke?label=Release&color=blue)](https://github.com/frankShan001/CutVoke/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![MCP Ready](https://img.shields.io/badge/MCP-Agent--Native-8A2BE2)](docs/user/LOCAL_DELIVERY_MCP.md)
@@ -17,7 +17,7 @@
 
 [**English**](README.md) | [**简体中文**](README.zh-CN.md)
 
-[Download Desktop App](https://github.com/frankShan001/CutVoke/releases) · [What's New in v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) · [Editing Toolkit](#the-editing-toolkit) · [Watch Showcases](examples/showcases/) · [Connect AI Agents](docs/user/LOCAL_DELIVERY_MCP.md) · [Contribute Effects](CONTRIBUTING.md) · [Contributors](#community-contributors) · [Save your own effect preset](effects/README.md#create-while-editing-no-development-setup) · [Docs](https://frankshan001.github.io/CutVoke/) · [FAQ](#faq)
+[Download Desktop App](https://github.com/frankShan001/CutVoke/releases) · [What's New in v0.3.7](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7) · [Editing Toolkit](#the-editing-toolkit) · [Watch Showcases](examples/showcases/) · [Connect AI Agents](docs/user/LOCAL_DELIVERY_MCP.md) · [Contribute Effects](CONTRIBUTING.md) · [Contributors](#community-contributors) · [Save your own effect preset](effects/README.md#create-while-editing-no-development-setup) · [Docs](https://frankshan001.github.io/CutVoke/) · [FAQ](#faq)
 
 </div>
 
@@ -38,28 +38,19 @@
 
 ⭐ **If CutVoke is useful to you, a star helps other creators find it.**
 
-## Current desktop previews
+## What's new in v0.3.7
 
-[Windows x64 and Linux x64: v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1), with audio detachment and variable-speed export fixes and selected-range SRT. [macOS Apple Silicon and Intel: v0.3.6 Preview](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6); these publicly downloadable Mac packages are ad-hoc signed and not notarized. Newer Mac packages are not yet published.
+[Download v0.3.7](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7) · [Full changelog](CHANGELOG.md) · [Installation and compatibility](docs/user/installation.md)
 
-**Editable project handoff:** Windows/Linux v0.3.7 Preview 1 exports all `.cvkpkg` files as format 5, which the publicly downloadable macOS v0.3.6 cannot open. Check the recipient's version before handing over an editable project. For review only, send an MP4 and optional SRT instead. See [installation and compatibility](docs/user/installation.md).
+- While an agent is editing, **replay the affected video and audio ranges**. If edits conflict, the editor keeps your caption draft for the current session.
+- Titles now scale proportionally with the canvas, downscaled previews retain motion paths, and the editable preview honors custom line spacing in multiline captions.
+- Video, audio, still and cover exports **protect source files** referenced by the current project from accidental overwrites. The Windows portable build supports NVENC on compatible systems. The export summary shows which encoder ran.
 
-## What's New in v0.3.6 Preview (Historical)
+### Before you update or share a project
 
-- **More Reliable Media Handling**: Transparent VP8/VP9 WebM compositing, corrupt thumbnail/waveform cache rebuilding, short-audio export tails, and export-path editing fixes.
-- **Safer Human + Agent Collaboration**: Explicit editing takeover, lease revision review, local audio inspection, and editable generated-source handoffs.
-- **Editing Reliability Improvements**: Native audition startup, stale keyframe selection, and cancellation handling improvements. Some intermittent playback issues remain under investigation.
-- **Four Download Targets**: Windows x64, Linux x64, macOS Apple Silicon and Intel. See the [release notes and verified downloads](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6).
+Close CutVoke and back up your projects and media. Choose **Convert copy and open** for supported older projects to keep the original. All new `.cvkpkg` files use format 5, which v0.3.6 cannot open. Use the same release on both ends of an editable handoff. For review, send an MP4 with an optional SRT.
 
-> **Download vs. source:** v0.3.6 is a frozen preview, not current `main`. Later project-format migration and thumbnail-seeking changes are **not included**. Source `main` now identifies older projects and offers **Convert copy and open** or **Close**, preserving the original. Use the [v0.3.6 source tree](https://github.com/frankShan001/CutVoke/tree/v0.3.6) for documentation matching the download; unlabelled repository documentation follows `main`.
-
-### Before You Update
-
-Close CutVoke and back up your projects and media. Keep the previous app available until your own projects have been checked.
-
-- **Export-window reuse is disabled in all four v0.3.6 packages.** Normal export works, but retrying does not resume completed windows. This is separate from the code-video generation cache.
-- Intermittent audition/keyboard timeouts and manual keyframe misalignment after split/left trim are not fully resolved. Long portrait captions have clipped in Linux export tests; other platforms and preview parity are not yet verified. Inspect these cases before final delivery.
-- Packaged-app and offline MCPB checks passed, but do not establish real-client installation, cross-version migration, physical-device behavior or first launch after quarantine. macOS packages are ad-hoc signed, **not Developer ID signed or notarized**. See the [full release limitations](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6).
+All four desktop packages come from [`556985cc`](https://github.com/frankShan001/CutVoke/commit/556985cc427114691677b953ec1adad0d30a4cdc). Windows and Linux packages are unsigned. Both macOS apps are Developer ID signed and notarized by Apple. Check the release hashes, as earlier previews can share the same filenames. On Mac, check the [MCP command path after moving the app](docs/user/installation.md#launch-the-current-macos-package).
 
 ## Watch Product Overview
 
@@ -145,7 +136,7 @@ CutVoke uses a non-destructive, declarative timeline model shared across the vis
         └─────────────────────────────────────────────────┘
 ```
 
-While an agent holds an editing lease, the editor shows its owner and remaining time. Use **Take over editing** to end that specific lease and refresh the project before continuing. Completed edits are preserved; requests using the old lease are rejected. **Review changes during this lease** shows the latest 20 committed revision summaries before takeover. It covers versioned edits only, not renames, exports or other unversioned operations. Older leases without a recorded boundary explicitly report unavailable history; this view ends with the lease.
+While an agent is editing, the editor shows who holds the lease and how long it lasts. **Review changes during this lease** lets you replay identified video and audio ranges and inspect the latest 20 revision summaries. Complex effects or a missing baseline can limit coverage. **Take over editing** preserves committed changes, closes the review and rejects further edits with the old lease.
 
 ### Example Prompts You Can Give Your AI Agent
 
@@ -188,18 +179,18 @@ For code-video handoffs, check the [recipient's app version](docs/user/installat
 
 ### Option 1: Download the Portable Desktop App (Recommended for Creators)
 
-No Python or Node.js setup is required. Use v0.3.7 Preview 1 on Windows/Linux or v0.3.6 Preview on macOS (ad-hoc signed, not notarized). Extract the archive for your architecture, then launch CutVoke:
+Choose the v0.3.7 archive for your platform and extract it completely. Basic editing requires no Python or Node.js setup.
 
 | Platform | Architecture | Package Download |
 | :--- | :--- | :--- |
-| **Windows** | x64 (Portable) | [`CutVoke-0.3.7-windows-x64-portable.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/CutVoke-0.3.7-windows-x64-portable.zip) |
-| **macOS** | Apple Silicon (arm64) | [`CutVoke-0.3.6-macos-arm64.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-macos-arm64.zip) |
-| **macOS** | Intel (x64) | [`CutVoke-0.3.6-macos-x64.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/CutVoke-0.3.6-macos-x64.zip) |
-| **Linux** | x64 | [`CutVoke-0.3.7-linux-x64.tar.gz`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/CutVoke-0.3.7-linux-x64.tar.gz) |
+| **Windows** | x64 (Portable) | [`CutVoke-0.3.7-windows-x64-portable.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/CutVoke-0.3.7-windows-x64-portable.zip) |
+| **macOS** | Apple Silicon (arm64) | [`CutVoke-0.3.7-macos-arm64.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/CutVoke-0.3.7-macos-arm64.zip) |
+| **macOS** | Intel (x64) | [`CutVoke-0.3.7-macos-x64.zip`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/CutVoke-0.3.7-macos-x64.zip) |
+| **Linux** | x64 | [`CutVoke-0.3.7-linux-x64.tar.gz`](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/CutVoke-0.3.7-linux-x64.tar.gz) |
 
-Windows/Linux v0.3.7 Preview 1: [SHA-256](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/SHA256SUMS) · [build record](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7-preview.1/BUILD-INFO.json). macOS v0.3.6 Preview: [SHA-256](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/SHA256SUMS) · [build record](https://github.com/frankShan001/CutVoke/releases/download/v0.3.6/BUILD-INFO.json). [All releases](https://github.com/frankShan001/CutVoke/releases).
+[SHA-256 checksums](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/SHA256SUMS) · [Build and acceptance record](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/BUILD-INFO.json) · [All releases](https://github.com/frankShan001/CutVoke/releases)
 
-> **Note**: Desktop packages include FFmpeg and ffprobe; no system FFmpeg setup is needed. Only source installs (Option 3) require [`ffmpeg` and `ffprobe`](https://ffmpeg.org/download.html) on PATH. See [Pre-release Notes](docs/development/prerelease.md) for platform launch details.
+> Desktop packages include FFmpeg and ffprobe. See the [installation guide](docs/user/installation.md) for first launch on each platform. Source installs require [FFmpeg and ffprobe](https://ffmpeg.org/download.html) on `PATH`.
 
 ### Option 2: Connect Your AI Agent (Claude Desktop / Cursor / MCP Clients)
 
@@ -229,7 +220,7 @@ Use the values from your own file rather than this sketch. Per-client steps: [Cl
 
 ### Option 3: Run from Source (For Developers & Power Users)
 
-The default clone follows development `main`. For source matching a published package, check out `v0.3.7-preview.1` for Windows/Linux or `v0.3.6` for macOS before installing dependencies. Do not assume projects converted by newer builds remain readable by older versions.
+The default clone follows development `main`. For source matching the release, run `git checkout v0.3.7` before installing dependencies.
 
 **Prerequisites**: Python `3.10+`, Node.js `20.19+` within 20.x or `22.12+` (desktop packaging requires `22.12+`; CI uses `24`), and `ffmpeg` / `ffprobe` installed in system `PATH`. See [installation and tested environments](docs/user/installation.md) for required codecs and platform details.
 
@@ -283,7 +274,7 @@ One of CutVoke's core design goals is building an **open, reusable ecosystem of 
 
 ### Community Contributors
 
-Thank you to the community members who have helped improve CutVoke. These selected contributions from the project history are merged into `main`; newer changes may not yet be included in the latest downloadable preview.
+Thank you to everyone who helped improve CutVoke. Here are selected contributions merged into `main`.
 
 | Contributor | Contribution |
 | :--- | :--- |
@@ -365,7 +356,7 @@ Editing, previewing and FFmpeg export run on your computer, and local editing ne
 The source code is MIT-licensed and the desktop app needs no account or subscription. The desktop packages also include third-party components under their own licenses (for example, FFmpeg under GPLv3). Any AI service you connect is billed by that service, not by CutVoke.
 
 ### How is CutVoke different from CapCut or DaVinci Resolve?
-CapCut and DaVinci Resolve are mature editors built for hands-on editing, with large template and effect libraries. CutVoke is a younger, open-source preview built around one idea: an AI agent and a person working on the same editable timeline. Use it when you want an agent to do the rough cut, captions or versions and still control every clip yourself. Simple flat timelines can be exchanged as FCPXML 1.10, OpenTimelineIO or CMX 3600 EDL (effects, keyframes and captions are not carried over).
+CapCut and DaVinci Resolve are mature editors built for hands-on editing, with large template and effect libraries. CutVoke is an open-source video editor built around one idea: an AI agent and a person working on the same editable timeline. Use it when you want an agent to do the rough cut, captions or versions and still control every clip yourself. Simple flat timelines can be exchanged as FCPXML 1.10, OpenTimelineIO or CMX 3600 EDL (effects, keyframes and captions are not carried over).
 
 ### How is it different from AI video generators or FFmpeg MCP tools?
 AI video generators return a finished MP4; FFmpeg-style MCP tools run one-off commands on files. CutVoke keeps a multi-track project — clips, captions, effects, keyframes — that both the agent and you can keep editing, then renders it locally with FFmpeg.
@@ -374,7 +365,7 @@ AI video generators return a finished MP4; FFmpeg-style MCP tools run one-off co
 Yes, with the optional local ASR add-on (faster-whisper). Results arrive as a draft you can correct, then become an editable subtitle track you can restyle, cut by word or sentence, export as SRT, or burn into the MP4 export. See [Local ASR](docs/user/LOCAL_ASR.md) (in Chinese).
 
 ### Which platforms are supported?
-Windows x64 (portable), macOS on Apple Silicon and Intel, and Linux x64. Current builds are previews; macOS packages are ad-hoc signed, not notarized. See the [latest release](https://github.com/frankShan001/CutVoke/releases) for limitations.
+Windows x64 portable, macOS on Apple Silicon and Intel, and Linux x64. See the [installation guide](docs/user/installation.md) for system requirements, signatures and first launch.
 
 ## Documentation Hub
 
@@ -384,7 +375,7 @@ Windows x64 (portable), macOS on Apple Silicon and Intel, and Linux x64. Current
 | **VFX, Motion & 3D** | [Cinematic VFX](docs/cinematic-vfx.md) · [Moving Masks](docs/moving-masks.md) · [Title Motion](docs/title-motion.md) · [Animation Workflow](docs/user/ANIMATION_WORKFLOW.md) · [Compositing Workflow](docs/user/COMPOSITING_WORKFLOW.md) · [Local 3D & Models](docs/user/LOCAL_3D_AND_MODELS.md) |
 | **Audio & Captions** | [Audio Workbench](docs/user/AUDIO_WORKBENCH.md) · [Local ASR (Offline Captions)](docs/user/LOCAL_ASR.md) |
 | **AI Agent & MCP** | [Local Delivery MCP](docs/user/LOCAL_DELIVERY_MCP.md) · [Agent Skill Setup](docs/user/agent-skill.md) · [CutVoke Editor Skill](skills/cutvoke-editor/) |
-| **Release Notes & Dev** | [v0.3.6 Release Notes](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) · [v0.3.5 Release Notes](docs/development/release-notes-v0.3.5.md) · [Project Layout](docs/development/project-layout.md) · [Render Performance](docs/development/render-performance.md) |
+| **Release Notes & Dev** | [v0.3.7 Release Notes](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7) · [v0.3.6 Release Notes](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.6) · [v0.3.5 Release Notes](docs/development/release-notes-v0.3.5.md) · [Project Layout](docs/development/project-layout.md) · [Render Performance](docs/development/render-performance.md) |
 
 ## License & Security
 

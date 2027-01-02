@@ -2,7 +2,17 @@
 
 ## 未发布
 
-以下是自公开的 [v0.3.7 Preview 1](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7-preview.1) 以来，截至 [2027-01-01 主分支快照 `330438d`](https://github.com/frankShan001/CutVoke/compare/v0.3.7-preview.1...330438d9d50ea5bc15a80f4d2693d14ce5128416) 已合并的主要改进。此处记录源码进展，不是新版本发布声明；下载版内容、最终版本号、构建来源与校验值以实际冻结发行候选的验收结果为准。
+## 0.3.7 正式版
+
+[下载正式版](https://github.com/frankShan001/CutVoke/releases/tag/v0.3.7) · [源码 `556985cc`](https://github.com/frankShan001/CutVoke/commit/556985cc427114691677b953ec1adad0d30a4cdc) · [SHA256SUMS](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/SHA256SUMS) · [构建及验收记录](https://github.com/frankShan001/CutVoke/releases/download/v0.3.7/BUILD-INFO.json)
+
+四个桌面包使用同一份源码。Windows x64 便携包和 Linux x64 包未签名。Apple 芯片和 Intel 版 macOS 应用均经 Developer ID 签名和 Apple 公证。托管 Mac 上的导入、预览、导出、MCP、模拟下载隔离后的 Finder 首启和移动后重开均通过。移动后，macOS 的应用转移机制可能让 MCP 使用临时路径。自动路径检查未通过，Apple 芯片版手动指定安装目录后连接成功。Intel 版复测时系统解压超时，未验证此手动配置。正式版与 Preview 1 的内部版本号同为 `0.3.7`，请核对下载文件的校验值。
+
+**v0.3.7 工程兼容性**
+
+v0.3.7 新导出的 `.cvkpkg` 均为格式 5，v0.3.6 最高支持格式 4。升级前备份数据，转换旧包时保留原件。详见[安装与交接说明](docs/user/installation.md)。
+
+以下为[相对 v0.3.7 Preview 1 的主要改进](https://github.com/frankShan001/CutVoke/compare/v0.3.7-preview.1...v0.3.7)。
 
 ### 编辑与人机协作
 
@@ -13,6 +23,7 @@
 
 ### 预览、动效与字幕
 
+- 编辑多行字幕时，画布预览按设置的行距排版（[#323](https://github.com/frankShan001/CutVoke/pull/323)）。
 - 保留等比例画布缩放时的标题字号比例及低分辨率预览中的运动路径、位置绑定；修复特定非整数帧率、窗口接缝、硬切、程序化效果以及静态和动态标题的帧边界错误（[#243](https://github.com/frankShan001/CutVoke/pull/243)、[#255](https://github.com/frankShan001/CutVoke/pull/255)、[#279](https://github.com/frankShan001/CutVoke/pull/279)、[#307](https://github.com/frankShan001/CutVoke/pull/307)、[#314](https://github.com/frankShan001/CutVoke/pull/314)、[#315](https://github.com/frankShan001/CutVoke/pull/315)、[#318](https://github.com/frankShan001/CutVoke/pull/318)）。ASS 的逐帧标题时间修正在低于 100fps 时适用，不宣称更高帧率具有逐帧精度。
 - 增加针对普通空间运动路径标题及指定保持区间的只读 MCP/HTTP 风险帧建议 `review_title_path_samples`，返回与当前修订绑定的实际预览请求；依据指定帧区间内已设定的水平锚点极值挑选，不替代实际画面和艺术质量验收（[#313](https://github.com/frankShan001/CutVoke/pull/313)）。
 - 修复带自定义行距字幕的跨行词高亮、逐字显现，以及独立 SRT/WebVTT 导出因空行丢失后续文字的问题。新版 FFmpeg 中受影响的 ASS 标题颜色偏差也得到修正（[#203](https://github.com/frankShan001/CutVoke/pull/203)、[#204](https://github.com/frankShan001/CutVoke/pull/204)、[#294](https://github.com/frankShan001/CutVoke/pull/294)）。
@@ -30,7 +41,7 @@
 
 - 源码运行环境扩展了符合条件的透明静帧 PNG 导出窗口复用，并加强运行时代码版本、缓存文件身份与并发操作保护；冻结安装包仍禁用该恢复复用，不能宣称已实现安装包断点续渲（[#299](https://github.com/frankShan001/CutVoke/pull/299)、[#312](https://github.com/frankShan001/CutVoke/pull/312)、[#32](https://github.com/frankShan001/CutVoke/issues/32)）。
 - 更新社区转场演示以采用所选清单的默认时长、完善 MCP 快速入门、源码依赖和桌面构建，及跨公开预览版的可编辑工程交接说明（[#207](https://github.com/frankShan001/CutVoke/pull/207)、[#236](https://github.com/frankShan001/CutVoke/pull/236)、[#241](https://github.com/frankShan001/CutVoke/pull/241)、[#267](https://github.com/frankShan001/CutVoke/pull/267)、[#268](https://github.com/frankShan001/CutVoke/pull/268)、[#284](https://github.com/frankShan001/CutVoke/pull/284)）。
-- 原始外部标题偏移案例 [#240](https://github.com/frankShan001/CutVoke/issues/240) 尚待复现或原工程验收；Mac 正式签名、公证的下载包仍缺 Finder 首启及导入、预览、导出验收。托管 CI 和实包检查不替代这两项证据。
+- 原始外部标题偏移案例 [#240](https://github.com/frankShan001/CutVoke/issues/240) 仍缺少原始工程，已有的合成测试仅覆盖受控场景。
 
 ### 社区贡献与致谢
 
@@ -39,7 +50,7 @@
 - [@langrenlibai](https://github.com/langrenlibai)：保留缩放预览中的运动路径和位置绑定（[#307](https://github.com/frankShan001/CutVoke/pull/307)）。
 - 感谢外部实测者 komako-workshop 的低内存竖屏导出反馈（[#239](https://github.com/frankShan001/CutVoke/issues/239)，相关合成样例和取消机制改进见 #244、#289）及标题审阅反馈（[#240](https://github.com/frankShan001/CutVoke/issues/240)）。原始低内存工程未重新取得和复测，不将相关改进描述为原工程验收。
 
-中英文 README 已增加[社区贡献者专栏](README.zh-CN.md#社区贡献者)；最终发布说明会按实际冻结候选所含贡献重新核对。
+更多历史贡献见 [Community Contributors](README.md#community-contributors) 和[社区贡献者](README.zh-CN.md#社区贡献者)。
 
 ## 0.3.5 — 2026-11-08 (预发布)
 
