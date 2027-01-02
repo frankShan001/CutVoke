@@ -230,12 +230,15 @@ def wait_for_first_launch(config):
         if now >= next_poll:
             next_poll = now + 15
             running = bool(app_processes())
-            if not running and prompt not in ("confirmed", "unavailable"):
+            # A process may already exist while the OS is waiting for the
+            # first-open decision. The app creates its profile on JS entry.
+            profile_created = config.parent.is_dir()
+            if not profile_created and prompt not in ("confirmed", "unavailable"):
                 try:
                     prompt = mac_run("/usr/bin/osascript", "-e", OPEN_CONFIRMATION, timeout=8)
                 except (VerificationError, subprocess.TimeoutExpired):
                     prompt = "unavailable"
-            print(f"First open after {int(now - start)}s: running={running}, profile={config.parent.is_dir()}, "
+            print(f"First open after {int(now - start)}s: running={running}, profile={profile_created}, "
                   f"engine_log={(config.parent / 'logs/engine.log').is_file()}, confirmation={prompt}", flush=True)
         return False
 

@@ -90,8 +90,8 @@ class ArchiveUtilityTests(unittest.TestCase):
         sleep.assert_called_once()
 
     def test_first_open_needs_ready_config_even_after_standard_confirmation(self):
-        config = self.archive.parent / "mcp-config.json"
-        with patch.object(finder, "app_processes", return_value=[]), \
+        config = self.archive.parent / "profile/mcp-config.json"
+        with patch.object(finder, "app_processes", return_value=["CutVoke"]), \
              patch.object(finder, "mac_run", return_value="confirmed") as prompt, \
              patch.object(finder.time, "monotonic", side_effect=[0, 0, 6, 6, 30, 30, 126]), \
              patch.object(finder.time, "sleep"):
@@ -99,7 +99,7 @@ class ArchiveUtilityTests(unittest.TestCase):
                 finder.wait_for_first_launch(config)
         prompt.assert_called_once_with("/usr/bin/osascript", "-e", finder.OPEN_CONFIRMATION, timeout=8)
 
-    def test_first_open_does_not_touch_ui_when_running(self):
+    def test_first_open_does_not_touch_ui_after_profile_creation(self):
         config = self.archive.parent / "mcp-config.json"
         with patch.object(finder, "app_processes", return_value=["CutVoke"]), \
              patch.object(finder, "mac_run") as prompt, \
