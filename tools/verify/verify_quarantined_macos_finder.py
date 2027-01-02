@@ -35,7 +35,33 @@ FINDER_MOVE = """
 on run argv
   set sourceFile to (POSIX file (item 1 of argv) as alias)
   set destinationFolder to (POSIX file (item 2 of argv) as alias)
-  tell application "Finder" to move sourceFile to destinationFolder
+  tell application "Finder"
+    activate
+    reveal sourceFile
+    repeat 40 times
+      if frontmost and (count of selection) is 1 then
+        if ((item 1 of (get selection)) as alias) is sourceFile then exit repeat
+      end if
+      delay 0.25
+    end repeat
+    if not frontmost or (count of selection) is not 1 then error "selection missing"
+    if ((item 1 of (get selection)) as alias) is not sourceFile then error "unexpected selection"
+  end tell
+  tell application "System Events" to tell process "Finder" to keystroke "c" using command down
+  delay 0.5
+  if (the clipboard as alias) is not sourceFile then error "unexpected clipboard"
+  tell application "Finder"
+    open destinationFolder
+    repeat 40 times
+      if frontmost and (count of Finder windows) > 0 then
+        if ((target of front Finder window) as alias) is destinationFolder then exit repeat
+      end if
+      delay 0.25
+    end repeat
+    if not frontmost then error "inactive Finder"
+    if ((target of front Finder window) as alias) is not destinationFolder then error "unexpected folder"
+  end tell
+  tell application "System Events" to tell process "Finder" to keystroke "v" using {option down, command down}
 end run
 """
 
@@ -389,16 +415,24 @@ def verify(archive, runner_temp, install_dir, profile_base, expected_digest, tea
         first = config_at(config)
         need(Path(first["command"]).as_posix().endswith("/" + APP + "/" + ENGINE.as_posix()),
              "first launch did not find the bundled engine")
-        print("Finder first open reached the ready editor and wrote an MCP config", flush=True)
+        print("Finder first open reached the ready editor and wrote an MCP config, "
+              f"translocated={'/AppTranslocation/' in first['command']}", flush=True)
         apple('tell application id "com.cutvoke.editor" to quit')
         wait_for(lambda: not app_processes(), "first launch did not quit", seconds=30)
+        # Use Finder's Move Item Here with one verified selection on the
+        # isolated host. An Apple Event move can leave the app translocated.
+        before_move = fingerprint(unpacked)
         apple(FINDER_MOVE, unpacked, install_dir)
-        need(installed.is_dir() and not unpacked.exists(), "Finder move to Applications did not finish")
+        wait_for(lambda: installed.is_dir() and not unpacked.exists(),
+                 "Finder move to Applications did not finish", seconds=45)
+        need(fingerprint(installed) == before_move, "moved app identity changed")
         previous_mtime = config.stat().st_mtime_ns
         apple(FINDER_OPEN, installed)
         wait_for(lambda: config.is_file() and config.stat().st_mtime_ns != previous_mtime and config.stat().st_size > 0,
                  "installed Finder launch did not refresh the MCP config", seconds=110)
         copied = config_at(config)
+        print(f"Reopened after Finder move, translocated={'/AppTranslocation/' in copied['command']}, "
+              f"installed_command={Path(copied['command']).resolve() == (installed / ENGINE).resolve()}", flush=True)
         need(first["command"] != copied["command"], "MCP command did not change after the move")
         apple('tell application id "com.cutvoke.editor" to quit')
         wait_for(lambda: not app_processes(), "installed app did not quit", seconds=30)
