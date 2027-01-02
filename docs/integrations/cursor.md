@@ -7,6 +7,8 @@ Let Cursor's agent build and revise a CutVoke timeline (rough cuts, captions, ve
 1. [Download CutVoke](https://github.com/frankShan001/CutVoke/releases) and launch it once.
 2. Open `profile/mcp-config.json` in the CutVoke data folder ([where is it?](README.md#where-the-config-comes-from)).
 
+**On macOS:** move CutVoke.app with Finder and reopen it before copying the config. Check that `command` points inside the installed app; if it does not, follow the [Mac installation instructions](../user/installation.md#launch-the-current-macos-package). Keep the generated `args` and `env`.
+
 ## 2. Add it to Cursor
 
 Cursor uses the same `mcpServers` format, so you can paste the file's contents directly:
@@ -32,7 +34,7 @@ Cursor uses the same `mcpServers` format, so you can paste the file's contents d
 
 If `mcp.json` already has other servers, add only the `"cutvoke": { ... }` entry inside the existing `mcpServers` object. On Windows, JSON paths need doubled backslashes (`D:\\CutVoke\\...`), which is already the case in the generated file.
 
-Open Cursor Settings → MCP (Tools & MCP) and check that `cutvoke` is enabled and its tools are listed.
+Open Cursor Settings → MCP (Tools & MCP) and check that `cutvoke` is enabled and its tools are listed. As a read-only connection check, ask the agent to list projects and find an existing disposable project visible in the editor. Seeing the tools alone does not confirm you connected to the same library.
 
 ## 3. (Optional) Give the agent the editing workflow
 
@@ -50,7 +52,7 @@ Automatic captions use an optional local speech model that downloads on first us
 
 ## Troubleshooting
 
-- **Server shows an error**: confirm the `command` path exists; relaunch the desktop app if you moved it.
+- **Server shows an error**: confirm that the `command` path exists. If you moved the app, reopen it and update the config; on macOS, verify the installed command path as described in step 1.
 - **Agent can't see the editor's projects**: `--data` must be the same `projects.sqlite` the desktop app uses.
 
 More: [all integrations](README.md) · [External agent editing](../user/external-agent-editing.md) · [Agent Skill Guide](../user/agent-skill.md)

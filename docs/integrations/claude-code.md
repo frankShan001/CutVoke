@@ -7,6 +7,8 @@ Let Claude Code make the rough cut, captions and vertical versions of your video
 1. [Download CutVoke](https://github.com/frankShan001/CutVoke/releases) and launch it once.
 2. Open `profile/mcp-config.json` in the CutVoke data folder ([where is it?](README.md#where-the-config-comes-from)). You need the `cutvoke` entry: `command`, `args` and `env`.
 
+**On macOS:** move CutVoke.app with Finder and reopen it before copying the config. Check that `command` points inside the installed app; if it does not, follow the [Mac installation instructions](../user/installation.md#launch-the-current-macos-package). Keep the generated `args` and `env`.
+
 ## 2. Add it to Claude Code
 
 The simplest way is `claude mcp add-json`, which accepts the entry as JSON. Replace the placeholders with the values from your file:
@@ -36,7 +38,7 @@ claude mcp add cutvoke --scope user \
 
 `--scope user` makes CutVoke available in every project. Omit it to add it only to the current project. On Windows, the engine path ends in `cutvoke-engine.exe`; in PowerShell, keep the paths in quotes.
 
-Check it with `claude mcp list`, then start a new Claude Code session (or run `/mcp`) so it loads the CutVoke tools.
+Check it with `claude mcp list`, then start a new Claude Code session (or run `/mcp`) so it loads the CutVoke tools. As a read-only connection check, ask the agent to list projects and find an existing disposable project visible in the editor. Seeing the tools alone does not confirm you connected to the same library.
 
 ## 3. (Optional) Add the cutvoke-editor skill
 
@@ -56,6 +58,6 @@ Automatic captions use an optional local speech model that downloads on first us
 
 - **Tools don't appear**: restart the session after adding the server, and confirm the `command` path exists.
 - **Agent can't see projects from the editor**: `--data` must point at the same `projects.sqlite` that the desktop app uses. Copy it from `mcp-config.json` rather than typing it.
-- **Moved the app**: launch it once to regenerate `mcp-config.json`, then update the Claude Code entry.
+- **Moved the app**: reopen it and update the Claude Code entry from the regenerated config. On macOS, verify the installed command path as described in step 1.
 
 More: [all integrations](README.md) · [External agent editing](../user/external-agent-editing.md) · [Agent Skill Guide](../user/agent-skill.md)

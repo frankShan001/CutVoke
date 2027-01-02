@@ -7,6 +7,8 @@ Let OpenAI Codex drive CutVoke's timeline (rough cuts, captions, reframes, expor
 1. [Download CutVoke](https://github.com/frankShan001/CutVoke/releases) and launch it once.
 2. Open `profile/mcp-config.json` in the CutVoke data folder ([where is it?](README.md#where-the-config-comes-from)). You need the `cutvoke` entry: `command`, `args` and `env`.
 
+**On macOS:** move CutVoke.app with Finder and reopen it before copying the config. Check that `command` points inside the installed app; if it does not, follow the [Mac installation instructions](../user/installation.md#launch-the-current-macos-package). Keep the generated `args` and `env`.
+
 ## 2. Add it to Codex
 
 Codex reads MCP servers from `~/.codex/config.toml` (or `$CODEX_HOME/config.toml`). Add:
@@ -34,7 +36,7 @@ codex mcp add cutvoke \
   -- "/absolute/path/to/cutvoke-engine" mcp --data "/absolute/path/to/data/projects.sqlite"
 ```
 
-Start a new Codex session and check that the CutVoke tools are listed (`/mcp` in the TUI).
+Start a new Codex session and check that the CutVoke tools are listed (`/mcp` in the TUI). As a read-only connection check, ask the agent to list projects and find an existing disposable project visible in the editor. Seeing the tools alone does not confirm you connected to the same library.
 
 ## 3. (Optional) Add the cutvoke-editor skill
 
@@ -54,6 +56,6 @@ Automatic captions use an optional local speech model that downloads on first us
 
 - **Server fails to start**: check the `command` path exists and the TOML quotes are correct on Windows.
 - **Agent can't see the editor's projects**: `--data` must be the same `projects.sqlite` the desktop app uses; copy it from `mcp-config.json`.
-- **Moved the app**: launch it once to regenerate `mcp-config.json`, then update `config.toml`.
+- **Moved the app**: reopen it and update `config.toml` from the regenerated config. On macOS, verify the installed command path as described in step 1.
 
 More: [all integrations](README.md) · [External agent editing](../user/external-agent-editing.md) · [Agent Skill Guide](../user/agent-skill.md)
