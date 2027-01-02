@@ -42,25 +42,43 @@ end run
 # Only the ordinary Internet-download confirmation for the validated app.
 # Do not request Accessibility privileges, change policy or handle warnings.
 OPEN_CONFIRMATION = """
+set foundApp to false
+set foundQuestion to false
+set foundOrigin to false
+set foundOpen to false
+set foundCancel to false
+set messageText to ""
 tell application "System Events"
   if not UI elements enabled then return "unavailable"
   if not (exists process "CoreServicesUIAgent") then return "absent"
   tell process "CoreServicesUIAgent"
     if (count of windows) is not 1 then return "no unique dialog"
-    tell window 1
-      if not (exists button "Open") or not (exists button "Cancel") then return "other dialog"
-      repeat with t in (value of every static text)
-        if t starts with "“CutVoke” is an app downloaded from the Internet." or t starts with "“CutVoke.app” is an app downloaded from the Internet." then
-          if t contains "Are you sure you want to open it?" then
-            click button "Open"
-            return "confirmed"
-          end if
+    set dialogWindow to window 1
+    set elementsList to entire contents of dialogWindow
+    repeat with elem in elementsList
+      set elemRole to role of elem
+      if elemRole is "AXStaticText" then
+        set labelValue to value of elem
+        if labelValue is not missing value then set messageText to messageText & " " & (labelValue as text)
+      else if elemRole is "AXButton" then
+        set buttonName to name of elem
+        if buttonName is "Open" then
+          set openButton to contents of elem
+          set foundOpen to true
         end if
-      end repeat
-    end tell
+        if buttonName is "Cancel" then set foundCancel to true
+      end if
+    end repeat
   end tell
 end tell
-return "other dialog"
+set foundApp to (messageText contains "“CutVoke”" or messageText contains "“CutVoke.app”")
+set foundOrigin to (messageText contains "downloaded from the Internet")
+set foundQuestion to (messageText contains "Are you sure you want to open it?")
+if foundApp and foundOrigin and foundQuestion and foundOpen and foundCancel then
+  tell application "System Events" to click openButton
+  return "confirmed"
+end if
+return "app=" & (foundApp as text) & ", source=" & (foundOrigin as text) & ", question=" & (foundQuestion as text) & ", open=" & (foundOpen as text) & ", cancel=" & (foundCancel as text)
 """
 
 
@@ -236,8 +254,12 @@ def wait_for_first_launch(config):
             if not profile_created and prompt not in ("confirmed", "unavailable"):
                 try:
                     prompt = mac_run("/usr/bin/osascript", "-e", OPEN_CONFIRMATION, timeout=8)
-                except (VerificationError, subprocess.TimeoutExpired):
-                    prompt = "unavailable"
+                except VerificationError as error:
+                    # mac_run reports only the tool name, status and numeric
+                    # OS codes. A progress window may close during inspection.
+                    prompt = str(error)
+                except subprocess.TimeoutExpired:
+                    prompt = "inspection timeout"
             print(f"First open after {int(now - start)}s: running={running}, profile={profile_created}, "
                   f"engine_log={(config.parent / 'logs/engine.log').is_file()}, confirmation={prompt}", flush=True)
         return False

@@ -108,6 +108,17 @@ class ArchiveUtilityTests(unittest.TestCase):
             finder.wait_for_first_launch(config)
         prompt.assert_not_called()
 
+    def test_transient_progress_window_error_does_not_mask_next_check(self):
+        config = self.archive.parent / "profile/mcp-config.json"
+        closed = finder.VerificationError("osascript returned 1; macOS codes: -1728")
+        with patch.object(finder, "app_processes", return_value=["CutVoke"]), \
+             patch.object(finder, "mac_run", side_effect=[closed, "confirmed"]) as prompt, \
+             patch.object(finder.time, "monotonic", side_effect=[0, 0, 6, 6, 30, 30, 126]), \
+             patch.object(finder.time, "sleep"):
+            with self.assertRaisesRegex(finder.VerificationError, "did not reach the editor"):
+                finder.wait_for_first_launch(config)
+        self.assertEqual(prompt.call_count, 2)
+
     def test_transient_extraction_denial_waits_for_executable(self):
         self.make_zip(self.member)
         denied = PermissionError(errno.EACCES, "still expanding")
